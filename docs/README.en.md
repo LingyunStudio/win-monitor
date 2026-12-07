@@ -6,7 +6,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
 
-A lightweight, high-performance native Windows system resource monitor built with **C++20 + Win32 + Direct2D / DirectWrite**. Zero third-party frameworks, calm **Porcelain Light + Obsidian Graphite** native aesthetics, ~**10 MB** active Private Working Set, **< 1 MB** when minimized to the system tray, and ~**6 MB** with the desktop overlay open.
+A lightweight, high-performance native Windows system resource monitor built with **C++20 + Win32 + Direct2D / DirectWrite**. Zero third-party frameworks, calm **Porcelain Light + Obsidian Graphite** native aesthetics, ~**15 MB** active Private Working Set, **< 1 MB** when minimized to the system tray, and ~**6 MB** with the desktop overlay open.
 
 ![WinMonitor Desktop Overlay Styles & Layouts](https://cdn.jsdelivr.net/gh/LingyunStudio/LingyunImg@master/2026/12/upgit_20261208_1796661468.png)
 
