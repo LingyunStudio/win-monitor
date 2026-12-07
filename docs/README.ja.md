@@ -52,4 +52,4 @@
 build.bat
 ```
 
-ビルド成果物：`build\WinMonitor.exe`（単一実行ファイル約 515 KB、外部 DLL 依存なし）。
+ビルド成果物：`build\WinMonitor.exe`（単一実行ファイル約 810 KB、CRT 静的リンク済み・VC++ 再頒布可能パッケージ不要で 64 ビット Windows 10/11 ですぐに動作）。

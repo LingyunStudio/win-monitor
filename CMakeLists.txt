@@ -38,6 +38,9 @@ target_compile_definitions(WinMonitor PRIVATE
 )
 
 if(MSVC)
+    set_property(TARGET WinMonitor PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    )
     target_compile_options(WinMonitor PRIVATE
         /utf-8
         /W4

@@ -96,4 +96,4 @@ Requirements: Windows 10 / 11 (x64), CMake 3.20+, MSVC (Visual Studio Build Tool
 build.bat
 ```
 
-Output binary: `build\WinMonitor.exe` (~515 KB standalone executable, zero external DLL dependencies).
+Output binary: `build\WinMonitor.exe` (~810 KB standalone executable, statically linked CRT — zero VC++ Redistributable required, runs out of the box on any 64-bit Windows 10/11 PC).

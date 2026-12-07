@@ -96,4 +96,4 @@
 build.bat
 ```
 
-编译产物位于 `build\WinMonitor.exe`（单文件约 515 KB，无外部 DLL 依赖）。
+编译产物位于 `build\WinMonitor.exe`（单文件约 810 KB，静态链接 CRT，无需安装 VC++ 运行库，任意 64 位 Win10/11 电脑开箱即用）。
