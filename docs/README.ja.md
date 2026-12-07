@@ -6,7 +6,9 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
 
-**C++20 + Win32 + Direct2D / DirectWrite** のみで構築された、超軽量・高性能な Windows システムリソースモニターです。外部フレームワーク不使用、落ち着いた **ポーセリンライト + オブシディアンブラック** のネイティブ UI を採用し、メイン画面表示時のプライベートワーキングセットは約 **10 MB**、タスクトレイ格納時は **1 MB 未満** で常駐します。
+**C++20 + Win32 + Direct2D / DirectWrite** のみで構築された、超軽量・高性能な Windows システムリソースモニターです。外部フレームワーク不使用、落ち着いた **ポーセリンライト + オブシディアンブラック** のネイティブ UI を採用し、メイン画面表示時のプライベートワーキングセットは約 **10 MB**、タスクトレイ格納時は **1 MB 未満**、デスクトップオーバーレイ表示時でも約 **6 MB** で常駐します。
+
+![WinMonitor デスクトップオーバーレイ一覧](https://cdn.jsdelivr.net/gh/LingyunStudio/LingyunImg@master/2026/12/upgit_20261208_1796661468.png)
 
 ## ダウンロード
 

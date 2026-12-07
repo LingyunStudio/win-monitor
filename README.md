@@ -6,7 +6,9 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
 
-基于 **C++20 + Win32 + Direct2D / DirectWrite** 打造的轻量级高性能 Windows 系统资源监视器。零第三方框架依赖，默认采用通透清爽的 **Porcelain 浅色界面 + 曜石黑克制交互配色**，主界面稳态私有工作集内存约 **10 MB**，关闭至托盘后台常驻仅 **< 1 MB**。
+基于 **C++20 + Win32 + Direct2D / DirectWrite** 打造的轻量级高性能 Windows 系统资源监视器。零第三方框架依赖，默认采用通透清爽的 **Porcelain 浅色界面 + 曜石黑克制交互配色**，主界面稳态私有工作集内存约 **10 MB**，关闭至托盘后台常驻仅 **< 1 MB**，打开悬浮窗内存占用约**6MB**。
+
+![05_桌面悬浮窗_横版无标题_README](https://cdn.jsdelivr.net/gh/LingyunStudio/LingyunImg@master/2026/12/upgit_20261208_1796661468.png)
 
 ## 快速下载与使用
 
