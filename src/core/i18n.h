@@ -293,6 +293,28 @@ enum class S : uint16_t {
     MsgStTitle,
     MsgStAdminNeed,
 
+    // Online Auto-Update
+    SetGrpUpdate,
+    SetAutoUpdateLabel,
+    SetAutoUpdateSub,
+    SetUpdateCheckLabel,
+    UpdCurVerFmt,       // "当前版本 v%s"
+    UpdChecking,
+    UpdUpToDateFmt,     // "已是最新版本 (v%s · %s)"
+    UpdAvailableFmt,    // "发现新版本 %s (%s)"
+    UpdDownloadingFmt,  // "正在下载 %s · %d%%"
+    UpdRestarting,
+    UpdFailNetwork,
+    UpdFailInvalid,
+    UpdFailWrite,
+    UpdViaProxy,
+    UpdViaDirect,
+    UpdBtnCheck,
+    UpdBtnDownload,
+    UpdBtnChecking,
+    UpdBtnRetry,
+    UpdFooterBadgeFmt,  // "新版本 %s"
+
     Count
 };
 

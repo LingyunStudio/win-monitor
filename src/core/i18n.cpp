@@ -269,6 +269,27 @@ const wchar_t* Tr(S id) noexcept {
         { L"重启服务失败，可能需要以管理员身份运行 WinMonitor。", L"重新啟動服務失敗，可能需要以系統管理員身分執行 WinMonitor。", L"Failed to restart service. Try running WinMonitor as Administrator.", L"サービスの再起動に失敗しました。管理者権限で実行してください。" },
         { L"启动项管理", L"啟動項目管理", L"Startup Apps", L"スタートアップ管理" },
         { L"修改全局启动项需要管理员权限。", L"修改全域啟動項目需要系統管理員權限。", L"Modifying system-wide startup apps requires Administrator privileges.", L"システム全体のスタートアップ変更には管理者権限が必要です。" },
+
+        { L"软件更新", L"軟體更新", L"Software Update", L"ソフトウェア更新" },
+        { L"启动时自动检查更新", L"啟動時自動檢查更新", L"Check for Updates on Startup", L"起動時に更新を自動確認" },
+        { L"优先使用系统代理，无代理自动直连 GitHub", L"優先使用系統代理，無代理自動直連 GitHub", L"Prefers system proxy, falls back to direct GitHub connection", L"システムプロキシ優先、未設定時は GitHub へ直接接続" },
+        { L"在线更新", L"線上更新", L"Online Update", L"オンライン更新" },
+        { L"当前版本 v%s · 来自 GitHub Releases", L"目前版本 v%s · 來自 GitHub Releases", L"Current version v%s · GitHub Releases", L"現在のバージョン v%s · GitHub Releases" },
+        { L"正在连接 GitHub 检查新版本...", L"正在連線 GitHub 檢查新版本...", L"Checking GitHub for updates...", L"GitHub で最新バージョンを確認中..." },
+        { L"当前已是最新版本 (v%s · %s)", L"目前已是最新版本 (v%s · %s)", L"Up to date (v%s · %s)", L"最新バージョンです (v%s · %s)" },
+        { L"发现新版本 %s (%s)", L"發現新版本 %s (%s)", L"New version %s available (%s)", L"新しいバージョン %s (%s)" },
+        { L"正在下载 %s · %d%%", L"正在下載 %s · %d%%", L"Downloading %s · %d%%", L"%s をダウンロード中 · %d%%" },
+        { L"下载完成，正在自动替换并重启...", L"下載完成，正在自動替換並重啟...", L"Download complete, restarting...", L"ダウンロード完了、再起動中..." },
+        { L"连接 GitHub 失败，请检查网络或系统代理设置", L"連線 GitHub 失敗，請檢查網路或系統代理設定", L"Failed to reach GitHub. Check network or proxy settings.", L"GitHub への接続に失敗しました。ネットワークまたはプロキシを確認してください" },
+        { L"安装包校验失败，已取消替换以保障安全", L"安裝檔校驗失敗，已取消替換以保障安全", L"Downloaded binary failed PE validation; update aborted.", L"ファイルの検証に失敗したため更新を中止しました" },
+        { L"无法写入更新文件，请稍后重试或授权管理员权限", L"無法寫入更新檔，請稍後重試或授權管理員權限", L"Unable to replace executable. Please retry or grant permission.", L"更新ファイルの書き込みに失敗しました" },
+        { L"系统代理", L"系統代理", L"System Proxy", L"プロキシ経由" },
+        { L"直连", L"直連", L"Direct", L"直接接続" },
+        { L"检查更新", L"檢查更新", L"Check Now", L"更新を確認" },
+        { L"下载并更新", L"下載並更新", L"Update Now", L"今すぐ更新" },
+        { L"检查中...", L"檢查中...", L"Checking...", L"確認中..." },
+        { L"重试", L"重試", L"Retry", L"再試行" },
+        { L"新版本 %s", L"新版本 %s", L"Update %s", L"更新 %s" },
     };
 
     size_t idx = static_cast<size_t>(id);

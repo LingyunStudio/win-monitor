@@ -1,4 +1,5 @@
 #include "ui/main_window/main_window.h"
+#include "core/updater.h"
 #include <objbase.h>
 #include <shellapi.h>
 #include <fstream>
@@ -126,9 +127,13 @@ int RunVerificationReport(const std::wstring& outPath) {
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    AppUpdater::CleanupPreviousUpdateArtifact();
 
     const wchar_t* rawCmd = GetCommandLineW();
-    if (rawCmd && (std::wcsstr(rawCmd, L"--verify") != nullptr || std::wcsstr(rawCmd, L"--preview") != nullptr)) {
+    const bool isPostUpdate = (rawCmd && std::wcsstr(rawCmd, L"--updated") != nullptr);
+    if (rawCmd && (std::wcsstr(rawCmd, L"--verify") != nullptr ||
+                   std::wcsstr(rawCmd, L"--preview") != nullptr ||
+                   std::wcsstr(rawCmd, L"--check-update") != nullptr)) {
         int argc = 0;
         LPWSTR* argv = CommandLineToArgvW(rawCmd, &argc);
         if (argv) {
@@ -143,20 +148,53 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                 MainWindow previewApp;
                 return previewApp.GeneratePreviewBitmaps(outDir) ? 0 : 1;
             }
+            if (argc >= 3 && std::wstring_view(argv[1]) == L"--check-update") {
+                std::wstring outPath = argv[2];
+                LocalFree(argv);
+                UpdateStatus st = AppUpdater::CheckForUpdatesSync();
+                std::ofstream ofs(outPath, std::ios::binary);
+                if (ofs) {
+                    auto w2u8 = [](std::wstring_view w) {
+                        if (w.empty()) return std::string{};
+                        int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+                        std::string s(static_cast<size_t>(n), '\0');
+                        WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+                        return s;
+                    };
+                    ofs << "phase=" << static_cast<int>(st.phase)
+                        << " error=" << static_cast<int>(st.error)
+                        << " used_system_proxy=" << (st.usedSystemProxy ? "true" : "false")
+                        << " current=" << w2u8(st.currentVersion)
+                        << " latest=" << w2u8(st.latestTag)
+                        << " url=" << w2u8(st.downloadUrl)
+                        << " size=" << st.assetSizeBytes << "\n";
+                }
+                return (st.phase == UpdatePhase::Failed) ? 1 : 0;
+            }
             LocalFree(argv);
         }
     }
 
-    HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\WinMonitor_SingleInstance_Mutex_v1");
-    if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND existing = FindWindowW(L"WinMonitor_MainWnd", nullptr);
-        if (existing) {
-            if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
-            ShowWindow(existing, SW_SHOW);
-            SetForegroundWindow(existing);
+    HANDLE hMutex = nullptr;
+    const int mutexAttempts = isPostUpdate ? 25 : 1;
+    for (int attempt = 0; attempt < mutexAttempts; ++attempt) {
+        hMutex = CreateMutexW(nullptr, TRUE, L"Local\\WinMonitor_SingleInstance_Mutex_v1");
+        if (!hMutex || GetLastError() != ERROR_ALREADY_EXISTS) {
+            break;
         }
         CloseHandle(hMutex);
-        return 0;
+        hMutex = nullptr;
+        if (attempt + 1 < mutexAttempts) {
+            Sleep(100);
+        } else {
+            HWND existing = FindWindowW(L"WinMonitor_MainWnd", nullptr);
+            if (existing) {
+                if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+                ShowWindow(existing, SW_SHOW);
+                SetForegroundWindow(existing);
+            }
+            return 0;
+        }
     }
 
     int exitCode = 0;

@@ -10,9 +10,12 @@ namespace MwInternal {
 
 
 constexpr wchar_t kMainClassName[] = L"WinMonitor_MainWnd";
-constexpr UINT_PTR kTimerRefresh   = 1;
-constexpr UINT_PTR kTimerCaret     = 2;
-constexpr UINT     kWmTrayIcon     = WM_APP + 10;
+constexpr UINT_PTR kTimerRefresh    = 1;
+constexpr UINT_PTR kTimerCaret      = 2;
+constexpr UINT_PTR kTimerAutoUpdate = 3;
+constexpr UINT     kWmTrayIcon      = WM_APP + 10;
+constexpr UINT     kWmUpdateNotify  = WM_APP + 20;
+constexpr UINT     kWmUpdateExit    = WM_APP + 21;
 constexpr int      kHotkeyOverlay  = 0x7001;
 constexpr int      kHotkeyUnlock   = 0x7002;
 
@@ -86,8 +89,10 @@ enum SettingsCtrlId : int {
     SET_GEN_FLAT_VIEW = 16,
     SET_GEN_EXTRA_COL = 17,
     SET_GEN_REFRESH = 20,
+    SET_GEN_AUTO_UPDATE = 24,
     SET_ACT_RUN_TASK = 18,
-    SET_ACT_CLEAR_PINS = 19
+    SET_ACT_CLEAR_PINS = 19,
+    SET_ACT_UPDATE = 25
 };
 
 inline bool HitRect(const D2D1_RECT_F& r, float x, float y) noexcept {

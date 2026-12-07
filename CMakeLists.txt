@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_executable(WinMonitor WIN32
     src/main.cpp
     src/core/i18n.cpp
+    src/core/updater.cpp
     src/telemetry/nt_queries.cpp
     src/telemetry/nt_queries_meta.cpp
     src/telemetry/nt_queries_devices.cpp
@@ -52,6 +53,7 @@ if(MSVC)
         /MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/resources/app.manifest
         /DELAYLOAD:shell32.dll
         /DELAYLOAD:version.dll
+        /DELAYLOAD:winhttp.dll
         $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>
     )
 endif()
@@ -65,6 +67,7 @@ target_link_libraries(WinMonitor PRIVATE
     version
     advapi32
     shell32
+    winhttp
     delayimp
     user32
     gdi32

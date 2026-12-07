@@ -244,6 +244,10 @@ void MainWindow::RenderNavToolbar(float W, float barY, float barH) {
         UiDraw::DrawIconSettings(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(),
                                  (rcBtnSettings_.left + rcBtnSettings_.right) * 0.5f,
                                  (y0 + y1) * 0.5f, 6.5f, active ? theme_.accent : theme_.textSecondary);
+        if (updater_.GetStatus().phase == UpdatePhase::Available) {
+            brush_->SetColor(theme_.green);
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rcBtnSettings_.right - 6.0f, rcBtnSettings_.top + 6.0f), 3.0f, 3.0f), brush_.Get());
+        }
     }
 
     // Theme Vector Button
@@ -511,6 +515,25 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
         fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         brush_->SetColor(hoveredBtnId_ == 15 ? theme_.accent : theme_.textSecondary);
         rt_->DrawTextW(runTxt, static_cast<UINT32>(std::wcslen(runTxt)), fmtBadge_.Get(), rcBtnRunTask_, brush_.Get());
+    }
+
+    // Subtle clickable update badge in footer when a new GitHub release is detected
+    UpdateStatus updSt = updater_.GetStatus();
+    if (updSt.phase == UpdatePhase::Available && !updSt.latestTag.empty()) {
+        wchar_t updTxt[64];
+        std::swprintf(updTxt, 64, I18n::Tr(I18n::S::UpdFooterBadgeFmt), updSt.latestTag.c_str());
+        rcBtnUpdateBadge_ = D2D1::RectF(actionRight - 96.0f, midY - 10.5f, actionRight, midY + 10.5f);
+        actionRight = rcBtnUpdateBadge_.left - 8.0f;
+        brush_->SetColor(hoveredBtnId_ == 17 ? theme_.green : theme_.greenSoft);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnUpdateBadge_, 5.0f, 5.0f), brush_.Get());
+        if (fmtBadge_) {
+            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(hoveredBtnId_ == 17 ? ColorHex(0xFFFFFF) : theme_.green);
+            rt_->DrawTextW(updTxt, static_cast<UINT32>(std::wcslen(updTxt)), fmtBadge_.Get(), rcBtnUpdateBadge_, brush_.Get());
+        }
+    } else {
+        rcBtnUpdateBadge_ = D2D1::RectF(0, 0, 0, 0);
     }
 
     if (fmtCardSub_) {

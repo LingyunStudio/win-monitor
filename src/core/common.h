@@ -123,6 +123,7 @@ struct AppSettings {
     bool isDarkTheme           = false; // Default Light Mode!
     AppLanguage language       = AppLanguage::Auto;
     bool closeToTray           = true;  // Close button minimizes to tray instead of exiting
+    bool autoCheckUpdates      = true;  // Silently check GitHub Releases on startup (system proxy -> direct)
     bool mainAlwaysOnTop       = false; // Task Manager Always-on-Top
     bool flatProcessView       = false; // false = Smart Grouped Tree, true = Flat Details List
     uint32_t refreshIntervalMs = 1000;
@@ -187,6 +188,7 @@ inline void LoadAppSettings(AppSettings& s) {
     s.isDarkTheme           = getInt(L"General", L"DarkTheme", 0) != 0;
     s.language              = static_cast<AppLanguage>(std::clamp(getInt(L"General", L"Language", 0), 0, 4));
     s.closeToTray           = getInt(L"General", L"CloseToTray", 1) != 0;
+    s.autoCheckUpdates      = getInt(L"General", L"AutoCheckUpdates", 1) != 0;
     s.mainAlwaysOnTop       = getInt(L"General", L"AlwaysOnTop", 0) != 0;
     s.flatProcessView       = getInt(L"General", L"FlatProcessView", 0) != 0;
     int rate                = getInt(L"General", L"RefreshMs", 1000);
@@ -237,6 +239,7 @@ inline void SaveAppSettings(const AppSettings& s) {
     setInt(L"General", L"DarkTheme", s.isDarkTheme ? 1 : 0);
     setInt(L"General", L"Language", static_cast<int>(s.language));
     setInt(L"General", L"CloseToTray", s.closeToTray ? 1 : 0);
+    setInt(L"General", L"AutoCheckUpdates", s.autoCheckUpdates ? 1 : 0);
     setInt(L"General", L"AlwaysOnTop", s.mainAlwaysOnTop ? 1 : 0);
     setInt(L"General", L"FlatProcessView", s.flatProcessView ? 1 : 0);
     setInt(L"General", L"RefreshMs", static_cast<int>(s.refreshIntervalMs));

@@ -27,6 +27,7 @@
 ### 4. 原生多语言与托盘极省内存常驻
 - **4 语言即时热切换**：内置 **自动跟随系统 / 简体中文 / 繁體中文 / English / 日本語**，切换后无需重启，主界面、悬浮窗、角色标签与右键菜单同步更新。
 - **关闭默认最小化至托盘**：点击右上角关闭按钮默认退入系统托盘（可在设置中改为直接退出），自动释放 Direct2D 渲染目标与临时缓存，后台常驻私有工作集 `< 1 MB`。所有配置持久化保存在 `%LOCALAPPDATA%\WinMonitor\settings.ini`。
+- **GitHub 在线自动更新（系统代理优先 + 无代理直连）**：内置延迟加载的 WinHTTP 客户端（零常驻内存开销），启动时静默检查 GitHub Releases 最新版本；自动优先使用 Windows 系统代理（支持手动代理与 PAC 自动配置），未开启代理或代理不可用时自动无缝回退直连；支持 HTTPS + GitHub 域名白名单校验、下载后 x64 PE 头部完整性校验以及无感原子替换重启。
 
 ---
 
@@ -56,7 +57,9 @@
     ├── main.cpp                          # 入口、单实例互斥、--verify 与 --preview
     ├── core/
     │   ├── common.h                      # ComPtr、AppSettings INI 持久化、色板、格式化
-    │   └── i18n.h / i18n.cpp             # 零堆分配 4 语言国际化引擎与角色本地化
+    │   ├── version.h                     # 版本号与 GitHub 仓库元数据
+    │   ├── i18n.h / i18n.cpp             # 零堆分配 4 语言国际化引擎与角色本地化
+    │   └── updater.h / updater.cpp       # 系统代理优先 + 直连回退的 GitHub 在线自动更新器
     ├── telemetry/
     │   ├── nt_queries.h / _internal.h    # 系统遥测接口与内部 NT/D3DKMT 声明
     │   ├── nt_queries.cpp                # 核心 CPU / 内存 / 进程快照采集
@@ -96,4 +99,4 @@
 build.bat
 ```
 
-编译产物位于 `build\WinMonitor.exe`（单文件约 810 KB，静态链接 CRT，无需安装 VC++ 运行库，任意 64 位 Win10/11 电脑开箱即用）。
+编译产物位于 `build\WinMonitor.exe`（单文件约 880 KB，静态链接 CRT，无需安装 VC++ 运行库，任意 64 位 Win10/11 电脑开箱即用）。

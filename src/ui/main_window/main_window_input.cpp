@@ -100,7 +100,22 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             } else {
                 KillTimer(hwnd_, kTimerCaret);
             }
+        } else if (wParam == kTimerAutoUpdate) {
+            KillTimer(hwnd_, kTimerAutoUpdate);
+            if (settings_.autoCheckUpdates) {
+                updater_.CheckForUpdatesAsync(true);
+            }
         }
+        return 0;
+
+    case kWmUpdateNotify:
+        if (hwnd_ && IsWindowVisible(hwnd_)) {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        return 0;
+
+    case kWmUpdateExit:
+        DestroyWindow(hwnd_);
         return 0;
 
     case WM_KILLFOCUS:
@@ -248,6 +263,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         else if (HitRect(rcBtnKill_, mx, my)) newBtn = 8;
         else if (HitRect(rcBtnOpenLoc_, mx, my)) newBtn = 14;
         else if (HitRect(rcBtnRunTask_, mx, my)) newBtn = 15;
+        else if (HitRect(rcBtnUpdateBadge_, mx, my)) newBtn = 17;
         else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
 
         int newRow = (activeTab_ != MainTab::Performance && HitRect(rcTableBody_, mx, my))
@@ -364,6 +380,13 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (HitRect(rcBtnKill_, mx, my))     { TerminateSelectedRow(false); return 0; }
         if (HitRect(rcBtnOpenLoc_, mx, my))  { OpenSelectedFileLocation(); return 0; }
         if (HitRect(rcBtnRunTask_, mx, my))  { RunNewTaskDialog(); return 0; }
+        if (HitRect(rcBtnUpdateBadge_, mx, my)) {
+            settingsOpen_ = true;
+            settingsCategory_ = 2;
+            settingsScrollY_ = settingsMaxScrollY_;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return 0;
+        }
         if (settingsOpen_) return 0;
 
         for (int i = 0; i < 4; ++i) {

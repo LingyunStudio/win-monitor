@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/common.h"
+#include "core/updater.h"
 #include "telemetry/nt_queries.h"
 #include "telemetry/process_grouper.h"
 #include "ui/icon_cache.h"
@@ -232,6 +233,7 @@ private:
     D2D1_RECT_F rcBtnRunTask_{};
     D2D1_RECT_F rcBtnOpenLoc_{};
     D2D1_RECT_F rcBtnKill_{};
+    D2D1_RECT_F rcBtnUpdateBadge_{};
 
     D2D1_RECT_F rcTableHeader_{};
     D2D1_RECT_F rcTableBody_{};
@@ -247,6 +249,8 @@ private:
         float diskLeft = 728, diskRight = 832;
         float extraLeft = 832, extraRight = 908;
     } cols_;
+
+    AppUpdater updater_;
 
     NOTIFYICONDATAW nid_{};
     bool trayAdded_ = false;

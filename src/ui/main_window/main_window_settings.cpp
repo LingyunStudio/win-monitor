@@ -544,6 +544,72 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
 
         drawRowActionBtn(y, rH, I18n::Tr(I18n::S::SetPinnedAppsLabel), I18n::Tr(I18n::S::SetPinnedAppsSub), I18n::Tr(I18n::S::SetPinnedAppsBtn), SET_ACT_CLEAR_PINS);
         y += rH + 14.0f;
+
+        // Card 4: 软件更新 (Online GitHub Auto-Update with System Proxy -> Direct fallback)
+        drawGroupLabel(I18n::Tr(I18n::S::SetGrpUpdate));
+        float c4Top = y;
+        drawCardBg(c4Top, c4Top + rH * 2.0f);
+
+        drawRowToggle(xL, xR, y, rH, I18n::Tr(I18n::S::SetAutoUpdateLabel), I18n::Tr(I18n::S::SetAutoUpdateSub),
+                      SET_GEN_AUTO_UPDATE, settings_.autoCheckUpdates);
+        y += rH; drawRowSep(y);
+
+        {
+            UpdateStatus ust = updater_.GetStatus();
+            wchar_t subBuf[192]{};
+            const wchar_t* btnTxt = I18n::Tr(I18n::S::UpdBtnCheck);
+            const wchar_t* viaTxt = I18n::Tr(ust.usedSystemProxy ? I18n::S::UpdViaProxy : I18n::S::UpdViaDirect);
+
+            switch (ust.phase) {
+            case UpdatePhase::Idle:
+                std::swprintf(subBuf, 192, I18n::Tr(I18n::S::UpdCurVerFmt), ust.currentVersion.c_str());
+                btnTxt = I18n::Tr(I18n::S::UpdBtnCheck);
+                break;
+            case UpdatePhase::Checking:
+                wcsncpy_s(subBuf, I18n::Tr(I18n::S::UpdChecking), _TRUNCATE);
+                btnTxt = I18n::Tr(I18n::S::UpdBtnChecking);
+                break;
+            case UpdatePhase::UpToDate:
+                std::swprintf(subBuf, 192, I18n::Tr(I18n::S::UpdUpToDateFmt), ust.currentVersion.c_str(), viaTxt);
+                btnTxt = I18n::Tr(I18n::S::UpdBtnCheck);
+                break;
+            case UpdatePhase::Available: {
+                std::wstring szStr = ust.assetSizeBytes > 0 ? FormatBytesMemory(ust.assetSizeBytes) : viaTxt;
+                std::swprintf(subBuf, 192, I18n::Tr(I18n::S::UpdAvailableFmt), ust.latestTag.c_str(), szStr.c_str());
+                btnTxt = I18n::Tr(I18n::S::UpdBtnDownload);
+                break;
+            }
+            case UpdatePhase::Downloading:
+                std::swprintf(subBuf, 192, I18n::Tr(I18n::S::UpdDownloadingFmt), ust.latestTag.c_str(), ust.progressPercent);
+                btnTxt = I18n::Tr(I18n::S::UpdBtnChecking);
+                break;
+            case UpdatePhase::ReadyToRestart:
+                wcsncpy_s(subBuf, I18n::Tr(I18n::S::UpdRestarting), _TRUNCATE);
+                btnTxt = I18n::Tr(I18n::S::UpdBtnChecking);
+                break;
+            case UpdatePhase::Failed:
+                if (ust.error == UpdateError::InvalidPayload) wcsncpy_s(subBuf, I18n::Tr(I18n::S::UpdFailInvalid), _TRUNCATE);
+                else if (ust.error == UpdateError::WriteFailed) wcsncpy_s(subBuf, I18n::Tr(I18n::S::UpdFailWrite), _TRUNCATE);
+                else wcsncpy_s(subBuf, I18n::Tr(I18n::S::UpdFailNetwork), _TRUNCATE);
+                btnTxt = I18n::Tr(I18n::S::UpdBtnRetry);
+                break;
+            }
+
+            drawRowActionBtn(y, rH, I18n::Tr(I18n::S::SetUpdateCheckLabel), subBuf, btnTxt, SET_ACT_UPDATE);
+
+            // Subtle download progress bar along bottom edge of row when downloading
+            if (ust.phase == UpdatePhase::Downloading) {
+                float barL = xL + 16.0f;
+                float barR = xR - 116.0f;
+                float barY = y + rH - 4.0f;
+                brush_->SetColor(theme_.bgInput);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL, barY, barR, barY + 2.5f), 1.2f, 1.2f), brush_.Get());
+                float fw = (barR - barL) * std::clamp(static_cast<float>(ust.progressPercent) / 100.0f, 0.02f, 1.0f);
+                brush_->SetColor(theme_.accent);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL, barY, barL + fw, barY + 2.5f), 1.2f, 1.2f), brush_.Get());
+            }
+        }
+        y += rH + 14.0f;
     }
 
     float totalContentH = (y - startY) + 12.0f;
@@ -692,6 +758,7 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
         case SET_GEN_REFRESH:
             settings_.refreshIntervalMs = (item.value == 0) ? 500 : (item.value == 1 ? 1000 : (item.value == 2 ? 2000 : 0));
             break;
+        case SET_GEN_AUTO_UPDATE: settings_.autoCheckUpdates = (item.value != 0); break;
         case SET_ACT_RUN_TASK:    RunNewTaskDialog(); return true;
         case SET_ACT_CLEAR_PINS:
             grouper_.ClearWatchedGroups();
@@ -700,6 +767,20 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
             RebuildRowsOnly();
             InvalidateRect(hwnd_, nullptr, FALSE);
             return true;
+        case SET_ACT_UPDATE: {
+            UpdateStatus ust = updater_.GetStatus();
+            if (ust.phase == UpdatePhase::Available) {
+                updater_.DownloadAndApplyAsync([this]() {
+                    if (hwnd_) PostMessageW(hwnd_, kWmUpdateExit, 0, 0);
+                });
+            } else if (ust.phase != UpdatePhase::Checking &&
+                       ust.phase != UpdatePhase::Downloading &&
+                       ust.phase != UpdatePhase::ReadyToRestart) {
+                updater_.CheckForUpdatesAsync(false);
+            }
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return true;
+        }
         }
         ApplySettingsToAll(true);
         return true;

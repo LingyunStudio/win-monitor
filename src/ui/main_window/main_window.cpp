@@ -170,6 +170,13 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
         SetTimer(hwnd_, kTimerRefresh, settings_.refreshIntervalMs, nullptr);
     }
 
+    updater_.SetNotifyCallback([this]() {
+        if (hwnd_) PostMessageW(hwnd_, kWmUpdateNotify, 0, 0);
+    });
+    if (settings_.autoCheckUpdates) {
+        SetTimer(hwnd_, kTimerAutoUpdate, 4500, nullptr);
+    }
+
     ShowWindow(hwnd_, nCmdShow);
     UpdateWindow(hwnd_);
 

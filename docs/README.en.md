@@ -27,6 +27,7 @@ A lightweight, high-performance native Windows system resource monitor built wit
 ### 4. Instant Multi-Language Switching & Ultra-Low Tray Footprint
 - **4 Languages Built-In**: **Auto (System) / 简体中文 / 繁體中文 / English / 日本語** — hot-switches every UI surface, role badge, overlay, and context menu without restarting.
 - **Minimize to Tray on Close**: Closing the window minimizes to the system tray by default (configurable in Settings), releasing Direct2D surfaces and transient buffers down to **< 1 MB** Private Working Set. Settings persist automatically to `%LOCALAPPDATA%\WinMonitor\settings.ini`.
+- **GitHub Online Auto-Update (System Proxy First + Direct Fallback)**: Uses delay-loaded WinHTTP (zero idle RAM) to check GitHub Releases automatically or on demand. Prefers Windows system proxy (manual proxy or PAC/WPAD) and seamlessly falls back to direct connection when no proxy is active; enforces HTTPS + GitHub host allowlist, x64 PE binary validation, and atomic self-replace & relaunch.
 
 ---
 
@@ -56,7 +57,9 @@ A lightweight, high-performance native Windows system resource monitor built wit
     ├── main.cpp                          # Entry point, single-instance guard, --verify & --preview
     ├── core/
     │   ├── common.h                      # ComPtr, AppSettings INI persistence, ThemePalette, formatters
-    │   └── i18n.h / i18n.cpp             # Zero-allocation 4-language engine & role localization
+    │   ├── version.h                     # Version constants & GitHub repository metadata
+    │   ├── i18n.h / i18n.cpp             # Zero-allocation 4-language engine & role localization
+    │   └── updater.h / updater.cpp       # Proxy-first WinHTTP GitHub Releases auto-updater
     ├── telemetry/
     │   ├── nt_queries.h / _internal.h    # Telemetry interfaces & internal NT/D3DKMT declarations
     │   ├── nt_queries.cpp                # Core CPU, memory & process snapshot collector
@@ -96,4 +99,4 @@ Requirements: Windows 10 / 11 (x64), CMake 3.20+, MSVC (Visual Studio Build Tool
 build.bat
 ```
 
-Output binary: `build\WinMonitor.exe` (~810 KB standalone executable, statically linked CRT — zero VC++ Redistributable required, runs out of the box on any 64-bit Windows 10/11 PC).
+Output binary: `build\WinMonitor.exe` (~880 KB standalone executable, statically linked CRT — zero VC++ Redistributable required, runs out of the box on any 64-bit Windows 10/11 PC).

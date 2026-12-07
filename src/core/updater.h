@@ -1,0 +1,78 @@
+#pragma once
+
+#include "core/common.h"
+#include <atomic>
+#include <functional>
+#include <mutex>
+#include <thread>
+
+enum class UpdatePhase : uint8_t {
+    Idle = 0,
+    Checking,
+    UpToDate,
+    Available,
+    Downloading,
+    ReadyToRestart,
+    Failed
+};
+
+enum class UpdateError : uint8_t {
+    None = 0,
+    NetworkFailed,
+    NoReleaseYet,
+    InvalidPayload,
+    WriteFailed
+};
+
+struct UpdateStatus {
+    UpdatePhase  phase = UpdatePhase::Idle;
+    UpdateError  error = UpdateError::None;
+    bool         usedSystemProxy = false;
+    std::wstring currentVersion;
+    std::wstring latestTag;
+    std::wstring downloadUrl;
+    std::wstring releaseHtmlUrl;
+    uint64_t     assetSizeBytes = 0;
+    uint64_t     downloadedBytes = 0;
+    int          progressPercent = 0; // 0..100
+};
+
+class AppUpdater {
+public:
+    AppUpdater();
+    ~AppUpdater();
+
+    AppUpdater(const AppUpdater&) = delete;
+    AppUpdater& operator=(const AppUpdater&) = delete;
+
+    // Set callback invoked on worker thread whenever status changes (caller posts message to UI HWND)
+    void SetNotifyCallback(std::function<void()> cb);
+
+    // Asynchronous check against GitHub Releases API (prefers system proxy, falls back to direct)
+    void CheckForUpdatesAsync(bool silent = false);
+
+    // Asynchronous download + PE validation + atomic self-replace & relaunch
+    void DownloadAndApplyAsync(std::function<void()> onReadyToExitApp);
+
+    // Thread-safe snapshot for UI rendering
+    UpdateStatus GetStatus() const;
+
+    // Synchronous probe used by CLI --check-update verification
+    static UpdateStatus CheckForUpdatesSync();
+
+    // Cleanup leftover .old binary from previous atomic update
+    static void CleanupPreviousUpdateArtifact() noexcept;
+
+    // Semantic version comparison: returns >0 if remote > current, 0 if equal, <0 if remote < current
+    static int CompareVersions(std::wstring_view remoteTag, std::wstring_view currentVer) noexcept;
+
+private:
+    void CancelAndJoin();
+    void PublishStatus(const UpdateStatus& st);
+
+    mutable std::mutex mutex_;
+    UpdateStatus status_{};
+    std::function<void()> notifyCb_;
+    std::atomic<bool> cancel_{ false };
+    std::thread worker_;
+};
