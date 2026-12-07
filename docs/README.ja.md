@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=1f2329)](https://github.com/LingyunStudio/win-monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
-
+[![LINUX DO](https://img.shields.io/badge/LINUX_DO-Community-blue?style=flat-square)](https://linux.do)
 **C++20 + Win32 + Direct2D / DirectWrite** のみで構築された、超軽量・高性能な Windows システムリソースモニターです。外部フレームワーク不使用、落ち着いた **ポーセリンライト + オブシディアンブラック** のネイティブ UI を採用し、メイン画面表示時のプライベートワーキングセットは約 **15 MB**、タスクトレイ格納時は **1 MB 未満**、デスクトップオーバーレイ表示時でも約 **6 MB** で常駐します。
 
 ![WinMonitor デスクトップオーバーレイ一覧](https://cdn.jsdelivr.net/gh/LingyunStudio/LingyunImg@master/2026/12/upgit_20261208_1796661468.png)

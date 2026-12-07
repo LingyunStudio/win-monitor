@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=1f2329)](https://github.com/LingyunStudio/win-monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
-
+[![LINUX DO](https://img.shields.io/badge/LINUX_DO-Community-blue?style=flat-square)](https://linux.do)
 基於 **C++20 + Win32 + Direct2D / DirectWrite** 打造的輕量級高效能 Windows 系統資源監視器。零第三方框架相依，預設採用通透清爽的 **Porcelain 淺色介面 + 曜石黑克制互動配色**，主畫面穩態私用工作集記憶體約 **15 MB**，關閉至系統匣背景常駐僅 **< 1 MB**，開啟懸浮窗記憶體佔用約 **6 MB**。
 
 ![WinMonitor 桌面懸浮窗樣式與版面總覽](https://cdn.jsdelivr.net/gh/LingyunStudio/LingyunImg@master/2026/12/upgit_20261208_1796661468.png)
