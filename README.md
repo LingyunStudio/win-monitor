@@ -1,0 +1,88 @@
+# WinMonitor
+
+**简体中文** | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md)
+
+基于 **C++20 + Win32 + Direct2D / DirectWrite** 打造的轻量级高性能 Windows 系统资源监视器。零第三方框架依赖，默认采用通透清爽的 **Porcelain 浅色界面 + 曜石黑克制交互配色**，主界面稳态私有工作集内存约 **10 MB**，关闭至托盘后台常驻仅 **< 1 MB**。
+
+---
+
+## 核心特性
+
+### 1. 现代化任务管理器与 4 层智能进程分组
+- **4 层智能归因与分组**：自动按 UWP/MSIX `PackageFamilyName`、进程树父子关系、宿主白名单隔离（`svchost.exe` / `dllhost.exe` / `conhost.exe` / `RuntimeBroker.exe` / `msedgewebview2.exe`）与同路径可执行文件聚合，并精准标注子进程角色（`主进程` / `GPU 进程` / `呈现器` / `实用工具` / `服务` / `COM 宿主`）。
+- **分组视图 / 平铺详情一键切换**：支持按 CPU、私有工作集、硬盘 I/O、PID、线程数、句柄数、提交内存排序。
+- **完整进程控制与安全保护**：右键支持设置进程优先级、开关 Windows 11 **效率模式 (EcoQoS)**、挂起/恢复进程、打开文件位置、文件属性、`Ctrl+N` 运行新任务；内置系统关键进程保护（阻止误杀 `csrss` / `lsass` / `dwm` / `System` 等关键进程）。
+- **原生体验搜索框**：支持逗号分隔多关键词检索（如 `chrome, gpu`），完整支持鼠标点击定位、拖选、双击选词、`Ctrl+A/C/X/V` 与方向键选区编辑。
+
+### 2. 可定制 4 项核心指标与多硬盘 / GPU 实时监控
+- **5 选 4 指标自由配置**：在 **设置 → 显示与格式** 中可从 **处理器 CPU / 物理内存 / 硬盘吞吐 / 实时网速 / 显卡 GPU** 5 项指标中自由选择 4 项展示，顶部 4 张 KPI 卡片与性能页 2×2 大图实时同步。
+- **多块物理硬盘分盘监控**：无需管理员权限，自动识别本机全部物理硬盘（`PhysicalDrive0..15`）及对应盘符与型号，性能页实时呈现每块硬盘的独立读写速率与活动负载条。
+- **零额外驻留内存 GPU 与显存监控**：启动时瞬时通过 DXGI 获取硬件显卡信息后立即卸载 DLL，稳态直接调用 `gdi32.dll` 内置的 `D3DKMTQueryStatistics` 内核接口，实时获取与任务管理器同源的 GPU 利用率与全系统显存占用。
+- **按需加载服务与启动项**：切换到 **服务** / **启动项** 标签时才动态查询，离开后自动释放内存；支持服务启停/重启与开机启动项一键启用/禁用。
+
+### 3. 高可读性深色透明桌面悬浮窗 & 钉选监控
+- **每像素 Alpha 预乘渲染**：通过 `UpdateLayeredWindow` 实现顺滑通透悬浮窗，提供 **深色透明（默认）**、**极暗通透**、**跟随主题**、**浅色透明** 4 种样式与 **标准卡片**、**紧凑横条**、**精简卡片** 3 种布局，不透明度支持 `35%–100%` 实时预览微调。
+- **钉选监控**：点击进程左侧图钉图标即可将 1 个或多个应用组钉选至悬浮窗，实时汇总整棵进程树的 CPU 与私有工作集内存，支持鼠标穿透模式（`Ctrl+Alt+U` 解锁）与多显示器边界自适应。
+
+### 4. 原生多语言与托盘极省内存常驻
+- **4 语言即时热切换**：内置 **自动跟随系统 / 简体中文 / 繁體中文 / English / 日本語**，切换后无需重启，主界面、悬浮窗、角色标签与右键菜单同步更新。
+- **关闭默认最小化至托盘**：点击右上角关闭按钮默认退入系统托盘（可在设置中改为直接退出），自动释放 Direct2D 渲染目标与临时缓存，后台常驻私有工作集 `< 1 MB`。所有配置持久化保存在 `%LOCALAPPDATA%\WinMonitor\settings.ini`。
+
+---
+
+## 快捷键一览
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `Ctrl + Alt + O` | 显示 / 隐藏桌面悬浮窗（全局热键） |
+| `Ctrl + Alt + U` | 解除悬浮窗鼠标点击穿透（全局热键） |
+| `Ctrl + F` | 聚焦并全选顶部搜索框 |
+| `Ctrl + N` | 打开系统「运行新任务」对话框 |
+| `F5` | 立即刷新当前视图数据 |
+| `Delete` | 结束当前选中的进程 / 进程组 |
+| `Esc` | 清空搜索框或退出设置页面 |
+
+---
+
+## 模块化代码架构
+
+```text
+src/
+├── main.cpp                      # 入口、单实例互斥、--verify 与 --preview 命令行模式
+├── common.h                      # 公共智能指针、AppSettings INI 持久化、主题色板、格式化工具
+├── i18n.h / i18n.cpp             # 零堆分配 4 语言国际化引擎与进程角色本地化
+├── ui_drawing.h                  # 纯 Direct2D 矢量图标与原生控件绘制原语
+├── icon_cache.h / .cpp           # 有界 PE 图标位图缓存
+├── nt_queries.h / _internal.h    # 系统遥测接口与内部 NT/D3DKMT 声明
+├── nt_queries.cpp                # 核心 CPU / 内存 / 进程快照采集
+├── nt_queries_meta.cpp           # 进程静态元数据缓存、版本号与命令行角色归因
+├── nt_queries_devices.cpp        # 多物理硬盘、网络接口与 D3DKMT GPU/显存采集
+├── nt_queries_system.cpp         # 服务、启动项、进程优先级 / EcoQoS / 挂起控制
+├── process_grouper.h / .cpp      # 4 层智能应用分组树、过滤、排序与钉选汇总引擎
+├── overlay_window.h / _internal.h# 桌面悬浮窗接口与布局常量
+├── overlay_window.cpp            # 悬浮窗生命周期、分层 DIB 表面、托盘交互与消息处理
+├── overlay_window_render.cpp     # 悬浮窗 4 种样式配色与 3 种布局渲染
+├── main_window.h / _internal.h   # 主窗口接口与内部公共工具
+├── main_window.cpp               # 主窗口生命周期、D2D 管理、托盘与采样主循环
+├── main_window_views.cpp         # 顶部导航栏、4 张可配置 KPI 卡片、底部状态栏
+├── main_window_process_table.cpp # 虚拟化进程树 / 平铺详情表格渲染
+├── main_window_tabs.cpp          # 性能 2×2 视图（含多硬盘/GPU）、服务视图、启动项视图
+├── main_window_settings.cpp      # 原生 WinUI 3 全页设置视图与 5 选 4 指标配置
+├── main_window_actions.cpp       # 进程/服务/启动项右键菜单、托盘菜单与系统动作
+├── main_window_search.cpp        # 原生级搜索框文字命中测试、选区与剪贴板编辑
+├── main_window_input.cpp         # 主窗口消息分发、鼠标/键盘/光标交互
+├── main_window_preview.cpp       # 离线位图预览导出（--preview）
+└── app.ico / app.rc / app.manifest
+```
+
+---
+
+## 编译与运行
+
+环境要求：Windows 10 / 11 (x64)、CMake 3.20+、MSVC (Visual Studio Build Tools, C++20)。
+
+```bat
+build.bat
+```
+
+编译产物位于 `build\WinMonitor.exe`（单文件约 515 KB，无外部 DLL 依赖）。

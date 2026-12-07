@@ -1,0 +1,443 @@
+#include "main_window_internal.h"
+
+using namespace MwInternal;
+
+void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) {
+    const float padX = 16.0f;
+    const float hdrH = 34.0f;
+    const float scrollW = 8.0f;
+
+    D2D1_RECT_F rcContainer = D2D1::RectF(padX, tableTop, W - padX, tableBottom);
+    rcTableHeader_ = D2D1::RectF(padX, tableTop, W - padX, tableTop + hdrH);
+    rcTableBody_   = D2D1::RectF(padX, tableTop + hdrH, W - padX - scrollW - 4.0f, tableBottom);
+    rcScrollTrack_ = D2D1::RectF(W - padX - scrollW - 2.0f, tableTop + hdrH + 4.0f, W - padX - 2.0f, tableBottom - 4.0f);
+
+    float rightEdge = rcTableBody_.right;
+    float extraW = (settings_.extraColumn == ExtraColumnMode::Commit) ? 92.0f : 72.0f;
+    cols_.extraRight = rightEdge;       cols_.extraLeft = cols_.extraRight - extraW;
+    cols_.diskRight  = cols_.extraLeft; cols_.diskLeft  = cols_.diskRight  - 102.0f;
+    cols_.memRight   = cols_.diskLeft;  cols_.memLeft   = cols_.memRight   - 130.0f;
+    cols_.cpuRight   = cols_.memLeft;   cols_.cpuLeft   = cols_.cpuRight   - 92.0f;
+    cols_.pidRight   = cols_.cpuLeft;   cols_.pidLeft   = cols_.pidRight   - 74.0f;
+    cols_.watchLeft  = rcTableBody_.left;
+    cols_.watchRight = cols_.watchLeft + 44.0f;
+    cols_.nameLeft   = cols_.watchRight;
+    cols_.nameRight  = std::max(cols_.nameLeft + 200.0f, cols_.pidLeft);
+
+    ClampScrollOffset();
+
+    if (!theme_.isDark) {
+        brush_->SetColor(ColorHex(0x0F172A, 0.04f));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcContainer.left + 1.0f, rcContainer.top + 2.0f, rcContainer.right - 1.0f, rcContainer.bottom + 1.5f), 10.0f, 10.0f), brush_.Get());
+    }
+
+    brush_->SetColor(theme_.bgSurface);
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get());
+
+    brush_->SetColor(theme_.bgElevated);
+    rt_->FillRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(padX, tableTop, W - padX, tableTop + hdrH + 6.0f), 10.0f, 10.0f),
+        brush_.Get());
+    brush_->SetColor(theme_.bgSurface);
+    rt_->FillRectangle(D2D1::RectF(padX, tableTop + hdrH, W - padX, tableTop + hdrH + 8.0f), brush_.Get());
+
+    brush_->SetColor(theme_.borderSubtle);
+    rt_->DrawLine(D2D1::Point2F(padX, tableTop + hdrH), D2D1::Point2F(W - padX, tableTop + hdrH), brush_.Get(), 1.0f);
+
+    auto drawColHdr = [&](float x0, float x1, const wchar_t* title, SortColumn col, bool sortable, DWRITE_TEXT_ALIGNMENT align) {
+        if (!fmtColHeader_) return;
+        bool isSorted = sortable && (sortCol_ == col);
+        fmtColHeader_->SetTextAlignment(align);
+        fmtColHeader_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        brush_->SetColor(isSorted ? theme_.accent : theme_.textSecondary);
+
+        float textLeft = x0 + 6.0f;
+        float textRight = x1 - (isSorted && align == DWRITE_TEXT_ALIGNMENT_TRAILING ? 18.0f : 8.0f);
+        rt_->DrawTextW(title, static_cast<UINT32>(std::wcslen(title)), fmtColHeader_.Get(),
+                       D2D1::RectF(textLeft, tableTop, textRight, tableTop + hdrH), brush_.Get());
+
+        if (isSorted) {
+            float arrowX = (align == DWRITE_TEXT_ALIGNMENT_TRAILING) ? (x1 - 10.0f) : (x0 + 100.0f);
+            UiDraw::DrawIconArrowVertical(rt_, brush_.Get(), roundStroke_.Get(),
+                                          arrowX, tableTop + hdrH * 0.5f, 4.0f, sortDesc_, theme_.accent);
+        }
+    };
+
+    drawColHdr(cols_.watchLeft, cols_.watchRight, I18n::Tr(I18n::S::ColPin), SortColumn::Name, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+    float inlineRight = cols_.nameRight - 6.0f;
+    // Inline [展开全部 / 折叠全部] button (only in grouped mode)
+    if (!settings_.flatProcessView) {
+        const wchar_t* expLabel = I18n::Tr(allExpanded_ ? I18n::S::PillCollapseAll : I18n::S::PillExpandAll);
+        float expW = (I18n::ActiveLangIndex() == 3) ? 72.0f : 60.0f;
+        rcBtnExpandAll_ = D2D1::RectF(inlineRight - expW, tableTop + 6.0f, inlineRight, tableTop + hdrH - 6.0f);
+        inlineRight = rcBtnExpandAll_.left - 4.0f;
+        if (hoveredBtnId_ == 5) {
+            brush_->SetColor(theme_.bgRowHover);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnExpandAll_, 5.0f, 5.0f), brush_.Get());
+        }
+        if (fmtBadge_) {
+            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(hoveredBtnId_ == 5 ? theme_.accent : theme_.textMuted);
+            rt_->DrawTextW(expLabel, static_cast<UINT32>(std::wcslen(expLabel)), fmtBadge_.Get(), rcBtnExpandAll_, brush_.Get());
+        }
+    } else {
+        rcBtnExpandAll_ = D2D1::RectF(0, 0, 0, 0);
+    }
+
+    // Inline [分组 / 平铺] Task Manager view mode pill
+    const wchar_t* vmLabel = I18n::Tr(settings_.flatProcessView ? I18n::S::PillFlatView : I18n::S::PillGroupView);
+    float vmW = 58.0f;
+    rcBtnViewMode_ = D2D1::RectF(inlineRight - vmW, tableTop + 6.0f, inlineRight, tableTop + hdrH - 6.0f);
+    inlineRight = rcBtnViewMode_.left - 4.0f;
+    {
+        bool active = settings_.flatProcessView;
+        if (active || hoveredBtnId_ == 13) {
+            brush_->SetColor(active ? theme_.accentSoft : theme_.bgRowHover);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnViewMode_, 5.0f, 5.0f), brush_.Get());
+        }
+        if (fmtBadge_) {
+            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(active || hoveredBtnId_ == 13 ? theme_.accent : theme_.textMuted);
+            rt_->DrawTextW(vmLabel, static_cast<UINT32>(std::wcslen(vmLabel)), fmtBadge_.Get(), rcBtnViewMode_, brush_.Get());
+        }
+    }
+
+    drawColHdr(cols_.nameLeft, inlineRight,
+               I18n::Tr(settings_.flatProcessView ? I18n::S::ColProcRole : I18n::S::ColGroupRole),
+               SortColumn::Name, true, DWRITE_TEXT_ALIGNMENT_LEADING);
+
+    drawColHdr(cols_.pidLeft,  cols_.pidRight,  L"PID", SortColumn::Pid, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    drawColHdr(cols_.cpuLeft,  cols_.cpuRight,  L"CPU", SortColumn::Cpu, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    drawColHdr(cols_.memLeft,  cols_.memRight,  I18n::Tr(I18n::S::ColPrivWs), SortColumn::Memory, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    drawColHdr(cols_.diskLeft, cols_.diskRight, I18n::Tr(I18n::S::ColDiskIo), SortColumn::DiskIo, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    SortColumn extraSort = (settings_.extraColumn == ExtraColumnMode::Handles) ? SortColumn::Handles :
+                           (settings_.extraColumn == ExtraColumnMode::Commit ? SortColumn::Commit : SortColumn::Threads);
+    const wchar_t* extraTitle = (settings_.extraColumn == ExtraColumnMode::Handles) ? I18n::Tr(I18n::S::ColHandles) :
+                                (settings_.extraColumn == ExtraColumnMode::Commit ? I18n::Tr(I18n::S::ColCommit) : I18n::Tr(I18n::S::ColThreads));
+    drawColHdr(cols_.extraLeft, cols_.extraRight, extraTitle, extraSort, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    // Virtualized Table Body
+    rt_->PushAxisAlignedClip(rcTableBody_, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+    auto measureTextWidth = [&](std::wstring_view text, IDWriteTextFormat* fmt, float maxW) -> float {
+        if (!dwriteFactory_ || !fmt || text.empty() || maxW <= 0.0f) return 0.0f;
+        ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(dwriteFactory_->CreateTextLayout(
+                text.data(), static_cast<UINT32>(text.size()), fmt, maxW, 32.0f, layout.GetAddressOf()))) {
+            return static_cast<float>(text.size()) * 7.5f;
+        }
+        DWRITE_TEXT_METRICS tm{};
+        layout->GetMetrics(&tm);
+        return tm.widthIncludingTrailingWhitespace;
+    };
+
+    auto drawPill = [&](float x, float centerY, std::wstring_view text, const D2D1_COLOR_F& fg, const D2D1_COLOR_F& bg, float maxRight) -> float {
+        if (!fmtBadge_ || text.empty() || x + 22.0f > maxRight) return x;
+        float tw = measureTextWidth(text, fmtBadge_.Get(), maxRight - x - 12.0f);
+        float pw = std::min(tw + 11.0f, maxRight - x);
+        D2D1_RECT_F rcP = D2D1::RectF(x, centerY - 9.0f, x + pw, centerY + 9.0f);
+        brush_->SetColor(bg);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcP, 4.5f, 4.5f), brush_.Get());
+        fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        brush_->SetColor(fg);
+        rt_->DrawTextW(text.data(), static_cast<UINT32>(text.size()), fmtBadge_.Get(), rcP, brush_.Get());
+        return rcP.right + 6.0f;
+    };
+
+    if (flatRows_.empty() && fmtNav_) {
+        fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        brush_->SetColor(theme_.textMuted);
+        const wchar_t* emptyTxt = I18n::Tr(onlyWatchedFilter_ ? I18n::S::EmptyPinnedHint : I18n::S::EmptySearchHint);
+        rt_->DrawTextW(emptyTxt, static_cast<UINT32>(std::wcslen(emptyTxt)), fmtNav_.Get(), rcTableBody_, brush_.Get());
+    }
+
+    const auto& groups = grouper_.GetFullGroups();
+    float curY = rcTableBody_.top - scrollY_;
+
+    for (size_t i = 0; i < flatRows_.size(); ++i) {
+        const FlatTableRow& row = flatRows_[i];
+        const float rowH = (row.isGroupHeader || row.isFlatDetail) ? kGroupRowH : kChildRowH;
+        const float nextY = curY + rowH;
+
+        if (nextY < rcTableBody_.top) { curY = nextY; continue; }
+        if (curY > rcTableBody_.bottom) break;
+        if (row.groupIndex >= groups.size()) { curY = nextY; continue; }
+
+        const ProcessGroupNode& grp = groups[row.groupIndex];
+        D2D1_RECT_F rcRow = D2D1::RectF(rcTableBody_.left + 4.0f, curY + 1.0f, rcTableBody_.right - 2.0f, nextY - 1.0f);
+        const bool isSel = (static_cast<int>(i) == selectedRow_);
+        const bool isHov = (static_cast<int>(i) == hoveredRow_);
+
+        if (isSel) {
+            brush_->SetColor(theme_.bgRowSelected);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcRow, 6.0f, 6.0f), brush_.Get());
+            brush_->SetColor(theme_.accent);
+            rt_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(rcRow.left + 1.5f, curY + 7.0f, rcRow.left + 4.5f, nextY - 7.0f), 1.5f, 1.5f),
+                brush_.Get());
+        } else if (isHov) {
+            brush_->SetColor(theme_.bgRowHover);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcRow, 6.0f, 6.0f), brush_.Get());
+        } else if (!row.isGroupHeader && !row.isFlatDetail) {
+            brush_->SetColor(theme_.bgRowAlt);
+            rt_->FillRectangle(D2D1::RectF(rcTableBody_.left, curY, rcTableBody_.right, nextY), brush_.Get());
+        }
+
+        if ((row.isGroupHeader || row.isFlatDetail) && i > 0 && !isSel && !isHov) {
+            brush_->SetColor(theme_.borderSubtle);
+            rt_->DrawLine(D2D1::Point2F(cols_.nameLeft, curY), D2D1::Point2F(rcTableBody_.right - 6.0f, curY), brush_.Get(), 1.0f);
+        }
+
+        const float midY = (curY + nextY) * 0.5f;
+
+        if (row.isGroupHeader) {
+            // 1. Sleek Vector Pushpin ("钉选") Toggle
+            UiDraw::DrawPinToggle(rt_, brush_.Get(), roundStroke_.Get(),
+                                  (cols_.watchLeft + cols_.watchRight) * 0.5f, midY,
+                                  row.isWatched, isHov, theme_);
+
+            // 2. Disclosure Chevron
+            float xCur = cols_.nameLeft + 4.0f;
+            if (grp.totalProcessCount > 1) {
+                UiDraw::DrawIconChevron(rt_, brush_.Get(), roundStroke_.Get(),
+                                        xCur + 6.0f, midY, 3.8f, row.isExpanded, theme_.textSecondary);
+            }
+            xCur += 18.0f;
+
+            // 3. App Icon
+            D2D1_RECT_F rcIcon = D2D1::RectF(xCur, midY - 9.5f, xCur + 19.0f, midY + 9.5f);
+            ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt_, grp.iconExePath, 24);
+            if (bmp) {
+                rt_->DrawBitmap(bmp, rcIcon, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            } else {
+                bool isSys = grp.isBlacklistedHost || grp.groupKey.starts_with(L"KERNEL:");
+                UiDraw::DrawFallbackProcessIcon(rt_, brush_.Get(), fmtBadge_.Get(), rcIcon,
+                                                grp.displayName, isSys, theme_);
+            }
+            xCur += 26.0f;
+
+            // 4. Group Name + Badges + Subtitle
+            float nameMaxRight = cols_.nameRight - 8.0f;
+            float badgeReserve = row.hasFilterBadge ? 132.0f : (grp.totalProcessCount > 1 ? 46.0f : 12.0f);
+            if (grp.origin == GroupLayerOrigin::Package) badgeReserve += 42.0f;
+
+            float maxTitleW = std::max(60.0f, nameMaxRight - xCur - badgeReserve);
+            float actualTitleW = measureTextWidth(grp.displayName, fmtGroupName_.Get(), maxTitleW);
+            float titleDrawW = std::min(actualTitleW + 3.0f, maxTitleW);
+
+            if (fmtGroupName_) {
+                fmtGroupName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtGroupName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textPrimary);
+                rt_->DrawTextW(grp.displayName.c_str(), static_cast<UINT32>(grp.displayName.size()),
+                               fmtGroupName_.Get(), D2D1::RectF(xCur, curY, xCur + titleDrawW, nextY), brush_.Get());
+            }
+            float pillX = xCur + titleDrawW + 6.0f;
+
+            if (grp.origin == GroupLayerOrigin::Package) {
+                pillX = drawPill(pillX, midY, L"UWP", theme_.purple, theme_.purpleSoft, nameMaxRight);
+            }
+            if (row.hasFilterBadge) {
+                wchar_t fltBuf[48];
+                std::swprintf(fltBuf, 48, I18n::Tr(I18n::S::BadgeFilterFmt), row.visibleMatchCount, row.totalMemberCount);
+                pillX = drawPill(pillX, midY, fltBuf, theme_.accent, theme_.accentSoft, nameMaxRight);
+            } else if (grp.totalProcessCount > 1) {
+                wchar_t cntBuf[24];
+                std::swprintf(cntBuf, 24, L"%u", grp.totalProcessCount);
+                pillX = drawPill(pillX, midY, cntBuf, theme_.textSecondary, theme_.bgInput, nameMaxRight);
+            }
+
+            if (!grp.subtitle.empty() && fmtCardSub_ && pillX + 45.0f < nameMaxRight) {
+                fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textMuted);
+                rt_->DrawTextW(grp.subtitle.c_str(), static_cast<UINT32>(grp.subtitle.size()),
+                               fmtCardSub_.Get(), D2D1::RectF(pillX + 2.0f, curY, nameMaxRight, nextY), brush_.Get());
+            }
+
+            // 5. Restrained Heat Tint (only for genuinely elevated CPU >= 15%, clean Task Manager style)
+            if (grp.totalCpuPercent >= 15.0) {
+                D2D1_RECT_F rcHeat = D2D1::RectF(cols_.cpuLeft + 8.0f, curY + 5.0f, cols_.cpuRight - 4.0f, nextY - 5.0f);
+                brush_->SetColor(grp.totalCpuPercent >= 45.0 ? theme_.redSoft : theme_.amberSoft);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcHeat, 4.0f, 4.0f), brush_.Get());
+            }
+
+            // 6. Full-group Real Totals
+            if (fmtMetric_) {
+                fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+                wchar_t pidStr[24];
+                std::swprintf(pidStr, 24, L"%u", grp.representativePid);
+                brush_->SetColor(theme_.textMuted);
+                rt_->DrawTextW(pidStr, static_cast<UINT32>(std::wcslen(pidStr)), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 8.0f, nextY), brush_.Get());
+
+                std::wstring cpuStr = FormatPercent(grp.totalCpuPercent, settings_.showDecimals);
+                brush_->SetColor(grp.totalCpuPercent >= 35.0 ? theme_.red :
+                                 (grp.totalCpuPercent >= 8.0 ? theme_.amber :
+                                 (grp.totalCpuPercent >= 0.1 ? theme_.textPrimary : theme_.textMuted)));
+                rt_->DrawTextW(cpuStr.c_str(), static_cast<UINT32>(cpuStr.size()), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.cpuLeft + 4.0f, curY, cols_.cpuRight - 10.0f, nextY), brush_.Get());
+
+                std::wstring memStr = FormatBytesMemory(grp.totalPrivateWorkingSet);
+                brush_->SetColor(theme_.textPrimary);
+                rt_->DrawTextW(memStr.c_str(), static_cast<UINT32>(memStr.size()), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.memLeft + 4.0f, curY, cols_.memRight - 8.0f, nextY), brush_.Get());
+
+                std::wstring ioStr = FormatBytesRate(grp.totalIoBytesPerSec);
+                brush_->SetColor(grp.totalIoBytesPerSec >= 1024.0 ? theme_.green : theme_.textMuted);
+                rt_->DrawTextW(ioStr.c_str(), static_cast<UINT32>(ioStr.size()), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.diskLeft + 4.0f, curY, cols_.diskRight - 8.0f, nextY), brush_.Get());
+
+                std::wstring extraStr;
+                if (settings_.extraColumn == ExtraColumnMode::Handles) {
+                    wchar_t b[24]; std::swprintf(b, 24, L"%u", grp.totalHandles); extraStr = b;
+                } else if (settings_.extraColumn == ExtraColumnMode::Commit) {
+                    extraStr = FormatBytesMemory(grp.totalCommitBytes);
+                } else {
+                    wchar_t b[24]; std::swprintf(b, 24, L"%u", grp.totalThreads); extraStr = b;
+                }
+                brush_->SetColor(theme_.textSecondary);
+                rt_->DrawTextW(extraStr.c_str(), static_cast<UINT32>(extraStr.size()), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.extraLeft + 4.0f, curY, cols_.extraRight - 10.0f, nextY), brush_.Get());
+            }
+        } else if (row.memberIndex < grp.members.size()) {
+            const ProcessMemberNode& m = grp.members[row.memberIndex];
+            float xCur = cols_.nameLeft;
+
+            if (row.isFlatDetail) {
+                // Flat Task Manager Details row
+                UiDraw::DrawPinToggle(rt_, brush_.Get(), roundStroke_.Get(),
+                                      (cols_.watchLeft + cols_.watchRight) * 0.5f, midY,
+                                      row.isWatched, isHov, theme_);
+                xCur += 8.0f;
+                D2D1_RECT_F rcIcon = D2D1::RectF(xCur, midY - 9.0f, xCur + 18.0f, midY + 9.0f);
+                std::wstring exePath(m.FullPath());
+                ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt_, exePath.empty() ? grp.iconExePath : exePath, 24);
+                if (bmp) {
+                    rt_->DrawBitmap(bmp, rcIcon, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                } else {
+                    UiDraw::DrawFallbackProcessIcon(rt_, brush_.Get(), fmtBadge_.Get(), rcIcon,
+                                                    m.imageName, grp.isBlacklistedHost, theme_);
+                }
+                xCur += 25.0f;
+            } else {
+                // Indented tree child row
+                float indent = 32.0f + static_cast<float>(m.treeDepth) * 16.0f;
+                xCur = cols_.nameLeft + indent;
+                brush_->SetColor(theme_.borderStrong);
+                float branchX = xCur - 11.0f;
+                rt_->DrawLine(D2D1::Point2F(branchX, curY),
+                              D2D1::Point2F(branchX, m.isLastSibling ? midY : nextY), brush_.Get(), 1.0f);
+                rt_->DrawLine(D2D1::Point2F(branchX, midY),
+                              D2D1::Point2F(branchX + 7.0f, midY), brush_.Get(), 1.0f);
+            }
+
+            std::wstring_view role = m.RoleLabel();
+            float nameMaxRight = cols_.nameRight - 8.0f;
+            float roleReserve = role.empty() ? 8.0f : 115.0f;
+            float maxChildW = std::max(50.0f, nameMaxRight - xCur - roleReserve);
+            IDWriteTextFormat* nameFmt = row.isFlatDetail ? fmtGroupName_.Get() : fmtChildName_.Get();
+            float actualW = measureTextWidth(m.imageName, nameFmt, maxChildW);
+            float drawW = std::min(actualW + 3.0f, maxChildW);
+
+            if (nameFmt) {
+                nameFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                nameFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(row.isFlatDetail ? theme_.textPrimary : theme_.textSecondary);
+                rt_->DrawTextW(m.imageName.c_str(), static_cast<UINT32>(m.imageName.size()),
+                               nameFmt, D2D1::RectF(xCur, curY, xCur + drawW, nextY), brush_.Get());
+            }
+
+            float pillX = xCur + drawW + 6.0f;
+            if (!role.empty()) {
+                std::wstring locRole = I18n::LocalizeRole(role);
+                D2D1_COLOR_F rFg = theme_.textSecondary;
+                D2D1_COLOR_F rBg = theme_.bgInput;
+                if (ContainsIgnoreCase(role, L"GPU")) {
+                    rFg = theme_.amber; rBg = theme_.amberSoft;
+                } else if (ContainsIgnoreCase(role, L"呈现器")) {
+                    rFg = theme_.accent; rBg = theme_.accentSoft;
+                }
+                pillX = drawPill(pillX, midY, locRole, rFg, rBg, nameMaxRight);
+            }
+
+            if (row.isFlatDetail && !m.FriendlyName().empty() && fmtCardSub_ && pillX + 40.0f < nameMaxRight) {
+                std::wstring_view fn = m.FriendlyName();
+                fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textMuted);
+                rt_->DrawTextW(fn.data(), static_cast<UINT32>(fn.size()), fmtCardSub_.Get(),
+                               D2D1::RectF(pillX + 2.0f, curY, nameMaxRight, nextY), brush_.Get());
+            }
+
+            if (fmtMetric_) {
+                fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+                wchar_t pidStr[24];
+                std::swprintf(pidStr, 24, L"%u", m.pid);
+                brush_->SetColor(theme_.textMuted);
+                rt_->DrawTextW(pidStr, static_cast<UINT32>(std::wcslen(pidStr)), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 8.0f, nextY), brush_.Get());
+
+                std::wstring cpuStr = FormatPercent(m.cpuPercent, settings_.showDecimals);
+                brush_->SetColor(m.cpuPercent >= 10.0 ? theme_.amber :
+                                 (m.cpuPercent >= 0.1 ? (row.isFlatDetail ? theme_.textPrimary : theme_.textSecondary) : theme_.textMuted));
+                rt_->DrawTextW(cpuStr.c_str(), static_cast<UINT32>(cpuStr.size()), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.cpuLeft + 4.0f, curY, cols_.cpuRight - 10.0f, nextY), brush_.Get());
+
+                std::wstring memStr = FormatBytesMemory(m.privateWorkingSet);
+                brush_->SetColor(row.isFlatDetail ? theme_.textPrimary : theme_.textSecondary);
+                rt_->DrawTextW(memStr.c_str(), static_cast<UINT32>(memStr.size()), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.memLeft + 4.0f, curY, cols_.memRight - 8.0f, nextY), brush_.Get());
+
+                std::wstring ioStr = FormatBytesRate(m.ioBytesPerSec);
+                brush_->SetColor(m.ioBytesPerSec >= 1024.0 ? theme_.green : theme_.textMuted);
+                rt_->DrawTextW(ioStr.c_str(), static_cast<UINT32>(ioStr.size()), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.diskLeft + 4.0f, curY, cols_.diskRight - 8.0f, nextY), brush_.Get());
+
+                std::wstring extraStr;
+                if (settings_.extraColumn == ExtraColumnMode::Handles) {
+                    wchar_t b[24]; std::swprintf(b, 24, L"%u", m.handleCount); extraStr = b;
+                } else if (settings_.extraColumn == ExtraColumnMode::Commit) {
+                    extraStr = FormatBytesMemory(m.commitBytes);
+                } else {
+                    wchar_t b[24]; std::swprintf(b, 24, L"%u", m.threadCount); extraStr = b;
+                }
+                brush_->SetColor(theme_.textMuted);
+                rt_->DrawTextW(extraStr.c_str(), static_cast<UINT32>(extraStr.size()), fmtMetric_.Get(),
+                               D2D1::RectF(cols_.extraLeft + 4.0f, curY, cols_.extraRight - 10.0f, nextY), brush_.Get());
+            }
+        }
+
+        curY = nextY;
+    }
+
+    rt_->PopAxisAlignedClip();
+
+    // Minimalist Floating Scrollbar
+    float trackH = rcScrollTrack_.bottom - rcScrollTrack_.top;
+    if (maxScrollY_ > 1.0f && trackH > 20.0f) {
+        float viewH = rcTableBody_.bottom - rcTableBody_.top;
+        float thumbH = std::clamp((viewH / (viewH + maxScrollY_)) * trackH, 28.0f, trackH);
+        float thumbY = rcScrollTrack_.top + (scrollY_ / maxScrollY_) * (trackH - thumbH);
+        rcScrollThumb_ = D2D1::RectF(rcScrollTrack_.left + 1.5f, thumbY, rcScrollTrack_.right - 1.5f, thumbY + thumbH);
+
+        brush_->SetColor(draggingScrollbar_ ? theme_.accent : theme_.borderStrong);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcScrollThumb_, 3.0f, 3.0f), brush_.Get());
+    } else {
+        rcScrollThumb_ = D2D1::RectF(0, 0, 0, 0);
+    }
+
+    brush_->SetColor(theme_.borderSubtle);
+    rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get(), 1.0f);
+}
+

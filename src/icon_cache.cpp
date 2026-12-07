@@ -1,0 +1,136 @@
+#include "icon_cache.h"
+
+namespace {
+
+using FnPrivateExtractIconsW = UINT(WINAPI*)(
+    LPCWSTR szFileName,
+    int nIconIndex,
+    int cxIcon,
+    int cyIcon,
+    HICON* phicon,
+    UINT* piconid,
+    UINT nIcons,
+    UINT flags);
+
+bool ExtractIconPixelsBGRA(const std::wstring& exePath, uint32_t sz, std::vector<uint32_t>& outPixels) {
+    if (exePath.empty() || sz == 0 || sz > 64) return false;
+
+    static FnPrivateExtractIconsW s_PrivateExtractIconsW = reinterpret_cast<FnPrivateExtractIconsW>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "PrivateExtractIconsW"));
+
+    HICON hIcon = nullptr;
+    if (s_PrivateExtractIconsW) {
+        UINT iconId = 0;
+        UINT extracted = s_PrivateExtractIconsW(
+            exePath.c_str(), 0, static_cast<int>(sz), static_cast<int>(sz), &hIcon, &iconId, 1, 0);
+        if (extracted == 0 || extracted == 0xFFFFFFFFU) {
+            hIcon = nullptr;
+        }
+    }
+    if (!hIcon) return false;
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = static_cast<LONG>(sz);
+    bmi.bmiHeader.biHeight      = -static_cast<LONG>(sz); // Top-down DIB
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void* dibBits = nullptr;
+    HDC hdcScreen = GetDC(nullptr);
+    HDC hdcMem    = CreateCompatibleDC(hdcScreen);
+    HBITMAP hBmp  = CreateDIBSection(hdcMem, &bmi, DIB_RGB_COLORS, &dibBits, nullptr, 0);
+
+    bool ok = false;
+    if (hBmp && dibBits) {
+        HGDIOBJ oldObj = SelectObject(hdcMem, hBmp);
+        std::memset(dibBits, 0, sz * sz * sizeof(uint32_t));
+        if (DrawIconEx(hdcMem, 0, 0, hIcon, static_cast<int>(sz), static_cast<int>(sz), 0, nullptr, DI_NORMAL)) {
+            outPixels.resize(sz * sz);
+            const auto* src = static_cast<const uint32_t*>(dibBits);
+
+            bool hasAlpha = false;
+            for (uint32_t i = 0; i < sz * sz; ++i) {
+                if ((src[i] & 0xFF000000U) != 0) {
+                    hasAlpha = true;
+                    break;
+                }
+            }
+
+            // Convert straight BGRA to premultiplied BGRA for Direct2D D2D1_ALPHA_MODE_PREMULTIPLIED
+            for (uint32_t i = 0; i < sz * sz; ++i) {
+                uint32_t px = src[i];
+                uint32_t a  = (px >> 24) & 0xFF;
+                uint32_t r  = (px >> 16) & 0xFF;
+                uint32_t g  = (px >> 8)  & 0xFF;
+                uint32_t b  = px & 0xFF;
+                if (!hasAlpha) {
+                    a = (r == 0 && g == 0 && b == 0) ? 0 : 255;
+                }
+                r = (r * a + 127) / 255;
+                g = (g * a + 127) / 255;
+                b = (b * a + 127) / 255;
+                outPixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+            ok = true;
+        }
+        SelectObject(hdcMem, oldObj);
+    }
+
+    if (hBmp) DeleteObject(hBmp);
+    if (hdcMem) DeleteDC(hdcMem);
+    if (hdcScreen) ReleaseDC(nullptr, hdcScreen);
+    DestroyIcon(hIcon);
+    return ok;
+}
+
+} // namespace
+
+void IconBitmapCache::ClearRenderTargetBitmaps() {
+    cache_.clear();
+    scratchPixels_.clear();
+    scratchPixels_.shrink_to_fit();
+    boundRt_ = nullptr;
+}
+
+ID2D1Bitmap* IconBitmapCache::GetOrLoadIcon(
+    ID2D1RenderTarget* rt,
+    const std::wstring& fullExePath,
+    uint32_t iconPx) {
+    if (!rt || fullExePath.empty()) return nullptr;
+    if (boundRt_ != rt) {
+        cache_.clear();
+        boundRt_ = rt;
+    }
+
+    std::wstring key = ToLowerW(fullExePath);
+    auto it = cache_.find(key);
+    if (it != cache_.end()) {
+        return it->second.bitmap.Get();
+    }
+
+    // Tight bounded cache so D2D bitmap surfaces NEVER bloat RAM
+    if (cache_.size() >= maxEntries_) {
+        cache_.clear();
+    }
+
+    CachedIcon entry{};
+    entry.attempted = true;
+
+    if (ExtractIconPixelsBGRA(fullExePath, iconPx, scratchPixels_)) {
+        D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f, 96.0f);
+        rt->CreateBitmap(
+            D2D1::SizeU(iconPx, iconPx),
+            scratchPixels_.data(),
+            iconPx * sizeof(uint32_t),
+            &props,
+            entry.bitmap.GetAddressOf());
+    }
+
+    ID2D1Bitmap* result = entry.bitmap.Get();
+    cache_.emplace(std::move(key), std::move(entry));
+    return result;
+}

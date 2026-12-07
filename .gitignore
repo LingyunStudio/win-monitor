@@ -1,0 +1,28 @@
+# Build outputs
+build/
+out/
+cmake-build-*/
+
+# Visual Studio / IDE files
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+*.filters
+*.log
+*.pdb
+*.ilk
+*.obj
+*.res
+*.exe
+*.dll
+*.lib
+*.exp
+
+# OS / Temp files
+Thumbs.db
+Desktop.ini
+*.tmp
+*.bak

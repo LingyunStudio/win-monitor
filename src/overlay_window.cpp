@@ -1,0 +1,542 @@
+#include "overlay_window_internal.h"
+#include <windowsx.h>
+
+using namespace OvInternal;
+
+
+OverlayWindow::~OverlayWindow() {
+    Destroy();
+}
+
+bool OverlayWindow::Create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFactory* dwriteFactory) {
+    d2dFactory_ = d2dFactory;
+    dwriteFactory_ = dwriteFactory;
+    roundStroke_ = UiDraw::CreateRoundStrokeStyle(d2dFactory_);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize        = sizeof(wc);
+    wc.style         = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
+    wc.lpfnWndProc   = OverlayWindow::WndProc;
+    wc.hInstance     = hInst;
+    wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kOverlayClassName;
+    RegisterClassExW(&wc);
+
+    if (dwriteFactory_) {
+        auto makeFmt = [&](const wchar_t* font, DWRITE_FONT_WEIGHT weight, float sz, ComPtr<IDWriteTextFormat>& out) {
+            dwriteFactory_->CreateTextFormat(
+                font, nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                sz, L"zh-CN", out.GetAddressOf());
+            if (!out) {
+                dwriteFactory_->CreateTextFormat(
+                    L"Microsoft YaHei UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                    sz, L"zh-CN", out.GetAddressOf());
+            }
+            if (out) {
+                out->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+                ComPtr<IDWriteInlineObject> ellipsis;
+                dwriteFactory_->CreateEllipsisTrimmingSign(out.Get(), ellipsis.GetAddressOf());
+                out->SetTrimming(&trim, ellipsis.Get());
+            }
+        };
+
+        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.4f, fmtHeader_);
+        makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      14.6f, fmtBigVal_);
+        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.9f, fmtNetVal_);
+        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.9f, fmtRowName_);
+        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.7f, fmtRowMetric_);
+        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    10.8f, fmtCaption_);
+    }
+
+    RECT workArea{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+    UINT dpi = GetDpiForSystem();
+    float scale = static_cast<float>(dpi) / 96.0f;
+
+    float dipW = 0.0f, dipH = 0.0f;
+    ComputeDesiredDipSize(dipW, dipH);
+    int initW = static_cast<int>(dipW * scale + 0.5f);
+    int initH = static_cast<int>(dipH * scale + 0.5f);
+    int initX = std::max<int>(workArea.left + 20, workArea.right - initW - 24);
+    int initY = workArea.top + 28;
+
+    hwnd_ = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+        kOverlayClassName,
+        L"WinMonitor 桌面悬浮窗",
+        WS_POPUP,
+        initX, initY, initW, initH,
+        nullptr, nullptr, hInst, this);
+
+    return hwnd_ != nullptr;
+}
+
+void OverlayWindow::Destroy() {
+    DiscardDeviceResources();
+    if (hwnd_) {
+        DestroyWindow(hwnd_);
+        hwnd_ = nullptr;
+    }
+}
+
+void OverlayWindow::ClampPositionToMonitor(int& x, int& y, int w, int h) const noexcept {
+    POINT pt{ x + w / 2, y + h / 2 };
+    HMONITOR hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    RECT area{};
+    if (hMon && GetMonitorInfoW(hMon, &mi)) {
+        area = mi.rcWork;
+    } else {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    }
+    int maxX = std::max<int>(area.left, area.right - w);
+    int maxY = std::max<int>(area.top, area.bottom - h);
+    x = std::clamp<int>(x, area.left, maxX);
+    y = std::clamp<int>(y, area.top, maxY);
+}
+
+void OverlayWindow::Show() {
+    if (!hwnd_) return;
+    UpdateWindowSizeToFit();
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    Render();
+    if (onStateChanged) onStateChanged();
+}
+
+void OverlayWindow::Hide() {
+    if (!hwnd_) return;
+    ShowWindow(hwnd_, SW_HIDE);
+    DiscardDeviceResources();
+    if (onStateChanged) onStateChanged();
+}
+
+void OverlayWindow::Toggle() {
+    if (IsVisible()) Hide();
+    else Show();
+}
+
+bool OverlayWindow::IsVisible() const noexcept {
+    return hwnd_ && IsWindowVisible(hwnd_);
+}
+
+void OverlayWindow::SetClickThrough(bool enable) {
+    if (!hwnd_ || clickThrough_ == enable) return;
+    clickThrough_ = enable;
+    LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    if (enable) exStyle |= WS_EX_TRANSPARENT;
+    else exStyle &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle);
+    if (IsVisible()) {
+        UpdateWindowSizeToFit();
+        Render();
+    }
+    if (onStateChanged) onStateChanged();
+}
+
+void OverlayWindow::SetTheme(const ThemePalette& palette) {
+    mainTheme_ = palette;
+    if (IsVisible()) Render();
+}
+
+void OverlayWindow::ApplySettings(const AppSettings& settings) {
+    const bool firstPosRestore = (settings_.overlayPosX == INT32_MIN && settings.overlayPosX != INT32_MIN);
+    settings_ = settings;
+    if (hwnd_ && firstPosRestore && settings_.overlayPosX != INT32_MIN && settings_.overlayPosY != INT32_MIN) {
+        UINT dpi = GetDpiForWindow(hwnd_);
+        float scale = static_cast<float>(dpi) / 96.0f;
+        float dipW = 0.0f, dipH = 0.0f;
+        ComputeDesiredDipSize(dipW, dipH);
+        int w = static_cast<int>(dipW * scale + 0.5f);
+        int h = static_cast<int>(dipH * scale + 0.5f);
+        int x = settings_.overlayPosX;
+        int y = settings_.overlayPosY;
+        ClampPositionToMonitor(x, y, w, h);
+        SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+    if (IsVisible()) {
+        UpdateWindowSizeToFit();
+        Render();
+    }
+}
+
+void OverlayWindow::ComputeDesiredDipSize(float& outW, float& outH) const noexcept {
+    const bool showPinned = settings_.ovShowPinned && !items_.empty();
+
+    if (settings_.overlayLayout == OverlayLayout::CompactBar) {
+        float w = 26.0f;
+        int segs = 0;
+        if (settings_.ovShowCpu)  { w += 76.0f; ++segs; }
+        if (settings_.ovShowMem)  { w += (settings_.memDisplayMode == MemDisplayMode::Both ? 114.0f : 78.0f); ++segs; }
+        if (settings_.ovShowGpu)  { w += 76.0f; ++segs; }
+        if (settings_.ovShowNet)  { w += 152.0f; ++segs; }
+        if (settings_.ovShowDisk) { w += 108.0f; ++segs; }
+        if (segs == 0) { w += 96.0f; }
+        if (!clickThrough_) w += 74.0f;
+        outW = std::clamp(w, 190.0f, 640.0f);
+
+        float h = kCompactBarH;
+        if (showPinned) {
+            int visCount = std::min<int>(static_cast<int>(items_.size()), 5);
+            h += 4.0f + static_cast<float>(visCount) * 28.0f + 4.0f;
+        }
+        outH = h;
+        return;
+    }
+
+    const bool isMini = (settings_.overlayLayout == OverlayLayout::MiniCard);
+    outW = isMini ? kMiniWidthDip : kStandardWidthDip;
+
+    const bool showHeader = !settings_.overlayAutoHideHeader || mouseInside_ || clickThrough_;
+    float h = showHeader ? kHeaderHeightDip : 6.0f;
+
+    const bool anyGauge = settings_.ovShowCpu || settings_.ovShowMem || (!settings_.ovShowNet && !settings_.ovShowDisk && !settings_.ovShowGpu);
+    float cardH = 0.0f;
+    if (anyGauge) cardH += (isMini && settings_.ovShowCpu && settings_.ovShowMem) ? 62.0f : kGaugeRowH;
+    if (settings_.ovShowGpu)  cardH += kGpuRowH;
+    if (settings_.ovShowNet)  cardH += kNetRowH;
+    if (settings_.ovShowDisk) cardH += kDiskRowH;
+    if (cardH > 0.0f) {
+        h += cardH + 6.0f;
+    }
+
+    if (showPinned) {
+        int visCount = std::min<int>(static_cast<int>(items_.size()), kMaxVisibleRows);
+        h += kWatchHdrHeightDip + static_cast<float>(visCount) * kRowHeightDip + 6.0f;
+        if (items_.size() >= 2) {
+            h += kFooterHeightDip + 4.0f;
+        }
+    }
+    outH = std::max(44.0f, h);
+}
+
+void OverlayWindow::UpdateWindowSizeToFit() {
+    if (!hwnd_) return;
+    UINT dpi = GetDpiForWindow(hwnd_);
+    float scale = static_cast<float>(dpi) / 96.0f;
+
+    float dipW = 0.0f, dipH = 0.0f;
+    ComputeDesiredDipSize(dipW, dipH);
+
+    RECT rc{};
+    GetWindowRect(hwnd_, &rc);
+    int desiredW = static_cast<int>(dipW * scale + 0.5f);
+    int desiredH = static_cast<int>(dipH * scale + 0.5f);
+    int desiredX = rc.left;
+    int desiredY = rc.top;
+    ClampPositionToMonitor(desiredX, desiredY, desiredW, desiredH);
+
+    if (desiredX != rc.left || desiredY != rc.top ||
+        (rc.right - rc.left) != desiredW || (rc.bottom - rc.top) != desiredH) {
+        SetWindowPos(hwnd_, HWND_TOPMOST, desiredX, desiredY, desiredW, desiredH,
+                     SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+}
+
+void OverlayWindow::UpdateData(const SystemSnapshot& sys, const std::vector<WatchedAppItem>& watchedItems) {
+    sys_ = sys;
+    const bool countChanged = (items_.size() != watchedItems.size());
+    items_ = watchedItems;
+
+    int maxScroll = std::max<int>(0, static_cast<int>(items_.size()) - kMaxVisibleRows);
+    if (scrollOffset_ > maxScroll) scrollOffset_ = maxScroll;
+
+    if (hwnd_ && IsVisible()) {
+        if (countChanged) UpdateWindowSizeToFit();
+        Render();
+    }
+}
+
+bool OverlayWindow::EnsureLayeredSurface(uint32_t pxW, uint32_t pxH, float dpi) {
+    if (pxW == 0 || pxH == 0 || !d2dFactory_) return false;
+    if (dcRt_ && hBmp_ && memDc_ && surfW_ == pxW && surfH_ == pxH && std::abs(surfDpi_ - dpi) < 0.1f) {
+        return true;
+    }
+
+    DiscardDeviceResources();
+
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        dpi, dpi);
+
+    if (FAILED(d2dFactory_->CreateDCRenderTarget(&props, dcRt_.GetAddressOf()))) {
+        return false;
+    }
+    dcRt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    dcRt_->CreateSolidColorBrush(ColorHex(0xFFFFFF), brush_.GetAddressOf());
+
+    HDC scr = GetDC(nullptr);
+    memDc_ = CreateCompatibleDC(scr);
+    ReleaseDC(nullptr, scr);
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = static_cast<LONG>(pxW);
+    bmi.bmiHeader.biHeight      = -static_cast<LONG>(pxH);
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    hBmp_ = CreateDIBSection(memDc_, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!hBmp_) {
+        DiscardDeviceResources();
+        return false;
+    }
+    oldBmp_ = SelectObject(memDc_, hBmp_);
+    surfW_ = pxW;
+    surfH_ = pxH;
+    surfDpi_ = dpi;
+    return static_cast<bool>(brush_);
+}
+
+void OverlayWindow::DiscardDeviceResources() {
+    iconCache_.ClearRenderTargetBitmaps();
+    brush_.Reset();
+    dcRt_.Reset();
+    if (memDc_) {
+        if (oldBmp_) {
+            SelectObject(memDc_, oldBmp_);
+            oldBmp_ = nullptr;
+        }
+        if (hBmp_) {
+            DeleteObject(hBmp_);
+            hBmp_ = nullptr;
+        }
+        DeleteDC(memDc_);
+        memDc_ = nullptr;
+    }
+    surfW_ = 0;
+    surfH_ = 0;
+}
+
+void OverlayWindow::ShowContextMenu(int screenX, int screenY) {
+    HMENU hMenu = CreatePopupMenu();
+    if (!hMenu) return;
+
+    HMENU hStyle = CreatePopupMenu();
+    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::DarkTranslucent ? MF_CHECKED : 0),
+                OV_CMD_STYLE_DARK_GLASS, I18n::Tr(I18n::S::StyleDarkGlass));
+    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::UltraClearDark ? MF_CHECKED : 0),
+                OV_CMD_STYLE_ULTRA_CLEAR, I18n::Tr(I18n::S::StyleUltraClear));
+    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::FollowTheme ? MF_CHECKED : 0),
+                OV_CMD_STYLE_FOLLOW_THEME, I18n::Tr(I18n::S::StyleFollowTheme));
+    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::LightTranslucent ? MF_CHECKED : 0),
+                OV_CMD_STYLE_LIGHT_GLASS, I18n::Tr(I18n::S::StyleLightGlass));
+
+    HMENU hLayout = CreatePopupMenu();
+    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::StandardCard ? MF_CHECKED : 0),
+                OV_CMD_LAYOUT_STANDARD, I18n::Tr(I18n::S::LayoutStandard));
+    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::CompactBar ? MF_CHECKED : 0),
+                OV_CMD_LAYOUT_COMPACT_BAR, I18n::Tr(I18n::S::LayoutCompactBar));
+    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::MiniCard ? MF_CHECKED : 0),
+                OV_CMD_LAYOUT_MINI_CARD, I18n::Tr(I18n::S::LayoutMiniCard));
+
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hStyle), I18n::Tr(I18n::S::OvMenuStyle));
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hLayout), I18n::Tr(I18n::S::OvMenuLayout));
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hMenu, MF_STRING, OV_CMD_TOGGLE_LOCK, I18n::Tr(I18n::S::OvMenuLock));
+    AppendMenuW(hMenu, MF_STRING, OV_CMD_OPEN_SETTINGS, I18n::Tr(I18n::S::OvMenuSettings));
+    AppendMenuW(hMenu, MF_STRING, OV_CMD_OPEN_MAIN, I18n::Tr(I18n::S::OvMenuMain));
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hMenu, MF_STRING, OV_CMD_HIDE, I18n::Tr(I18n::S::OvMenuHide));
+
+    SetForegroundWindow(hwnd_);
+    UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenX, screenY, 0, hwnd_, nullptr);
+    DestroyMenu(hMenu);
+
+    bool changed = false;
+    switch (cmd) {
+    case OV_CMD_STYLE_DARK_GLASS:   settings_.overlayStyle = OverlayStyle::DarkTranslucent;  changed = true; break;
+    case OV_CMD_STYLE_ULTRA_CLEAR:  settings_.overlayStyle = OverlayStyle::UltraClearDark;   changed = true; break;
+    case OV_CMD_STYLE_FOLLOW_THEME: settings_.overlayStyle = OverlayStyle::FollowTheme;      changed = true; break;
+    case OV_CMD_STYLE_LIGHT_GLASS:  settings_.overlayStyle = OverlayStyle::LightTranslucent; changed = true; break;
+    case OV_CMD_LAYOUT_STANDARD:    settings_.overlayLayout = OverlayLayout::StandardCard;   changed = true; break;
+    case OV_CMD_LAYOUT_COMPACT_BAR: settings_.overlayLayout = OverlayLayout::CompactBar;     changed = true; break;
+    case OV_CMD_LAYOUT_MINI_CARD:   settings_.overlayLayout = OverlayLayout::MiniCard;       changed = true; break;
+    case OV_CMD_TOGGLE_LOCK:        SetClickThrough(true); break;
+    case OV_CMD_OPEN_SETTINGS:      if (onRequestOpenSettings) onRequestOpenSettings(); break;
+    case OV_CMD_OPEN_MAIN:          if (onRequestShowMain) onRequestShowMain(); break;
+    case OV_CMD_HIDE:               Hide(); break;
+    }
+
+    if (changed) {
+        UpdateWindowSizeToFit();
+        Render();
+        if (onSettingsChangedByOverlay) onSettingsChangedByOverlay(settings_);
+    }
+}
+
+LRESULT CALLBACK OverlayWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    OverlayWindow* self = nullptr;
+    if (msg == WM_NCCREATE) {
+        const auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        self = static_cast<OverlayWindow*>(cs->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        self->hwnd_ = hwnd;
+    } else {
+        self = reinterpret_cast<OverlayWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+    return self ? self->HandleMessage(msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_EXITSIZEMOVE: {
+        RECT rc{};
+        if (GetWindowRect(hwnd_, &rc)) {
+            int x = rc.left, y = rc.top;
+            int w = rc.right - rc.left, h = rc.bottom - rc.top;
+            ClampPositionToMonitor(x, y, w, h);
+            if (x != rc.left || y != rc.top) {
+                SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+            }
+            settings_.overlayPosX = x;
+            settings_.overlayPosY = y;
+            if (onSettingsChangedByOverlay) onSettingsChangedByOverlay(settings_);
+        }
+        return 0;
+    }
+
+    case WM_DPICHANGED: {
+        DiscardDeviceResources();
+        const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
+        if (suggested) {
+            SetWindowPos(hwnd_, HWND_TOPMOST,
+                         suggested->left, suggested->top,
+                         suggested->right - suggested->left,
+                         suggested->bottom - suggested->top,
+                         SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+        UpdateWindowSizeToFit();
+        Render();
+        return 0;
+    }
+
+    case WM_MOUSEWHEEL: {
+        if (settings_.ovShowPinned && !items_.empty()) {
+            int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            int maxVis = (settings_.overlayLayout == OverlayLayout::CompactBar) ? 5 : kMaxVisibleRows;
+            int maxScroll = std::max<int>(0, static_cast<int>(items_.size()) - maxVis);
+            scrollOffset_ = std::clamp(scrollOffset_ - (delta > 0 ? 1 : -1), 0, maxScroll);
+            Render();
+        }
+        return 0;
+    }
+
+    case WM_MOUSEMOVE: {
+        TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd_, 0 };
+        TrackMouseEvent(&tme);
+
+        float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
+        float mx = static_cast<float>(GET_X_LPARAM(lParam)) / scale;
+        float my = static_cast<float>(GET_Y_LPARAM(lParam)) / scale;
+
+        auto hit = [&](const D2D1_RECT_F& r) {
+            return r.right > r.left && mx >= r.left && mx <= r.right && my >= r.top && my <= r.bottom;
+        };
+
+        int newHoverBtn = -1;
+        if (hit(rcBtnStyle_)) newHoverBtn = 0;
+        else if (hit(rcBtnSettings_)) newHoverBtn = 1;
+        else if (hit(rcBtnLock_)) newHoverBtn = 2;
+        else if (hit(rcBtnMain_)) newHoverBtn = 3;
+        else if (hit(rcBtnClose_)) newHoverBtn = 4;
+
+        int newHoverRm = -1;
+        for (size_t i = 0; i < rowRemoveRects_.size(); ++i) {
+            if (hit(rowRemoveRects_[i])) {
+                newHoverRm = static_cast<int>(i);
+                break;
+            }
+        }
+
+        const bool enterChanged = !mouseInside_;
+        if (enterChanged || newHoverBtn != hoverBtn_ || newHoverRm != hoverRemoveRow_) {
+            mouseInside_ = true;
+            hoverBtn_ = newHoverBtn;
+            hoverRemoveRow_ = newHoverRm;
+            if (enterChanged && settings_.overlayAutoHideHeader) {
+                UpdateWindowSizeToFit();
+            }
+            Render();
+        }
+        return 0;
+    }
+
+    case WM_MOUSELEAVE:
+        if (mouseInside_ || hoverBtn_ != -1 || hoverRemoveRow_ != -1) {
+            mouseInside_ = false;
+            hoverBtn_ = -1;
+            hoverRemoveRow_ = -1;
+            if (settings_.overlayAutoHideHeader) {
+                UpdateWindowSizeToFit();
+            }
+            Render();
+        }
+        return 0;
+
+    case WM_RBUTTONUP: {
+        POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        ClientToScreen(hwnd_, &pt);
+        ShowContextMenu(pt.x, pt.y);
+        return 0;
+    }
+
+    case WM_LBUTTONDOWN: {
+        float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
+        float mx = static_cast<float>(GET_X_LPARAM(lParam)) / scale;
+        float my = static_cast<float>(GET_Y_LPARAM(lParam)) / scale;
+
+        auto hit = [&](const D2D1_RECT_F& r) {
+            return r.right > r.left && mx >= r.left && mx <= r.right && my >= r.top && my <= r.bottom;
+        };
+
+        if (hit(rcBtnStyle_)) {
+            settings_.overlayStyle = static_cast<OverlayStyle>((static_cast<uint8_t>(settings_.overlayStyle) + 1) % 4);
+            Render();
+            if (onSettingsChangedByOverlay) onSettingsChangedByOverlay(settings_);
+            return 0;
+        }
+        if (hit(rcBtnSettings_)) {
+            if (onRequestOpenSettings) onRequestOpenSettings();
+            return 0;
+        }
+        if (hit(rcBtnLock_)) {
+            SetClickThrough(true);
+            return 0;
+        }
+        if (hit(rcBtnMain_)) {
+            if (onRequestShowMain) onRequestShowMain();
+            return 0;
+        }
+        if (hit(rcBtnClose_)) {
+            Hide();
+            return 0;
+        }
+        for (size_t i = 0; i < rowRemoveRects_.size() && i < items_.size(); ++i) {
+            if (hit(rowRemoveRects_[i])) {
+                std::wstring key = items_[i].groupKey;
+                if (onRequestRemoveWatch) onRequestRemoveWatch(key);
+                return 0;
+            }
+        }
+
+        ReleaseCapture();
+        SendMessageW(hwnd_, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        return 0;
+    }
+
+    case WM_LBUTTONDBLCLK:
+        if (onRequestShowMain) onRequestShowMain();
+        return 0;
+    }
+
+    return DefWindowProcW(hwnd_, msg, wParam, lParam);
+}

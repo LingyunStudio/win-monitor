@@ -1,0 +1,509 @@
+#pragma once
+
+#include <winsock2.h>
+#include <windows.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <cstdint>
+#include <cwctype>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <array>
+#include <algorithm>
+#include <cstdio>
+
+// Lightweight COM smart pointer without pulling heavy WRL headers
+template <typename T>
+class ComPtr {
+public:
+    ComPtr() noexcept = default;
+    ~ComPtr() noexcept { Reset(); }
+
+    ComPtr(const ComPtr& other) noexcept : ptr_(other.ptr_) {
+        if (ptr_) ptr_->AddRef();
+    }
+    ComPtr& operator=(const ComPtr& other) noexcept {
+        if (this != &other) {
+            Reset();
+            ptr_ = other.ptr_;
+            if (ptr_) ptr_->AddRef();
+        }
+        return *this;
+    }
+    ComPtr(ComPtr&& other) noexcept : ptr_(other.ptr_) {
+        other.ptr_ = nullptr;
+    }
+    ComPtr& operator=(ComPtr&& other) noexcept {
+        if (this != &other) {
+            Reset();
+            ptr_ = other.ptr_;
+            other.ptr_ = nullptr;
+        }
+        return *this;
+    }
+
+    void Reset() noexcept {
+        if (ptr_) {
+            ptr_->Release();
+            ptr_ = nullptr;
+        }
+    }
+
+    T* Get() const noexcept { return ptr_; }
+    T* operator->() const noexcept { return ptr_; }
+    explicit operator bool() const noexcept { return ptr_ != nullptr; }
+
+    T** GetAddressOf() noexcept {
+        Reset();
+        return &ptr_;
+    }
+
+private:
+    T* ptr_ = nullptr;
+};
+
+inline D2D1_COLOR_F ColorHex(uint32_t rgb, float alpha = 1.0f) noexcept {
+    return D2D1::ColorF(
+        static_cast<float>((rgb >> 16) & 0xFF) / 255.0f,
+        static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
+        static_cast<float>(rgb & 0xFF) / 255.0f,
+        alpha);
+}
+
+enum class OverlayStyle : uint8_t {
+    DarkTranslucent  = 0, // 深色透明 (Smoky dark glass, unobtrusive over any window)
+    UltraClearDark   = 1, // 极暗通透 (Ultra-sheer dark HUD, minimal background obstruction)
+    FollowTheme      = 2, // 跟随主界面 (Classic Porcelain Light / Obsidian Dark card)
+    LightTranslucent = 3  // 浅色透明 (Frosted light glass)
+};
+
+enum class OverlayLayout : uint8_t {
+    StandardCard = 0, // 标准卡片 (Classic card + optional pinned apps)
+    CompactBar   = 1, // 紧凑横条 (Single sleek horizontal capsule bar)
+    MiniCard     = 2  // 精简卡片 (Compact narrow corner widget)
+};
+
+enum class NetUnitMode : uint8_t {
+    AutoBytes = 0, // 自动 (B/s, KB/s, MB/s)
+    MbpsBits  = 1, // 比特率 (Kbps, Mbps)
+    FixedKB   = 2  // 固定 KB/s
+};
+
+enum class MemDisplayMode : uint8_t {
+    Percent = 0, // 百分比 (62%)
+    UsedGB  = 1, // 已用容量 (9.8G)
+    Both    = 2  // 双显 (62%·9.8G)
+};
+
+enum class ExtraColumnMode : uint8_t {
+    Threads = 0, // 线程数
+    Handles = 1, // 句柄数
+    Commit  = 2  // 提交内存
+};
+
+enum class MetricKind : uint8_t {
+    Cpu     = 0, // 处理器 CPU
+    Memory  = 1, // 物理内存
+    Disk    = 2, // 硬盘吞吐
+    Network = 3, // 实时网速
+    Gpu     = 4  // 显卡 GPU
+};
+
+enum class AppLanguage : uint8_t {
+    Auto = 0, // 跟随系统
+    ZhCN = 1, // 简体中文
+    ZhTW = 2, // 繁體中文
+    EnUS = 3, // English
+    JaJP = 4  // 日本語
+};
+
+struct AppSettings {
+    // Theme, Language & General
+    bool isDarkTheme           = false; // Default Light Mode!
+    AppLanguage language       = AppLanguage::Auto;
+    bool closeToTray           = true;  // Close button minimizes to tray instead of exiting
+    bool mainAlwaysOnTop       = false; // Task Manager Always-on-Top
+    bool flatProcessView       = false; // false = Smart Grouped Tree, true = Flat Details List
+    uint32_t refreshIntervalMs = 1000;
+    ExtraColumnMode extraColumn = ExtraColumnMode::Threads;
+
+    // Dashboard & Performance 4-Slot Metric Selection (choose any 4 of 5: CPU / 内存 / 硬盘 / 网络 / GPU)
+    std::array<MetricKind, 4> dashboardMetrics = {
+        MetricKind::Cpu, MetricKind::Memory, MetricKind::Disk, MetricKind::Network
+    };
+
+    // Overlay Appearance
+    OverlayStyle  overlayStyle         = OverlayStyle::DarkTranslucent; // Dark translucent HUD!
+    OverlayLayout overlayLayout        = OverlayLayout::StandardCard;
+    uint8_t       overlayOpacity       = 72; // 35..100 (% background opacity; 72% gives >8:1 AAA contrast on white!)
+    bool          overlayAutoHideHeader = false;
+    int32_t       overlayPosX          = INT32_MIN; // INT32_MIN = auto top-right
+    int32_t       overlayPosY          = INT32_MIN;
+
+    // Overlay Content Toggles
+    bool ovShowCpu    = true;
+    bool ovShowMem    = true;
+    bool ovShowNet    = true;
+    bool ovShowDisk   = false;
+    bool ovShowGpu    = false;
+    bool ovShowPinned = true;
+
+    // Overlay / Global Data Format
+    NetUnitMode    netUnitMode    = NetUnitMode::AutoBytes;
+    MemDisplayMode memDisplayMode = MemDisplayMode::Percent;
+    bool           showDecimals   = true;
+};
+
+inline std::wstring GetSettingsIniPath(bool ensureDir = false) {
+    wchar_t appData[MAX_PATH]{};
+    DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", appData, MAX_PATH);
+    std::wstring dir;
+    if (len > 0 && len < MAX_PATH) {
+        dir.assign(appData, len);
+        dir += L"\\WinMonitor";
+    } else {
+        wchar_t exePath[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        dir = exePath;
+        size_t pos = dir.find_last_of(L"\\/");
+        if (pos != std::wstring::npos) dir.resize(pos);
+    }
+    if (ensureDir && !dir.empty()) {
+        CreateDirectoryW(dir.c_str(), nullptr);
+    }
+    return dir + L"\\settings.ini";
+}
+
+inline void LoadAppSettings(AppSettings& s) {
+    std::wstring path = GetSettingsIniPath(false);
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return; // Keep clean defaults
+    }
+    auto getInt = [&](const wchar_t* sec, const wchar_t* key, int defVal) -> int {
+        return static_cast<int>(GetPrivateProfileIntW(sec, key, defVal, path.c_str()));
+    };
+
+    s.isDarkTheme           = getInt(L"General", L"DarkTheme", 0) != 0;
+    s.language              = static_cast<AppLanguage>(std::clamp(getInt(L"General", L"Language", 0), 0, 4));
+    s.closeToTray           = getInt(L"General", L"CloseToTray", 1) != 0;
+    s.mainAlwaysOnTop       = getInt(L"General", L"AlwaysOnTop", 0) != 0;
+    s.flatProcessView       = getInt(L"General", L"FlatProcessView", 0) != 0;
+    int rate                = getInt(L"General", L"RefreshMs", 1000);
+    s.refreshIntervalMs     = (rate == 0 || rate == 500 || rate == 1000 || rate == 2000)
+                                ? static_cast<uint32_t>(rate) : 1000;
+    s.extraColumn           = static_cast<ExtraColumnMode>(std::clamp(getInt(L"General", L"ExtraColumn", 0), 0, 2));
+
+    s.overlayStyle          = static_cast<OverlayStyle>(std::clamp(getInt(L"Overlay", L"Style", 0), 0, 3));
+    s.overlayLayout         = static_cast<OverlayLayout>(std::clamp(getInt(L"Overlay", L"Layout", 0), 0, 2));
+    s.overlayOpacity        = static_cast<uint8_t>(std::clamp(getInt(L"Overlay", L"Opacity", 72), 35, 100));
+    s.overlayAutoHideHeader = getInt(L"Overlay", L"AutoHideHeader", 0) != 0;
+    s.overlayPosX           = getInt(L"Overlay", L"PosX", INT32_MIN);
+    s.overlayPosY           = getInt(L"Overlay", L"PosY", INT32_MIN);
+    s.ovShowCpu             = getInt(L"Overlay", L"ShowCpu", 1) != 0;
+    s.ovShowMem             = getInt(L"Overlay", L"ShowMem", 1) != 0;
+    s.ovShowNet             = getInt(L"Overlay", L"ShowNet", 1) != 0;
+    s.ovShowDisk            = getInt(L"Overlay", L"ShowDisk", 0) != 0;
+    s.ovShowGpu             = getInt(L"Overlay", L"ShowGpu", 0) != 0;
+    s.ovShowPinned          = getInt(L"Overlay", L"ShowPinned", 1) != 0;
+
+    s.netUnitMode           = static_cast<NetUnitMode>(std::clamp(getInt(L"Format", L"NetUnit", 0), 0, 2));
+    s.memDisplayMode        = static_cast<MemDisplayMode>(std::clamp(getInt(L"Format", L"MemMode", 0), 0, 2));
+    s.showDecimals          = getInt(L"Format", L"ShowDecimals", 1) != 0;
+
+    {
+        std::array<MetricKind, 4> loaded{};
+        bool seen[5]{};
+        bool valid = true;
+        const wchar_t* slotKeys[4] = { L"Slot0", L"Slot1", L"Slot2", L"Slot3" };
+        for (int i = 0; i < 4; ++i) {
+            int v = getInt(L"Dashboard", slotKeys[i], i);
+            if (v < 0 || v > 4 || seen[v]) { valid = false; break; }
+            seen[v] = true;
+            loaded[i] = static_cast<MetricKind>(v);
+        }
+        if (valid) s.dashboardMetrics = loaded;
+    }
+}
+
+inline void SaveAppSettings(const AppSettings& s) {
+    std::wstring path = GetSettingsIniPath(true);
+    auto setInt = [&](const wchar_t* sec, const wchar_t* key, int val) {
+        wchar_t buf[24];
+        std::swprintf(buf, 24, L"%d", val);
+        WritePrivateProfileStringW(sec, key, buf, path.c_str());
+    };
+
+    setInt(L"General", L"DarkTheme", s.isDarkTheme ? 1 : 0);
+    setInt(L"General", L"Language", static_cast<int>(s.language));
+    setInt(L"General", L"CloseToTray", s.closeToTray ? 1 : 0);
+    setInt(L"General", L"AlwaysOnTop", s.mainAlwaysOnTop ? 1 : 0);
+    setInt(L"General", L"FlatProcessView", s.flatProcessView ? 1 : 0);
+    setInt(L"General", L"RefreshMs", static_cast<int>(s.refreshIntervalMs));
+    setInt(L"General", L"ExtraColumn", static_cast<int>(s.extraColumn));
+
+    setInt(L"Overlay", L"Style", static_cast<int>(s.overlayStyle));
+    setInt(L"Overlay", L"Layout", static_cast<int>(s.overlayLayout));
+    setInt(L"Overlay", L"Opacity", static_cast<int>(s.overlayOpacity));
+    setInt(L"Overlay", L"AutoHideHeader", s.overlayAutoHideHeader ? 1 : 0);
+    if (s.overlayPosX != INT32_MIN && s.overlayPosY != INT32_MIN) {
+        setInt(L"Overlay", L"PosX", s.overlayPosX);
+        setInt(L"Overlay", L"PosY", s.overlayPosY);
+    }
+    setInt(L"Overlay", L"ShowCpu", s.ovShowCpu ? 1 : 0);
+    setInt(L"Overlay", L"ShowMem", s.ovShowMem ? 1 : 0);
+    setInt(L"Overlay", L"ShowNet", s.ovShowNet ? 1 : 0);
+    setInt(L"Overlay", L"ShowDisk", s.ovShowDisk ? 1 : 0);
+    setInt(L"Overlay", L"ShowGpu", s.ovShowGpu ? 1 : 0);
+    setInt(L"Overlay", L"ShowPinned", s.ovShowPinned ? 1 : 0);
+
+    setInt(L"Format", L"NetUnit", static_cast<int>(s.netUnitMode));
+    setInt(L"Format", L"MemMode", static_cast<int>(s.memDisplayMode));
+    setInt(L"Format", L"ShowDecimals", s.showDecimals ? 1 : 0);
+
+    const wchar_t* slotKeys[4] = { L"Slot0", L"Slot1", L"Slot2", L"Slot3" };
+    for (int i = 0; i < 4; ++i) {
+        setInt(L"Dashboard", slotKeys[i], static_cast<int>(s.dashboardMetrics[i]));
+    }
+}
+
+struct ThemePalette {
+    bool isDark = false;
+    D2D1_COLOR_F bgWindow;
+    D2D1_COLOR_F bgSurface;
+    D2D1_COLOR_F bgElevated;
+    D2D1_COLOR_F bgRowAlt;
+    D2D1_COLOR_F bgRowHover;
+    D2D1_COLOR_F bgRowSelected;
+    D2D1_COLOR_F bgInput;
+    D2D1_COLOR_F borderSubtle;
+    D2D1_COLOR_F borderStrong;
+    D2D1_COLOR_F textPrimary;
+    D2D1_COLOR_F textSecondary;
+    D2D1_COLOR_F textMuted;
+    D2D1_COLOR_F accent;
+    D2D1_COLOR_F accentSoft;
+    D2D1_COLOR_F accentBorder;
+    D2D1_COLOR_F chartBlue;
+    D2D1_COLOR_F green;
+    D2D1_COLOR_F greenSoft;
+    D2D1_COLOR_F amber;
+    D2D1_COLOR_F amberSoft;
+    D2D1_COLOR_F red;
+    D2D1_COLOR_F redSoft;
+    D2D1_COLOR_F purple;
+    D2D1_COLOR_F purpleSoft;
+    D2D1_COLOR_F cyan;
+
+    static ThemePalette Dark() noexcept {
+        ThemePalette p{};
+        p.isDark        = true;
+        p.bgWindow      = ColorHex(0x181A1E); // Neutral charcoal canvas
+        p.bgSurface     = ColorHex(0x21242A);
+        p.bgElevated    = ColorHex(0x282C34);
+        p.bgRowAlt      = ColorHex(0x1D2025);
+        p.bgRowHover    = ColorHex(0x2B3038);
+        p.bgRowSelected = ColorHex(0xFFFFFF, 0.085f); // Crisp monochrome glass selection
+        p.bgInput       = ColorHex(0x16181C);
+        p.borderSubtle  = ColorHex(0xFFFFFF, 0.075f);
+        p.borderStrong  = ColorHex(0xFFFFFF, 0.155f);
+        p.textPrimary   = ColorHex(0xF3F4F6);
+        p.textSecondary = ColorHex(0xA1A8B3);
+        p.textMuted     = ColorHex(0x767E8A);
+        p.accent        = ColorHex(0xE4E7EC); // Sleek Alabaster Silver control accent
+        p.accentSoft    = ColorHex(0xFFFFFF, 0.105f);
+        p.accentBorder  = ColorHex(0xFFFFFF, 0.25f);
+        p.chartBlue     = ColorHex(0x60CDFF); // Data visualization blue (CPU sparkline)
+        p.green         = ColorHex(0x4ADE80);
+        p.greenSoft     = ColorHex(0x4ADE80, 0.13f);
+        p.amber         = ColorHex(0xF5B942);
+        p.amberSoft     = ColorHex(0xF5B942, 0.14f);
+        p.red           = ColorHex(0xF87171);
+        p.redSoft       = ColorHex(0xF87171, 0.15f);
+        p.purple        = ColorHex(0xB69DF8);
+        p.purpleSoft    = ColorHex(0xB69DF8, 0.14f);
+        p.cyan          = ColorHex(0x4CC2D8);
+        return p;
+    }
+
+    static ThemePalette Light() noexcept {
+        ThemePalette p{};
+        p.isDark        = false;
+        p.bgWindow      = ColorHex(0xF3F3F5); // Calm porcelain Mica light canvas
+        p.bgSurface     = ColorHex(0xFFFFFF);
+        p.bgElevated    = ColorHex(0xF9FAFB);
+        p.bgRowAlt      = ColorHex(0xFAFAFB);
+        p.bgRowHover    = ColorHex(0xF2F3F6);
+        p.bgRowSelected = ColorHex(0xECEEF2); // Calm cool-stone selection (zero loud blue)
+        p.bgInput       = ColorHex(0xEAECEF); // Subtle neutral control track
+        p.borderSubtle  = ColorHex(0x000000, 0.072f);
+        p.borderStrong  = ColorHex(0x000000, 0.16f);
+        p.textPrimary   = ColorHex(0x18181B); // Crisp Zinc 900 ink
+        p.textSecondary = ColorHex(0x52525B); // Zinc 600
+        p.textMuted     = ColorHex(0x71717A); // Zinc 500
+        p.accent        = ColorHex(0x1F2329); // Sleek Obsidian Graphite control accent
+        p.accentSoft    = ColorHex(0x18181B, 0.068f);
+        p.accentBorder  = ColorHex(0x18181B, 0.24f);
+        p.chartBlue     = ColorHex(0x2563EB); // Refined Steel-Sapphire (CPU chart data only)
+        p.green         = ColorHex(0x0F7B53); // Calm emerald
+        p.greenSoft     = ColorHex(0x0F7B53, 0.10f);
+        p.amber         = ColorHex(0xB45309); // Refined ochre
+        p.amberSoft     = ColorHex(0xB45309, 0.10f);
+        p.red           = ColorHex(0xC42B1C); // Semantic crimson
+        p.redSoft       = ColorHex(0xC42B1C, 0.10f);
+        p.purple        = ColorHex(0x6D4AFF); // Calm violet
+        p.purpleSoft    = ColorHex(0x6D4AFF, 0.10f);
+        p.cyan          = ColorHex(0x0E7490);
+        return p;
+    }
+};
+
+// Case-insensitive ASCII/Unicode helpers
+inline std::wstring ToLowerW(std::wstring_view sv) {
+    std::wstring out;
+    out.reserve(sv.size());
+    for (wchar_t ch : sv) {
+        out.push_back(static_cast<wchar_t>(std::towlower(ch)));
+    }
+    return out;
+}
+
+inline bool EqualsIgnoreCase(std::wstring_view a, std::wstring_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::towlower(a[i]) != std::towlower(b[i])) return false;
+    }
+    return true;
+}
+
+inline bool ContainsIgnoreCase(std::wstring_view haystack, std::wstring_view needle) noexcept {
+    if (needle.empty()) return true;
+    if (haystack.size() < needle.size()) return false;
+    const size_t limit = haystack.size() - needle.size();
+    for (size_t i = 0; i <= limit; ++i) {
+        bool match = true;
+        for (size_t j = 0; j < needle.size(); ++j) {
+            if (std::towlower(haystack[i + j]) != std::towlower(needle[j])) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+inline std::wstring ExtractFileName(std::wstring_view path) {
+    size_t pos = path.find_last_of(L"\\/");
+    if (pos == std::wstring_view::npos) return std::wstring(path);
+    return std::wstring(path.substr(pos + 1));
+}
+
+inline std::wstring FormatBytesMemory(uint64_t bytes) {
+    wchar_t buf[64];
+    const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+    if (mb >= 1024.0) {
+        std::swprintf(buf, 64, L"%.2f GB", mb / 1024.0);
+    } else if (mb >= 0.1) {
+        std::swprintf(buf, 64, L"%.1f MB", mb);
+    } else {
+        std::swprintf(buf, 64, L"%llu KB", static_cast<unsigned long long>(bytes / 1024));
+    }
+    return buf;
+}
+
+inline std::wstring FormatBytesRate(double bytesPerSec) {
+    wchar_t buf[64];
+    if (bytesPerSec < 512.0) {
+        return L"0 KB/s";
+    }
+    const double kb = bytesPerSec / 1024.0;
+    if (kb < 1000.0) {
+        if (kb >= 100.0) std::swprintf(buf, 64, L"%.0f KB/s", kb);
+        else std::swprintf(buf, 64, L"%.1f KB/s", kb);
+    } else {
+        const double mb = kb / 1024.0;
+        if (mb < 1000.0) {
+            std::swprintf(buf, 64, L"%.2f MB/s", mb);
+        } else {
+            std::swprintf(buf, 64, L"%.2f GB/s", mb / 1024.0);
+        }
+    }
+    return buf;
+}
+
+// Compact rate formatter for sleek overlay widget (supports AutoBytes, MbpsBits, FixedKB)
+inline std::wstring FormatCompactRate(double bytesPerSec, NetUnitMode mode = NetUnitMode::AutoBytes) {
+    wchar_t buf[48];
+    if (mode == NetUnitMode::MbpsBits) {
+        const double bps = bytesPerSec * 8.0;
+        if (bps < 1000.0) return L"0 Kbps";
+        const double kbps = bps / 1000.0;
+        if (kbps < 1000.0) {
+            if (kbps >= 100.0) std::swprintf(buf, 48, L"%.0f Kbps", kbps);
+            else std::swprintf(buf, 48, L"%.1f Kbps", kbps);
+            return buf;
+        }
+        const double mbps = kbps / 1000.0;
+        if (mbps >= 100.0) std::swprintf(buf, 48, L"%.1f Mbps", mbps);
+        else std::swprintf(buf, 48, L"%.2f Mbps", mbps);
+        return buf;
+    }
+    if (mode == NetUnitMode::FixedKB) {
+        const double kb = bytesPerSec / 1024.0;
+        if (kb < 0.1) return L"0 KB/s";
+        if (kb >= 100.0) std::swprintf(buf, 48, L"%.0f KB/s", kb);
+        else std::swprintf(buf, 48, L"%.1f KB/s", kb);
+        return buf;
+    }
+
+    if (bytesPerSec < 100.0) {
+        return L"0 B/s";
+    }
+    if (bytesPerSec < 1024.0) {
+        std::swprintf(buf, 48, L"%.0f B/s", bytesPerSec);
+        return buf;
+    }
+    const double kb = bytesPerSec / 1024.0;
+    if (kb < 1000.0) {
+        if (kb >= 100.0) std::swprintf(buf, 48, L"%.0f KB/s", kb);
+        else std::swprintf(buf, 48, L"%.1f KB/s", kb);
+        return buf;
+    }
+    const double mb = kb / 1024.0;
+    if (mb >= 100.0) std::swprintf(buf, 48, L"%.1f MB/s", mb);
+    else std::swprintf(buf, 48, L"%.2f MB/s", mb);
+    return buf;
+}
+
+inline std::wstring FormatPercent(double pct, bool decimals = true) {
+    wchar_t buf[32];
+    if (!decimals) {
+        std::swprintf(buf, 32, L"%.0f%%", std::max(0.0, pct));
+        return buf;
+    }
+    if (pct < 0.05) {
+        return L"0.0%";
+    }
+    std::swprintf(buf, 32, L"%.1f%%", pct);
+    return buf;
+}
+
+inline std::wstring FormatMemoryMetric(double pct, uint64_t usedBytes, MemDisplayMode mode, bool decimals = false) {
+    wchar_t buf[48];
+    const double usedGb = static_cast<double>(usedBytes) / (1024.0 * 1024.0 * 1024.0);
+    if (mode == MemDisplayMode::UsedGB) {
+        std::swprintf(buf, 48, L"%.1f GB", usedGb);
+        return buf;
+    }
+    if (mode == MemDisplayMode::Both) {
+        std::swprintf(buf, 48, L"%.0f%% · %.1fG", pct, usedGb);
+        return buf;
+    }
+    if (decimals) {
+        std::swprintf(buf, 48, L"%.1f%%", pct);
+    } else {
+        std::swprintf(buf, 48, L"%.0f%%", pct);
+    }
+    return buf;
+}

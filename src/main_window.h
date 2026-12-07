@@ -1,0 +1,254 @@
+#pragma once
+
+#include "common.h"
+#include "nt_queries.h"
+#include "process_grouper.h"
+#include "icon_cache.h"
+#include "overlay_window.h"
+#include <shellapi.h>
+
+enum class MainTab : uint8_t {
+    Processes = 0,
+    Performance = 1,
+    Services = 2,
+    Startup = 3
+};
+
+class MainWindow {
+public:
+    MainWindow();
+    ~MainWindow();
+
+    bool Create(HINSTANCE hInst, int nCmdShow);
+    int  RunMessageLoop();
+    bool GeneratePreviewBitmaps(const std::wstring& outDir);
+
+private:
+    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
+
+    bool InitDirect2D();
+    bool CreateTextFormats();
+    bool EnsureRenderTarget();
+    void DiscardDeviceResources();
+    void ApplyWindowChromeAndTopmost();
+    void ApplySettingsToAll(bool persist = true);
+    static void OptimizeProcessHeaps() noexcept;
+
+    void RefreshTelemetry();
+    void RebuildRowsOnly();
+    void SwitchTab(MainTab tab);
+    void RefreshServicesData();
+    void RefreshStartupData();
+    void ReleaseSecondaryTabData();
+    void ClampScrollOffset();
+
+    // Rendering
+    void Render();
+    void DrawAllToCurrentTarget();
+    void RenderNavToolbar(float W, float barY, float barH);
+    void RenderTopCards(float W, float topY, float cardH);
+    void RenderProcessTable(float W, float tableTop, float tableBottom);
+    void RenderPerformanceView(float W, float viewTop, float viewBottom);
+    void RenderServicesView(float W, float viewTop, float viewBottom);
+    void RenderStartupView(float W, float viewTop, float viewBottom);
+    void RenderStatusBar(float W, float barTop, float H);
+    void RenderSettingsPage(float W, float topY, float bottomY);
+
+    void DrawSparkline(
+        const D2D1_RECT_F& rc,
+        const std::array<float, 60>& history,
+        size_t headIdx,
+        float maxScale,
+        const D2D1_COLOR_F& color,
+        float fillAlpha = 0.20f);
+
+    void DrawDualSparkline(
+        const D2D1_RECT_F& rc,
+        const std::array<float, 60>& histA,
+        const std::array<float, 60>& histB,
+        size_t headIdx,
+        const D2D1_COLOR_F& colA,
+        const D2D1_COLOR_F& colB);
+
+    // Actions
+    void ToggleTheme();
+    void CycleRefreshRate();
+    void RestoreFromTray();
+    void MinimizeToTray();
+    void RunNewTaskDialog();
+    void TerminateSelectedRow(bool entireGroupTree);
+    void OpenSelectedFileLocation();
+    void OpenSelectedFileProperties();
+    void CopySelectedRowInfo();
+    void ShowRowContextMenu(int screenX, int screenY, int rowIdx);
+    void ShowServiceContextMenu(int screenX, int screenY, int svcIdx);
+    void ShowStartupContextMenu(int screenX, int screenY, int appIdx);
+    void ShowTrayContextMenu();
+    void EnsureTrayIcon();
+    void RemoveTrayIcon();
+
+    // Settings Drawer Interaction
+    bool HandleSettingsMouseDown(float mx, float my);
+    void UpdateOpacityFromMouseX(float mx);
+
+    // Native-feel Search Box Text Editing & Selection
+    ComPtr<IDWriteTextLayout> CreateSearchTextLayout() const;
+    D2D1_RECT_F GetSearchTextRect() const noexcept;
+    size_t HitTestSearchTextIndex(float dipX) const;
+    void EnsureSearchCaretVisible();
+    bool HasSearchSelection() const noexcept { return searchCaret_ != searchSelAnchor_; }
+    void ClearSearchSelectionToCaret() noexcept { searchSelAnchor_ = searchCaret_; }
+    void DeleteSearchSelection();
+    void ReplaceSearchSelection(std::wstring_view insertText);
+    void SelectSearchWordAt(size_t idx);
+    void CopySearchSelectionToClipboard();
+    void ResetCaretBlink();
+
+    // Dashboard 4-of-5 Metric Selection Helper
+    bool IsMetricSelected(MetricKind kind) const noexcept;
+    void ToggleDashboardMetric(MetricKind kind);
+    void FinalizeDashboardMetricSelection();
+
+private:
+    HINSTANCE hInst_ = nullptr;
+    HWND hwnd_ = nullptr;
+
+    ComPtr<ID2D1Factory> d2dFactory_;
+    ComPtr<IDWriteFactory> dwriteFactory_;
+    ComPtr<ID2D1HwndRenderTarget> hwndRt_;
+    ID2D1RenderTarget* rt_ = nullptr;
+    ComPtr<ID2D1SolidColorBrush> brush_;
+    ComPtr<ID2D1StrokeStyle> roundStroke_;
+
+    ComPtr<IDWriteTextFormat> fmtNav_;
+    ComPtr<IDWriteTextFormat> fmtCardTitle_;
+    ComPtr<IDWriteTextFormat> fmtCardValue_;
+    ComPtr<IDWriteTextFormat> fmtCardSub_;
+    ComPtr<IDWriteTextFormat> fmtColHeader_;
+    ComPtr<IDWriteTextFormat> fmtGroupName_;
+    ComPtr<IDWriteTextFormat> fmtChildName_;
+    ComPtr<IDWriteTextFormat> fmtMetric_;
+    ComPtr<IDWriteTextFormat> fmtBadge_;
+
+    IconBitmapCache iconCache_;
+    AppSettings settings_{};
+    ThemePalette theme_ = ThemePalette::Light(); // Default Light Mode!
+
+    NtTelemetryCollector collector_;
+    ProcessGroupingEngine grouper_;
+    OverlayWindow overlay_;
+
+    std::vector<RawProcessSample> rawProcs_;
+    SystemSnapshot sysSnap_{};
+    std::vector<FlatTableRow> flatRows_;
+    std::vector<WatchedAppItem> watchedSnapshots_;
+
+    // Lazy-loaded Task Manager secondary tabs (0 KB when inactive!)
+    std::vector<WindowsServiceItem> services_;
+    std::vector<size_t> filteredServiceIndices_;
+    std::vector<StartupAppItem> startupApps_;
+    std::vector<size_t> filteredStartupIndices_;
+
+    std::array<float, 60> histCpu_{};
+    std::array<float, 60> histMem_{};
+    std::array<float, 60> histDiskRead_{};
+    std::array<float, 60> histDiskWrite_{};
+    std::array<float, 60> histNetDown_{};
+    std::array<float, 60> histNetUp_{};
+    std::array<float, 60> histDiskTotal_{};
+    std::array<float, 60> histNetTotal_{};
+    std::array<float, 60> histGpu_{};
+    size_t histHead_ = 0;
+    uint32_t tickCounter_ = 0;
+
+    MainTab activeTab_ = MainTab::Processes;
+    SortColumn sortCol_ = SortColumn::Memory;
+    bool sortDesc_ = true;
+    bool onlyWatchedFilter_ = false;
+    bool allExpanded_ = false;
+
+    std::wstring searchText_;
+    bool   searchFocused_ = false;
+    size_t searchCaret_ = 0;
+    size_t searchSelAnchor_ = 0;
+    bool   draggingSearchSel_ = false;
+    float  searchScrollX_ = 0.0f;
+    bool   caretVisible_ = true;
+
+    // Pending 5-pick-4 metric bitmask while user is toggling in Settings (bit 0..4)
+    uint8_t metricEditMask_ = 0x0F; // default bits 0,1,2,3 (CPU, Mem, Disk, Net)
+
+    float scrollY_ = 0.0f;
+    float maxScrollY_ = 0.0f;
+    bool draggingScrollbar_ = false;
+    float scrollbarDragStartMouseY_ = 0.0f;
+    float scrollbarDragStartScrollY_ = 0.0f;
+
+    int hoveredRow_ = -1;
+    int selectedRow_ = -1;
+    std::wstring selectedGroupKey_;
+    uint32_t selectedMemberPid_ = 0;
+
+    int hoveredCard_ = -1;
+    int hoveredBtnId_ = -1;
+
+    // Native Full-Page Settings View State (WinUI 3 Category Rail + Grouped SettingsCards)
+    bool settingsOpen_ = false;
+    int  settingsCategory_ = 0; // 0: 悬浮窗, 1: 显示与格式, 2: 常规
+    float settingsScrollY_ = 0.0f;
+    float settingsMaxScrollY_ = 0.0f;
+    bool draggingOpacitySlider_ = false;
+    int  hoveredSettingIdx_ = -1;
+    D2D1_RECT_F rcSettingsPanel_{};
+    D2D1_RECT_F rcSettingsClose_{};
+    D2D1_RECT_F rcSettingsReset_{};
+    D2D1_RECT_F rcOpacitySlider_{};
+    std::array<D2D1_RECT_F, 3> rcSettingsCats_{};
+
+    struct SettingsHitItem {
+        int id = 0;
+        int value = 0;
+        D2D1_RECT_F rect{};
+    };
+    std::vector<SettingsHitItem> settingsHits_;
+
+    // Interactive layout rectangles (DIPs)
+    std::array<D2D1_RECT_F, 4> rcCards_{};
+    D2D1_RECT_F rcTabProc_{};
+    D2D1_RECT_F rcTabPerf_{};
+    D2D1_RECT_F rcTabSvc_{};
+    D2D1_RECT_F rcTabStartup_{};
+    D2D1_RECT_F rcSearchBox_{};
+    D2D1_RECT_F rcSearchClear_{};
+    D2D1_RECT_F rcBtnOnlyWatched_{};
+    D2D1_RECT_F rcBtnOverlay_{};
+    D2D1_RECT_F rcBtnUnlockOverlay_{};
+    D2D1_RECT_F rcBtnRefreshRate_{};
+    D2D1_RECT_F rcBtnSettings_{};
+    D2D1_RECT_F rcBtnTheme_{};
+    D2D1_RECT_F rcBtnExpandAll_{};
+    D2D1_RECT_F rcBtnViewMode_{};
+    D2D1_RECT_F rcBtnRunTask_{};
+    D2D1_RECT_F rcBtnOpenLoc_{};
+    D2D1_RECT_F rcBtnKill_{};
+
+    D2D1_RECT_F rcTableHeader_{};
+    D2D1_RECT_F rcTableBody_{};
+    D2D1_RECT_F rcScrollTrack_{};
+    D2D1_RECT_F rcScrollThumb_{};
+
+    struct TableColumns {
+        float watchLeft = 0, watchRight = 44;
+        float nameLeft = 44, nameRight = 420;
+        float pidLeft = 420, pidRight = 496;
+        float cpuLeft = 496, cpuRight = 592;
+        float memLeft = 592, memRight = 728;
+        float diskLeft = 728, diskRight = 832;
+        float extraLeft = 832, extraRight = 908;
+    } cols_;
+
+    NOTIFYICONDATAW nid_{};
+    bool trayAdded_ = false;
+    bool trayTrimPending_ = false;
+};

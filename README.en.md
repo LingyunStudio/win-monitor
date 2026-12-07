@@ -1,0 +1,88 @@
+# WinMonitor
+
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | **English** | [日本語](README.ja.md)
+
+A lightweight, high-performance native Windows system resource monitor built with **C++20 + Win32 + Direct2D / DirectWrite**. Zero third-party frameworks, calm **Porcelain Light + Obsidian Graphite** native aesthetics, ~**10 MB** active Private Working Set, and **< 1 MB** when minimized to the system tray.
+
+---
+
+## Key Features
+
+### 1. Modern Task Manager & 4-Layer Smart Process Grouping
+- **4-Layer Attribution & Grouping**: Intelligently groups processes by UWP/MSIX `PackageFamilyName`, parent-child process tree, isolated system hosts (`svchost.exe`, `dllhost.exe`, `conhost.exe`, `RuntimeBroker.exe`, `msedgewebview2.exe`), and executable path, with clear child role tags (`Main`, `GPU Process`, `Renderer`, `Utility`, `Service`, `COM Host`).
+- **Grouped Tree & Flat Details**: Switch seamlessly between grouped app trees and flat process lists; sort by CPU, Memory (Active Private Working Set), Disk I/O, PID, Threads, Handles, or Commit size.
+- **Full Process Control & Safety Guards**: Context menu support for Priority Class, Windows 11 **Efficiency Mode (EcoQoS)**, Suspend/Resume, Open File Location, Properties, and `Ctrl+N` Run New Task, with built-in critical OS process protection (`csrss`, `lsass`, `dwm`, `System`, etc.).
+- **Native-Feel Search Box**: Comma-separated multi-term filtering (e.g., `chrome, gpu`) with full mouse caret positioning, drag selection, double-click word selection, `Ctrl+A/C/X/V`, and arrow/Shift/Ctrl navigation.
+
+### 2. Configurable 4-of-5 Metrics, Multi-Drive & GPU Telemetry
+- **Pick Any 4 of 5 Metrics**: In **Settings → Display & Format**, choose any 4 metrics from **CPU, Memory, Storage, Network, and GPU** to display across both the top 4 KPI cards and the 2×2 Performance view.
+- **Multi-Drive Storage Telemetry**: Automatically enumerates all physical drives (`PhysicalDrive0..15`) without Administrator privileges, mapping logical drive letters and hardware models with per-drive read/write rates and live activity bars in the Performance view.
+- **Zero-Bloat GPU & System-Wide VRAM Monitoring**: Queries adapter metadata via transient DXGI enumeration (immediately unloaded to save RAM) and samples real-time GPU engine utilization and system-wide VRAM usage directly through `gdi32.dll` `D3DKMTQueryStatistics` (the same kernel interface used by Windows Task Manager).
+- **On-Demand Services & Startup Apps**: Lazily loaded only when viewing the **Services** or **Startup** tabs and freed immediately upon leaving; supports starting/stopping/restarting Windows services and toggling startup items.
+
+### 3. Translucent Floating Overlay & Pinned App Monitoring
+- **Per-Pixel Premultiplied Alpha (`UpdateLayeredWindow`)**: Four calibrated styles (**Dark Glass**, **Sheer HUD**, **Theme**, **Light Glass**), three layouts (**Standard**, **Compact Bar**, **Mini Card**), live `35%–100%` opacity slider, auto-hide header, and mouse click-through (`Ctrl+Alt+U` to unlock).
+- **Pinned Apps**: Click the pin icon on any process group to monitor aggregated CPU & Private Working Set across its entire process tree directly inside the floating overlay.
+
+### 4. Instant Multi-Language Switching & Ultra-Low Tray Footprint
+- **4 Languages Built-In**: **Auto (System) / 简体中文 / 繁體中文 / English / 日本語** — hot-switches every UI surface, role badge, overlay, and context menu without restarting.
+- **Minimize to Tray on Close**: Closing the window minimizes to the system tray by default (configurable in Settings), releasing Direct2D surfaces and transient buffers down to **< 1 MB** Private Working Set. Settings persist automatically to `%LOCALAPPDATA%\WinMonitor\settings.ini`.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl + Alt + O` | Toggle Floating Overlay (global hotkey) |
+| `Ctrl + Alt + U` | Unlock Overlay Click-Through (global hotkey) |
+| `Ctrl + F` | Focus & select search query |
+| `Ctrl + N` | Open Windows "Run New Task" dialog |
+| `F5` | Refresh current view immediately |
+| `Delete` | End selected process / process group |
+| `Esc` | Clear search box or exit Settings |
+
+---
+
+## Modular Architecture
+
+```text
+src/
+├── main.cpp                      # Entry point, single-instance guard, --verify & --preview CLI
+├── common.h                      # ComPtr, AppSettings INI persistence, ThemePalette, formatters
+├── i18n.h / i18n.cpp             # Zero-allocation 4-language engine & role localization
+├── ui_drawing.h                  # Pure Direct2D vector icons & native UI primitives
+├── icon_cache.h / .cpp           # Bounded PE executable icon bitmap cache
+├── nt_queries.h / _internal.h    # Telemetry interfaces & shared NT/D3DKMT declarations
+├── nt_queries.cpp                # Core CPU, memory & process snapshot collector
+├── nt_queries_meta.cpp           # Static process metadata cache & command-line role parser
+├── nt_queries_devices.cpp        # Multi-drive storage, network interfaces & D3DKMT GPU/VRAM
+├── nt_queries_system.cpp         # Services, startup apps, Priority / EcoQoS / Suspend controls
+├── process_grouper.h / .cpp      # 4-layer grouping tree, filtering, sorting & pinned totals
+├── overlay_window.h / _internal.h# Floating overlay interface & layout constants
+├── overlay_window.cpp            # Overlay lifecycle, layered DIB surface & input handling
+├── overlay_window_render.cpp     # 4 glass styles & 3 overlay layout renderers
+├── main_window.h / _internal.h   # Main window interface & internal shared helpers
+├── main_window.cpp               # Main window lifecycle, Direct2D target, tray & refresh loop
+├── main_window_views.cpp         # Nav toolbar, 4 configurable KPI cards & status bar
+├── main_window_process_table.cpp # Virtualized grouped tree / flat details process table
+├── main_window_tabs.cpp          # 2×2 Performance (multi-drive & GPU), Services & Startup tabs
+├── main_window_settings.cpp      # Native WinUI 3 full-page settings & 4-of-5 metric picker
+├── main_window_actions.cpp       # Process/Service/Startup/Tray context menus & system actions
+├── main_window_search.cpp        # DirectWrite search hit-testing, selection & clipboard editing
+├── main_window_input.cpp         # Main window WndProc, mouse, keyboard & cursor handling
+├── main_window_preview.cpp       # Headless preview renderer (--preview)
+└── app.ico / app.rc / app.manifest
+```
+
+---
+
+## Build & Run
+
+Requirements: Windows 10 / 11 (x64), CMake 3.20+, MSVC (Visual Studio Build Tools, C++20).
+
+```bat
+build.bat
+```
+
+Output binary: `build\WinMonitor.exe` (~515 KB standalone executable, zero external DLL dependencies).
