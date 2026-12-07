@@ -1,10 +1,10 @@
 #pragma once
 
-#include "common.h"
-#include "nt_queries.h"
-#include "process_grouper.h"
-#include "icon_cache.h"
-#include "overlay_window.h"
+#include "core/common.h"
+#include "telemetry/nt_queries.h"
+#include "telemetry/process_grouper.h"
+#include "ui/icon_cache.h"
+#include "ui/overlay/overlay_window.h"
 #include <shellapi.h>
 
 enum class MainTab : uint8_t {

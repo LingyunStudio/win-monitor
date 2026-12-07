@@ -1,9 +1,9 @@
 #pragma once
 
-#include "main_window.h"
-#include "ui_drawing.h"
-#include "i18n.h"
-#include "resource.h"
+#include "ui/main_window/main_window.h"
+#include "ui/ui_drawing.h"
+#include "core/i18n.h"
+#include "resources/resource.h"
 #include <cmath>
 
 namespace MwInternal {

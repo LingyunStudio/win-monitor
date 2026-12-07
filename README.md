@@ -1,6 +1,6 @@
 # WinMonitor
 
-**简体中文** | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md)
+**简体中文** | [繁體中文](docs/README.zh-TW.md) | [English](docs/README.en.md) | [日本語](docs/README.ja.md)
 
 基于 **C++20 + Win32 + Direct2D / DirectWrite** 打造的轻量级高性能 Windows 系统资源监视器。零第三方框架依赖，默认采用通透清爽的 **Porcelain 浅色界面 + 曜石黑克制交互配色**，主界面稳态私有工作集内存约 **10 MB**，关闭至托盘后台常驻仅 **< 1 MB**。
 
@@ -47,32 +47,43 @@
 ## 模块化代码架构
 
 ```text
-src/
-├── main.cpp                      # 入口、单实例互斥、--verify 与 --preview 命令行模式
-├── common.h                      # 公共智能指针、AppSettings INI 持久化、主题色板、格式化工具
-├── i18n.h / i18n.cpp             # 零堆分配 4 语言国际化引擎与进程角色本地化
-├── ui_drawing.h                  # 纯 Direct2D 矢量图标与原生控件绘制原语
-├── icon_cache.h / .cpp           # 有界 PE 图标位图缓存
-├── nt_queries.h / _internal.h    # 系统遥测接口与内部 NT/D3DKMT 声明
-├── nt_queries.cpp                # 核心 CPU / 内存 / 进程快照采集
-├── nt_queries_meta.cpp           # 进程静态元数据缓存、版本号与命令行角色归因
-├── nt_queries_devices.cpp        # 多物理硬盘、网络接口与 D3DKMT GPU/显存采集
-├── nt_queries_system.cpp         # 服务、启动项、进程优先级 / EcoQoS / 挂起控制
-├── process_grouper.h / .cpp      # 4 层智能应用分组树、过滤、排序与钉选汇总引擎
-├── overlay_window.h / _internal.h# 桌面悬浮窗接口与布局常量
-├── overlay_window.cpp            # 悬浮窗生命周期、分层 DIB 表面、托盘交互与消息处理
-├── overlay_window_render.cpp     # 悬浮窗 4 种样式配色与 3 种布局渲染
-├── main_window.h / _internal.h   # 主窗口接口与内部公共工具
-├── main_window.cpp               # 主窗口生命周期、D2D 管理、托盘与采样主循环
-├── main_window_views.cpp         # 顶部导航栏、4 张可配置 KPI 卡片、底部状态栏
-├── main_window_process_table.cpp # 虚拟化进程树 / 平铺详情表格渲染
-├── main_window_tabs.cpp          # 性能 2×2 视图（含多硬盘/GPU）、服务视图、启动项视图
-├── main_window_settings.cpp      # 原生 WinUI 3 全页设置视图与 5 选 4 指标配置
-├── main_window_actions.cpp       # 进程/服务/启动项右键菜单、托盘菜单与系统动作
-├── main_window_search.cpp        # 原生级搜索框文字命中测试、选区与剪贴板编辑
-├── main_window_input.cpp         # 主窗口消息分发、鼠标/键盘/光标交互
-├── main_window_preview.cpp       # 离线位图预览导出（--preview）
-└── app.ico / app.rc / app.manifest
+.
+├── README.md                             # 简体中文文档
+├── docs/                                 # 多语言文档 (繁體中文 / English / 日本語)
+├── CMakeLists.txt
+├── build.bat
+└── src/
+    ├── main.cpp                          # 入口、单实例互斥、--verify 与 --preview
+    ├── core/
+    │   ├── common.h                      # ComPtr、AppSettings INI 持久化、色板、格式化
+    │   └── i18n.h / i18n.cpp             # 零堆分配 4 语言国际化引擎与角色本地化
+    ├── telemetry/
+    │   ├── nt_queries.h / _internal.h    # 系统遥测接口与内部 NT/D3DKMT 声明
+    │   ├── nt_queries.cpp                # 核心 CPU / 内存 / 进程快照采集
+    │   ├── nt_queries_meta.cpp           # 进程静态元数据缓存与命令行角色归因
+    │   ├── nt_queries_devices.cpp        # 多物理硬盘、网络接口与 D3DKMT GPU/显存
+    │   ├── nt_queries_system.cpp         # 服务、启动项、优先级 / EcoQoS / 挂起控制
+    │   └── process_grouper.h / .cpp      # 4 层智能应用分组树、过滤、排序与钉选汇总
+    ├── ui/
+    │   ├── ui_drawing.h                  # 纯 Direct2D 矢量图标与原生控件原语
+    │   ├── icon_cache.h / .cpp           # 有界 PE 图标位图缓存
+    │   ├── overlay/
+    │   │   ├── overlay_window.h / _internal.h
+    │   │   ├── overlay_window.cpp        # 悬浮窗生命周期、分层 DIB 表面与交互
+    │   │   └── overlay_window_render.cpp # 4 种样式配色与 3 种布局渲染
+    │   └── main_window/
+    │       ├── main_window.h / _internal.h
+    │       ├── main_window.cpp           # 生命周期、D2D 管理、托盘与采样主循环
+    │       ├── main_window_views.cpp     # 导航栏、4 张可配置 KPI 卡片、状态栏
+    │       ├── main_window_process_table.cpp # 虚拟化进程树 / 平铺详情表格
+    │       ├── main_window_tabs.cpp      # 性能 2×2 视图（多硬盘/GPU）、服务、启动项
+    │       ├── main_window_settings.cpp  # 原生 WinUI 3 设置页与 5 选 4 指标配置
+    │       ├── main_window_actions.cpp   # 进程/服务/启动项右键菜单、托盘菜单与动作
+    │       ├── main_window_search.cpp    # DirectWrite 搜索框命中测试、选区与编辑
+    │       ├── main_window_input.cpp     # 窗口消息分发、鼠标/键盘/光标交互
+    │       └── main_window_preview.cpp   # 离线预览图导出（--preview）
+    └── resources/
+        └── app.ico / app.rc / app.manifest / resource.h
 ```
 
 ---

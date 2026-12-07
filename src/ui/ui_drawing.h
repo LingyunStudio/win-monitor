@@ -1,6 +1,6 @@
 #pragma once
 
-#include "common.h"
+#include "core/common.h"
 #include <cmath>
 
 // Crisp Direct2D geometric vector icons & modern UI primitives (zero Emoji glyphs, zero external assets!)

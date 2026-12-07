@@ -1,6 +1,6 @@
 # WinMonitor
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | **日本語**
+[简体中文](../README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | **日本語**
 
 **C++20 + Win32 + Direct2D / DirectWrite** のみで構築された、超軽量・高性能な Windows システムリソースモニターです。外部フレームワーク不使用、落ち着いた **ポーセリンライト + オブシディアンブラック** のネイティブ UI を採用し、メイン画面表示時のプライベートワーキングセットは約 **10 MB**、タスクトレイ格納時は **1 MB 未満** で常駐します。
 

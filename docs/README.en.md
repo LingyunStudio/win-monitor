@@ -1,6 +1,6 @@
 # WinMonitor
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | **English** | [日本語](README.ja.md)
+[简体中文](../README.md) | [繁體中文](README.zh-TW.md) | **English** | [日本語](README.ja.md)
 
 A lightweight, high-performance native Windows system resource monitor built with **C++20 + Win32 + Direct2D / DirectWrite**. Zero third-party frameworks, calm **Porcelain Light + Obsidian Graphite** native aesthetics, ~**10 MB** active Private Working Set, and **< 1 MB** when minimized to the system tray.
 
@@ -47,32 +47,43 @@ A lightweight, high-performance native Windows system resource monitor built wit
 ## Modular Architecture
 
 ```text
-src/
-├── main.cpp                      # Entry point, single-instance guard, --verify & --preview CLI
-├── common.h                      # ComPtr, AppSettings INI persistence, ThemePalette, formatters
-├── i18n.h / i18n.cpp             # Zero-allocation 4-language engine & role localization
-├── ui_drawing.h                  # Pure Direct2D vector icons & native UI primitives
-├── icon_cache.h / .cpp           # Bounded PE executable icon bitmap cache
-├── nt_queries.h / _internal.h    # Telemetry interfaces & shared NT/D3DKMT declarations
-├── nt_queries.cpp                # Core CPU, memory & process snapshot collector
-├── nt_queries_meta.cpp           # Static process metadata cache & command-line role parser
-├── nt_queries_devices.cpp        # Multi-drive storage, network interfaces & D3DKMT GPU/VRAM
-├── nt_queries_system.cpp         # Services, startup apps, Priority / EcoQoS / Suspend controls
-├── process_grouper.h / .cpp      # 4-layer grouping tree, filtering, sorting & pinned totals
-├── overlay_window.h / _internal.h# Floating overlay interface & layout constants
-├── overlay_window.cpp            # Overlay lifecycle, layered DIB surface & input handling
-├── overlay_window_render.cpp     # 4 glass styles & 3 overlay layout renderers
-├── main_window.h / _internal.h   # Main window interface & internal shared helpers
-├── main_window.cpp               # Main window lifecycle, Direct2D target, tray & refresh loop
-├── main_window_views.cpp         # Nav toolbar, 4 configurable KPI cards & status bar
-├── main_window_process_table.cpp # Virtualized grouped tree / flat details process table
-├── main_window_tabs.cpp          # 2×2 Performance (multi-drive & GPU), Services & Startup tabs
-├── main_window_settings.cpp      # Native WinUI 3 full-page settings & 4-of-5 metric picker
-├── main_window_actions.cpp       # Process/Service/Startup/Tray context menus & system actions
-├── main_window_search.cpp        # DirectWrite search hit-testing, selection & clipboard editing
-├── main_window_input.cpp         # Main window WndProc, mouse, keyboard & cursor handling
-├── main_window_preview.cpp       # Headless preview renderer (--preview)
-└── app.ico / app.rc / app.manifest
+.
+├── README.md                             # Simplified Chinese README
+├── docs/                                 # Localized docs (zh-TW / English / Japanese)
+├── CMakeLists.txt
+├── build.bat
+└── src/
+    ├── main.cpp                          # Entry point, single-instance guard, --verify & --preview
+    ├── core/
+    │   ├── common.h                      # ComPtr, AppSettings INI persistence, ThemePalette, formatters
+    │   └── i18n.h / i18n.cpp             # Zero-allocation 4-language engine & role localization
+    ├── telemetry/
+    │   ├── nt_queries.h / _internal.h    # Telemetry interfaces & internal NT/D3DKMT declarations
+    │   ├── nt_queries.cpp                # Core CPU, memory & process snapshot collector
+    │   ├── nt_queries_meta.cpp           # Static process metadata cache & command-line role parser
+    │   ├── nt_queries_devices.cpp        # Multi-drive storage, network interfaces & D3DKMT GPU/VRAM
+    │   ├── nt_queries_system.cpp         # Services, startup apps, Priority / EcoQoS / Suspend controls
+    │   └── process_grouper.h / .cpp      # 4-layer grouping tree, filtering, sorting & pinned totals
+    ├── ui/
+    │   ├── ui_drawing.h                  # Pure Direct2D vector icons & native UI primitives
+    │   ├── icon_cache.h / .cpp           # Bounded PE executable icon bitmap cache
+    │   ├── overlay/
+    │   │   ├── overlay_window.h / _internal.h
+    │   │   ├── overlay_window.cpp        # Overlay lifecycle, layered DIB surface & input handling
+    │   │   └── overlay_window_render.cpp # 4 glass styles & 3 overlay layout renderers
+    │   └── main_window/
+    │       ├── main_window.h / _internal.h
+    │       ├── main_window.cpp           # Lifecycle, Direct2D target, tray & telemetry loop
+    │       ├── main_window_views.cpp     # Nav toolbar, 4 configurable KPI cards & status bar
+    │       ├── main_window_process_table.cpp # Virtualized grouped tree / flat details table
+    │       ├── main_window_tabs.cpp      # 2×2 Performance (multi-drive & GPU), Services & Startup
+    │       ├── main_window_settings.cpp  # Native WinUI 3 settings page & 4-of-5 metric picker
+    │       ├── main_window_actions.cpp   # Process/Service/Startup/Tray context menus & actions
+    │       ├── main_window_search.cpp    # DirectWrite search hit-testing, selection & editing
+    │       ├── main_window_input.cpp     # Main window WndProc, mouse, keyboard & cursor handling
+    │       └── main_window_preview.cpp   # Headless preview renderer (--preview)
+    └── resources/
+        └── app.ico / app.rc / app.manifest / resource.h
 ```
 
 ---

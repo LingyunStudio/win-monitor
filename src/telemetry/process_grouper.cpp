@@ -1,4 +1,4 @@
-#include "process_grouper.h"
+#include "telemetry/process_grouper.h"
 #include <numeric>
 
 bool ProcessGroupingEngine::IsCutoffProcess(std::wstring_view imageName, uint32_t pid) noexcept {

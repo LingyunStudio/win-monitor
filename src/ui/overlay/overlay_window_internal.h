@@ -1,8 +1,8 @@
 #pragma once
 
-#include "overlay_window.h"
-#include "ui_drawing.h"
-#include "i18n.h"
+#include "ui/overlay/overlay_window.h"
+#include "ui/ui_drawing.h"
+#include "core/i18n.h"
 
 namespace OvInternal {
 constexpr wchar_t kOverlayClassName[] = L"WinMonitor_FloatingOverlayWnd";

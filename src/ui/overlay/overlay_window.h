@@ -1,8 +1,8 @@
 #pragma once
 
-#include "common.h"
-#include "process_grouper.h"
-#include "icon_cache.h"
+#include "core/common.h"
+#include "telemetry/process_grouper.h"
+#include "ui/icon_cache.h"
 #include <functional>
 
 class OverlayWindow {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "common.h"
+#include "core/common.h"
 #include <unordered_map>
 
 // Ultra-lightweight PE icon extractor -> Direct2D bitmap cache.

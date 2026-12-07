@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nt_queries.h"
+#include "telemetry/nt_queries.h"
 #ifndef _NTDEF_
 using NTSTATUS = LONG;
 #endif

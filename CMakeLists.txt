@@ -6,25 +6,25 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(WinMonitor WIN32
     src/main.cpp
-    src/i18n.cpp
-    src/nt_queries.cpp
-    src/nt_queries_meta.cpp
-    src/nt_queries_devices.cpp
-    src/nt_queries_system.cpp
-    src/process_grouper.cpp
-    src/icon_cache.cpp
-    src/overlay_window.cpp
-    src/overlay_window_render.cpp
-    src/main_window.cpp
-    src/main_window_views.cpp
-    src/main_window_process_table.cpp
-    src/main_window_tabs.cpp
-    src/main_window_settings.cpp
-    src/main_window_actions.cpp
-    src/main_window_search.cpp
-    src/main_window_input.cpp
-    src/main_window_preview.cpp
-    src/app.rc
+    src/core/i18n.cpp
+    src/telemetry/nt_queries.cpp
+    src/telemetry/nt_queries_meta.cpp
+    src/telemetry/nt_queries_devices.cpp
+    src/telemetry/nt_queries_system.cpp
+    src/telemetry/process_grouper.cpp
+    src/ui/icon_cache.cpp
+    src/ui/overlay/overlay_window.cpp
+    src/ui/overlay/overlay_window_render.cpp
+    src/ui/main_window/main_window.cpp
+    src/ui/main_window/main_window_views.cpp
+    src/ui/main_window/main_window_process_table.cpp
+    src/ui/main_window/main_window_tabs.cpp
+    src/ui/main_window/main_window_settings.cpp
+    src/ui/main_window/main_window_actions.cpp
+    src/ui/main_window/main_window_search.cpp
+    src/ui/main_window/main_window_input.cpp
+    src/ui/main_window/main_window_preview.cpp
+    src/resources/app.rc
 )
 
 target_include_directories(WinMonitor PRIVATE src)
@@ -46,7 +46,7 @@ if(MSVC)
     )
     target_link_options(WinMonitor PRIVATE
         /MANIFEST:EMBED
-        /MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/app.manifest
+        /MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/resources/app.manifest
         /DELAYLOAD:shell32.dll
         /DELAYLOAD:version.dll
         $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>

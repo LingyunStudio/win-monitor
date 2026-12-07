@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nt_queries.h"
+#include "telemetry/nt_queries.h"
 #include <unordered_set>
 
 enum class GroupLayerOrigin : uint8_t {

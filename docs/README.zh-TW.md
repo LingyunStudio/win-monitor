@@ -1,6 +1,6 @@
 # WinMonitor
 
-[简体中文](README.md) | **繁體中文** | [English](README.en.md) | [日本語](README.ja.md)
+[简体中文](../README.md) | **繁體中文** | [English](README.en.md) | [日本語](README.ja.md)
 
 基於 **C++20 + Win32 + Direct2D / DirectWrite** 打造的輕量級高效能 Windows 系統資源監視器。零第三方框架相依，預設採用通透清爽的 **Porcelain 淺色介面 + 曜石黑克制互動配色**，主畫面穩態私用工作集記憶體約 **10 MB**，關閉至系統匣背景常駐僅 **< 1 MB**。
 
