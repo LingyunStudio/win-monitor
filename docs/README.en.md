@@ -2,7 +2,17 @@
 
 [简体中文](../README.md) | [繁體中文](README.zh-TW.md) | **English** | [日本語](README.ja.md)
 
+[![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=1f2329)](https://github.com/LingyunStudio/win-monitor/releases/latest)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
+![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
+
 A lightweight, high-performance native Windows system resource monitor built with **C++20 + Win32 + Direct2D / DirectWrite**. Zero third-party frameworks, calm **Porcelain Light + Obsidian Graphite** native aesthetics, ~**10 MB** active Private Working Set, and **< 1 MB** when minimized to the system tray.
+
+## Quick Download
+
+- Grab the latest standalone `WinMonitor.exe` (~880 KB) from **[GitHub Releases](https://github.com/LingyunStudio/win-monitor/releases/latest)**.
+- **Zero-Dependency Portable Binary**: Statically linked CRT — no installer, no VC++ Redistributable, and no .NET required. Double-click to run on any 64-bit Windows 10 (1703+) or Windows 11 PC.
+- **Built-in Online Auto-Updater**: Automatically checks GitHub Releases (system proxy first, direct fallback) and updates in-place with one click.
 
 ---
 

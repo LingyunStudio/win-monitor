@@ -2,7 +2,17 @@
 
 **简体中文** | [繁體中文](docs/README.zh-TW.md) | [English](docs/README.en.md) | [日本語](docs/README.ja.md)
 
+[![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=1f2329)](https://github.com/LingyunStudio/win-monitor/releases/latest)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
+![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
+
 基于 **C++20 + Win32 + Direct2D / DirectWrite** 打造的轻量级高性能 Windows 系统资源监视器。零第三方框架依赖，默认采用通透清爽的 **Porcelain 浅色界面 + 曜石黑克制交互配色**，主界面稳态私有工作集内存约 **10 MB**，关闭至托盘后台常驻仅 **< 1 MB**。
+
+## 快速下载与使用
+
+- 前往 **[GitHub Releases 最新版本](https://github.com/LingyunStudio/win-monitor/releases/latest)** 下载 `WinMonitor.exe`（单文件约 880 KB）。
+- **真正纯绿色免安装**：已静态链接运行时，无需安装 VC++ 运行库或 .NET，任意 64 位 Windows 10（1703+）/ Windows 11 电脑**双击即用**。
+- **内置在线自动更新**：后续新版本会在软件内自动检查（优先使用系统代理，无代理自动直连）并支持一键下载替换重启。
 
 ---
 
