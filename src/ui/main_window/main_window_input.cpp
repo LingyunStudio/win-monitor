@@ -92,6 +92,9 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_TIMER:
         if (wParam == kTimerRefresh && settings_.refreshIntervalMs > 0) {
+            if (releasesCopiedTick_ != 0 && (GetTickCount64() - releasesCopiedTick_) >= 2200) {
+                releasesCopiedTick_ = 0;
+            }
             RefreshTelemetry();
         } else if (wParam == kTimerCaret) {
             if (searchFocused_) {
@@ -142,6 +145,18 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (hoveredBtnId_ != -1 || hoveredCard_ != -1) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
                 return TRUE;
+            }
+            if (settingsOpen_) {
+                if (HitRect(rcOpacitySlider_, mx, my) || HitRect(rcWidthSlider_, mx, my)) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+                for (const auto& item : settingsHits_) {
+                    if (HitRect(item.rect, mx, my)) {
+                        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                        return TRUE;
+                    }
+                }
             }
         }
         break;
@@ -204,6 +219,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if (draggingOpacitySlider_) {
             UpdateOpacityFromMouseX(mx);
+            return 0;
+        }
+        if (draggingWidthSlider_) {
+            UpdateWidthScaleFromMouseX(mx);
             return 0;
         }
         if (settingsOpen_) {
@@ -512,6 +531,18 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (draggingOpacitySlider_) {
             draggingOpacitySlider_ = false;
             ReleaseCapture();
+            SaveAppSettings(settings_);
+        }
+        if (draggingWidthSlider_) {
+            draggingWidthSlider_ = false;
+            ReleaseCapture();
+            if (overlay_.IsVisible() && !overlay_.IsClickThrough() && settings_.overlayPosX != INT32_MIN) {
+                int ox = 0, oy = 0;
+                if (overlay_.GetCurrentWindowPos(ox, oy)) {
+                    settings_.overlayPosX = ox;
+                    settings_.overlayPosY = oy;
+                }
+            }
             SaveAppSettings(settings_);
         }
         if (draggingScrollbar_) {

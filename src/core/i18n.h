@@ -160,6 +160,8 @@ enum class S : uint16_t {
     LayoutCompactBar,
     LayoutMiniCard,
     SetOvOpacity,
+    SetOvWidth,
+    SetOvWidthSub,
     SetOvAutoHide,
     SetOvClickThrough,
     SetOvClickThroughSub,
@@ -314,6 +316,10 @@ enum class S : uint16_t {
     UpdBtnChecking,
     UpdBtnRetry,
     UpdFooterBadgeFmt,  // "新版本 %s"
+    SetUpdateReleasesLabel,
+    UpdBtnOpenReleases,
+    UpdBtnCopyLink,
+    UpdBtnCopied,
 
     Count
 };

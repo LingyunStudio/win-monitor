@@ -130,6 +130,8 @@ const wchar_t* Tr(S id) noexcept {
         { L"紧凑横条", L"精簡橫條", L"Compact Bar", L"コンパクトバー" },
         { L"精简卡片", L"迷你卡片", L"Mini Card", L"ミニカード" },
         { L"背景不透明度", L"背景不透明度", L"Background Opacity", L"背景の不透明度" },
+        { L"窗口宽度", L"視窗寬度", L"Overlay Width", L"ウィンドウ幅" },
+        { L"支持直接拖动悬浮窗左右边缘调节", L"支援直接拖曳懸浮窗左右邊緣調整", L"Drag left or right overlay edge to resize", L"左右端のドラッグでも調整可能" },
         { L"自动隐藏标题栏", L"自動隱藏標題列", L"Auto-hide Title Bar", L"タイトルバーを自動非表示" },
         { L"鼠标点击穿透", L"滑鼠點擊穿透", L"Mouse Click-Through", L"クリック透過モード" },
         { L"Ctrl+Alt+U 解锁", L"Ctrl+Alt+U 解鎖", L"Press Ctrl+Alt+U to unlock", L"Ctrl+Alt+U で解除" },
@@ -290,6 +292,10 @@ const wchar_t* Tr(S id) noexcept {
         { L"检查中...", L"檢查中...", L"Checking...", L"確認中..." },
         { L"重试", L"重試", L"Retry", L"再試行" },
         { L"新版本 %s", L"新版本 %s", L"Update %s", L"更新 %s" },
+        { L"手动下载更新 (Releases)", L"手動下載更新 (Releases)", L"Manual Download (Releases)", L"手動ダウンロード (Releases)" },
+        { L"打开发布页", L"開啟發佈頁", L"Open Page", L"ページを開く" },
+        { L"复制地址", L"複製網址", L"Copy URL", L"URLをコピー" },
+        { L"已复制", L"已複製", L"Copied", L"コピー済" },
     };
 
     size_t idx = static_cast<size_t>(id);

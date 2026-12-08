@@ -195,8 +195,10 @@ void OverlayWindow::RenderPreviewAt(ID2D1RenderTarget* externalRt, float originX
 
     if (settings_.overlayLayout == OverlayLayout::CompactBar) {
         RenderCompactBarLayout(externalRt, W, H, oc);
+    } else if (settings_.overlayLayout == OverlayLayout::MiniCard) {
+        RenderMiniCardLayout(externalRt, W, H, oc);
     } else {
-        RenderCardLayout(externalRt, W, H, oc, settings_.overlayLayout == OverlayLayout::MiniCard);
+        RenderCardLayout(externalRt, W, H, oc);
     }
 
     if (originX != 0.0f || originY != 0.0f) {
@@ -215,95 +217,110 @@ void OverlayWindow::RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float
 
     const float barH = kCompactBarH;
     const float cy = barH * 0.5f;
+    const bool showPinned = settings_.ovShowPinned && !items_.empty();
+    const CompactBarSpec sp = BuildCompactBarSpec(settings_, clickThrough_, showPinned, settings_.overlayWidthScale);
+    const float availW = std::max(40.0f, W - sp.startX - sp.rightReserve);
+    const float fit = (sp.contentW > 1.0f) ? std::min(1.0f, availW / sp.contentW) : 1.0f;
+    const float sepW = sp.sepGap * fit;
 
     // Crisp minimal indicator dot
-    brush_->SetColor(clickThrough_ ? oc.amber : oc.green);
-    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(13.0f, cy), 2.5f, 2.5f), brush_.Get());
+    D2D1_COLOR_F dotCol = clickThrough_ ? oc.amber : oc.green;
+    if (clickThrough_) dotCol.a *= 0.78f;
+    brush_->SetColor(dotCol);
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(sp.dotX, cy), 2.5f, 2.5f), brush_.Get());
 
-    float x = 23.0f;
+    float x = sp.startX;
     auto drawSep = [&]() {
+        float sx = x + sepW * 0.35f;
         brush_->SetColor(oc.borderInner);
-        rt->DrawLine(D2D1::Point2F(x, 9.0f), D2D1::Point2F(x, barH - 9.0f), brush_.Get(), 1.0f);
-        x += 8.0f;
+        rt->DrawLine(D2D1::Point2F(sx, 9.0f), D2D1::Point2F(sx, barH - 9.0f), brush_.Get(), 1.0f);
+        x += sepW;
     };
 
     bool anyShown = false;
-    bool showCpu = settings_.ovShowCpu || (!settings_.ovShowMem && !settings_.ovShowNet && !settings_.ovShowDisk && !settings_.ovShowGpu);
 
-    if (showCpu && fmtCaption_ && fmtNetVal_) {
+    if (sp.showCpu && fmtCaption_ && fmtNetVal_) {
+        float segW = sp.cpuW * fit;
+        float lblW = std::min(25.0f, segW * 0.40f);
         fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        DrawCrispText(rt, L"CPU", 3, fmtCaption_.Get(), D2D1::RectF(x, 0.0f, x + 26.0f, barH), oc.textMuted);
+        DrawCrispText(rt, L"CPU", 3, fmtCaption_.Get(), D2D1::RectF(x, 0.0f, x + lblW, barH), oc.textMuted);
         std::wstring s = FormatPercent(sys_.totalCpuPercent, settings_.showDecimals);
         fmtNetVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtNetVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         DrawCrispText(rt, s.c_str(), static_cast<UINT32>(s.size()), fmtNetVal_.Get(),
-                      D2D1::RectF(x + 26.0f, 0.0f, x + 72.0f, barH), sys_.totalCpuPercent >= 85.0 ? oc.red : oc.accent);
-        x += 72.0f;
+                      D2D1::RectF(x + lblW, 0.0f, x + segW, barH), sys_.totalCpuPercent >= 85.0 ? oc.red : oc.accent);
+        x += segW;
         anyShown = true;
     }
 
-    if (settings_.ovShowMem && fmtCaption_ && fmtNetVal_) {
+    if (sp.showMem && fmtCaption_ && fmtNetVal_) {
         if (anyShown) drawSep();
+        float segW = sp.memW * fit;
+        float lblW = sp.memLblW * fit;
         fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         const wchar_t* memLbl = I18n::Tr(I18n::S::OvMemShort);
-        float lblW = I18n::IsCjk() ? 28.0f : 31.0f;
         DrawCrispText(rt, memLbl, static_cast<UINT32>(std::wcslen(memLbl)), fmtCaption_.Get(), D2D1::RectF(x, 0.0f, x + lblW, barH), oc.textMuted);
         std::wstring s = FormatMemoryMetric(sys_.memUsagePercent, sys_.memUsedBytes, settings_.memDisplayMode, settings_.showDecimals);
-        float valW = (settings_.memDisplayMode == MemDisplayMode::Both) ? 80.0f : 48.0f;
         fmtNetVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtNetVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         DrawCrispText(rt, s.c_str(), static_cast<UINT32>(s.size()), fmtNetVal_.Get(),
-                      D2D1::RectF(x + lblW, 0.0f, x + lblW + valW, barH), sys_.memUsagePercent >= 88.0 ? oc.red : oc.purple);
-        x += lblW + valW;
+                      D2D1::RectF(x + lblW, 0.0f, x + segW, barH), sys_.memUsagePercent >= 88.0 ? oc.red : oc.purple);
+        x += segW;
         anyShown = true;
     }
 
-    if (settings_.ovShowGpu && fmtCaption_ && fmtNetVal_) {
+    if (sp.showGpu && fmtCaption_ && fmtNetVal_) {
         if (anyShown) drawSep();
+        float segW = sp.gpuW * fit;
+        float lblW = std::min(25.0f, segW * 0.40f);
         fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        DrawCrispText(rt, L"GPU", 3, fmtCaption_.Get(), D2D1::RectF(x, 0.0f, x + 26.0f, barH), oc.textMuted);
+        DrawCrispText(rt, L"GPU", 3, fmtCaption_.Get(), D2D1::RectF(x, 0.0f, x + lblW, barH), oc.textMuted);
         std::wstring s = sys_.gpuAvailable ? FormatPercent(sys_.gpuUsagePercent, settings_.showDecimals) : L"-";
         fmtNetVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtNetVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         DrawCrispText(rt, s.c_str(), static_cast<UINT32>(s.size()), fmtNetVal_.Get(),
-                      D2D1::RectF(x + 26.0f, 0.0f, x + 72.0f, barH), sys_.gpuUsagePercent >= 85.0 ? oc.red : oc.cyan);
-        x += 72.0f;
+                      D2D1::RectF(x + lblW, 0.0f, x + segW, barH), sys_.gpuUsagePercent >= 85.0 ? oc.red : oc.cyan);
+        x += segW;
         anyShown = true;
     }
 
-    if (settings_.ovShowNet && fmtNetVal_) {
+    if (sp.showNet && fmtNetVal_) {
         if (anyShown) drawSep();
-        UiDraw::DrawIconArrowVertical(rt, brush_.Get(), roundStroke_.Get(), x + 4.0f, cy, 4.2f, true, oc.green);
+        float halfW = sp.netHalfW * fit;
+        float arrowOff = (halfW < 64.0f) ? 3.2f : 4.0f;
+        float textOff  = (halfW < 64.0f) ? 9.0f : 11.0f;
+        UiDraw::DrawIconArrowVertical(rt, brush_.Get(), roundStroke_.Get(), x + arrowOff, cy, 4.0f, true, oc.green);
         std::wstring dn = FormatCompactRate(sys_.netRecvBytesPerSec, settings_.netUnitMode);
         fmtNetVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtNetVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         DrawCrispText(rt, dn.c_str(), static_cast<UINT32>(dn.size()), fmtNetVal_.Get(),
-                      D2D1::RectF(x + 11.0f, 0.0f, x + 76.0f, barH), oc.textPrimary);
-        x += 76.0f;
-        UiDraw::DrawIconArrowVertical(rt, brush_.Get(), roundStroke_.Get(), x + 4.0f, cy, 4.2f, false, oc.amber);
+                      D2D1::RectF(x + textOff, 0.0f, x + halfW - 1.0f, barH), oc.textPrimary);
+        x += halfW;
+        UiDraw::DrawIconArrowVertical(rt, brush_.Get(), roundStroke_.Get(), x + arrowOff, cy, 4.0f, false, oc.amber);
         std::wstring up = FormatCompactRate(sys_.netSendBytesPerSec, settings_.netUnitMode);
         DrawCrispText(rt, up.c_str(), static_cast<UINT32>(up.size()), fmtNetVal_.Get(),
-                      D2D1::RectF(x + 11.0f, 0.0f, x + 76.0f, barH), oc.textPrimary);
-        x += 76.0f;
+                      D2D1::RectF(x + textOff, 0.0f, x + halfW, barH), oc.textPrimary);
+        x += halfW;
         anyShown = true;
     }
 
-    if (settings_.ovShowDisk && fmtCaption_ && fmtNetVal_) {
+    if (sp.showDisk && fmtCaption_ && fmtNetVal_) {
         if (anyShown) drawSep();
+        float segW = sp.diskW * fit;
+        float lblW = sp.diskLblW * fit;
         fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         const wchar_t* dLbl = I18n::Tr(I18n::S::OvDiskShort);
-        float lblW = I18n::IsCjk() ? 28.0f : 33.0f;
         DrawCrispText(rt, dLbl, static_cast<UINT32>(std::wcslen(dLbl)), fmtCaption_.Get(), D2D1::RectF(x, 0.0f, x + lblW, barH), oc.textMuted);
         std::wstring d = FormatCompactRate(sys_.diskReadBytesPerSec + sys_.diskWriteBytesPerSec, NetUnitMode::AutoBytes);
         fmtNetVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtNetVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         DrawCrispText(rt, d.c_str(), static_cast<UINT32>(d.size()), fmtNetVal_.Get(),
-                      D2D1::RectF(x + lblW, 0.0f, x + lblW + 72.0f, barH), oc.green);
-        x += lblW + 72.0f;
+                      D2D1::RectF(x + lblW, 0.0f, x + segW, barH), oc.green);
+        x += segW;
     }
 
     if (!clickThrough_) {
@@ -348,10 +365,12 @@ void OverlayWindow::RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float
                 rt->DrawBitmap(bmp, rcIcon, item.isRunning ? 1.0f : 0.45f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             }
             const float rightPad = clickThrough_ ? 10.0f : 24.0f;
+            const float memColW  = (W < 250.0f) ? 54.0f : 64.0f;
+            const float cpuColW  = (W < 250.0f) ? 38.0f : 46.0f;
             const float memRight = W - rightPad;
-            const float memLeft  = memRight - 64.0f;
+            const float memLeft  = memRight - memColW;
             const float cpuRight = memLeft - 4.0f;
-            const float cpuLeft  = cpuRight - 46.0f;
+            const float cpuLeft  = cpuRight - cpuColW;
 
             if (fmtRowName_) {
                 fmtRowName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -388,37 +407,271 @@ void OverlayWindow::RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float
     rt->DrawRoundedRectangle(D2D1::RoundedRect(rcShell, cornerR, cornerR), brush_.Get(), 1.0f);
 }
 
-void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, const OverlayColors& oc, bool isMini) {
+void OverlayWindow::RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H, const OverlayColors& oc) {
+    const float cornerR = 10.0f;
+    D2D1_RECT_F rcShell = D2D1::RectF(0.5f, 0.5f, W - 0.5f, H - 0.5f);
+    brush_->SetColor(oc.bgShell);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(rcShell, cornerR, cornerR), brush_.Get());
+
+    const float padX = (W < 134.0f) ? 8.0f : 10.0f;
+    float y = 7.0f;
+    bool hasPrev = false;
+
+    auto drawDivider = [&]() {
+        brush_->SetColor(oc.borderInner);
+        rt->DrawLine(D2D1::Point2F(padX, y + 3.0f), D2D1::Point2F(W - padX, y + 3.0f), brush_.Get(), 1.0f);
+        y += 7.0f;
+    };
+
+    auto drawMiniMeter = [&](const wchar_t* label, const std::wstring& valStr, double pct,
+                             const D2D1_COLOR_F& valCol, const D2D1_COLOR_F& barCol) {
+        if (hasPrev) y += 3.0f;
+        if (fmtCaption_) {
+            fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            DrawCrispText(rt, label, static_cast<UINT32>(std::wcslen(label)), fmtCaption_.Get(),
+                          D2D1::RectF(padX, y, padX + 36.0f, y + 18.0f), oc.textMuted);
+        }
+        IDWriteTextFormat* vFmt = (W < 136.0f && valStr.size() >= 7) ? fmtCaption_.Get() : fmtNetVal_.Get();
+        if (vFmt) {
+            vFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            vFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            DrawCrispText(rt, valStr.c_str(), static_cast<UINT32>(valStr.size()), vFmt,
+                          D2D1::RectF(padX + 28.0f, y, W - padX, y + 18.0f), valCol);
+        }
+        D2D1_RECT_F track = D2D1::RectF(padX, y + 20.5f, W - padX, y + 23.0f);
+        brush_->SetColor(oc.bgTrack);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(track, 1.3f, 1.3f), brush_.Get());
+        float ratio = std::clamp(static_cast<float>(pct / 100.0), 0.02f, 1.0f);
+        brush_->SetColor(barCol);
+        rt->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(track.left, track.top, track.left + (track.right - track.left) * ratio, track.bottom), 1.3f, 1.3f),
+            brush_.Get());
+        y += 26.0f;
+        hasPrev = true;
+    };
+
+    const bool showCpu = settings_.ovShowCpu ||
+        (!settings_.ovShowMem && !settings_.ovShowGpu && !settings_.ovShowNet && !settings_.ovShowDisk);
+
+    if (showCpu) {
+        std::wstring s = FormatPercent(sys_.totalCpuPercent, settings_.showDecimals);
+        D2D1_COLOR_F col = (sys_.totalCpuPercent >= 85.0) ? oc.red : oc.accent;
+        drawMiniMeter(L"CPU", s, sys_.totalCpuPercent, col, col);
+    }
+
+    if (settings_.ovShowMem) {
+        std::wstring s = FormatMemoryMetric(sys_.memUsagePercent, sys_.memUsedBytes, settings_.memDisplayMode, settings_.showDecimals);
+        D2D1_COLOR_F col = (sys_.memUsagePercent >= 88.0) ? oc.red : oc.purple;
+        drawMiniMeter(I18n::Tr(I18n::S::OvMemShort), s, sys_.memUsagePercent, col, col);
+    }
+
+    if (settings_.ovShowGpu) {
+        std::wstring s = sys_.gpuAvailable ? FormatPercent(sys_.gpuUsagePercent, settings_.showDecimals) : L"-";
+        D2D1_COLOR_F col = (sys_.gpuUsagePercent >= 85.0) ? oc.red : oc.cyan;
+        drawMiniMeter(L"GPU", s, sys_.gpuAvailable ? sys_.gpuUsagePercent : 0.0, col, col);
+    }
+
+    if (settings_.ovShowNet) {
+        if (hasPrev) drawDivider();
+        auto drawNetLine = [&](float ly, bool isDown, double rate) {
+            float cy = ly + 9.0f;
+            UiDraw::DrawIconArrowVertical(rt, brush_.Get(), roundStroke_.Get(),
+                                          padX + 4.0f, cy, 3.8f, isDown, isDown ? oc.green : oc.amber);
+            if (fmtNetVal_) {
+                fmtNetVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                fmtNetVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                std::wstring s = FormatCompactRate(rate, settings_.netUnitMode);
+                DrawCrispText(rt, s.c_str(), static_cast<UINT32>(s.size()), fmtNetVal_.Get(),
+                              D2D1::RectF(padX + 12.0f, ly, W - padX, ly + 18.0f),
+                              rate >= 1024.0 ? oc.textPrimary : oc.textSecondary);
+            }
+        };
+        drawNetLine(y, true, sys_.netRecvBytesPerSec);
+        drawNetLine(y + 18.0f, false, sys_.netSendBytesPerSec);
+        y += 36.0f;
+        hasPrev = true;
+    }
+
+    if (settings_.ovShowDisk) {
+        if (hasPrev) drawDivider();
+        auto drawDiskLine = [&](float ly, const wchar_t* tag, double rate, const D2D1_COLOR_F& tagCol) {
+            if (fmtCaption_) {
+                fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                DrawCrispText(rt, tag, static_cast<UINT32>(std::wcslen(tag)), fmtCaption_.Get(),
+                              D2D1::RectF(padX, ly, padX + 24.0f, ly + 17.0f), tagCol);
+            }
+            if (fmtNetVal_) {
+                fmtNetVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                fmtNetVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                std::wstring s = FormatCompactRate(rate, NetUnitMode::AutoBytes);
+                DrawCrispText(rt, s.c_str(), static_cast<UINT32>(s.size()), fmtNetVal_.Get(),
+                              D2D1::RectF(padX + 20.0f, ly, W - padX, ly + 17.0f),
+                              rate >= 1024.0 ? oc.textPrimary : oc.textSecondary);
+            }
+        };
+        drawDiskLine(y, I18n::Tr(I18n::S::OvReadShort), sys_.diskReadBytesPerSec, oc.green);
+        drawDiskLine(y + 17.0f, I18n::Tr(I18n::S::OvWriteShort), sys_.diskWriteBytesPerSec, oc.cyan);
+        y += 34.0f;
+        hasPrev = true;
+    }
+
+    // Ultra-minimal pinned app rows (no section header or footer text!)
+    if (settings_.ovShowPinned && !items_.empty()) {
+        if (hasPrev) drawDivider();
+        int visCount = std::min<int>(static_cast<int>(items_.size()) - scrollOffset_, 5);
+        rowRemoveRects_.assign(items_.size(), D2D1::RectF(0, 0, 0, 0));
+
+        const bool showRowCpu = (W >= 184.0f);
+        const float memColW = (W < 134.0f) ? 48.0f : 54.0f;
+        const float cpuColW = showRowCpu ? 38.0f : 0.0f;
+
+        for (int v = 0; v < visCount; ++v) {
+            size_t idx = static_cast<size_t>(scrollOffset_ + v);
+            const auto& item = items_[idx];
+            const bool isRowHover = (!clickThrough_ && hoverRemoveRow_ == static_cast<int>(idx));
+            float midY = y + 12.0f;
+
+            if (isRowHover) {
+                brush_->SetColor(oc.bgHover);
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(padX - 3.0f, y + 1.0f, W - padX + 3.0f, y + 23.0f), 4.0f, 4.0f), brush_.Get());
+            }
+
+            D2D1_RECT_F rcIcon = D2D1::RectF(padX, midY - 6.5f, padX + 13.0f, midY + 6.5f);
+            ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt, item.iconExePath, 16);
+            if (bmp) {
+                rt->DrawBitmap(bmp, rcIcon, item.isRunning ? 1.0f : 0.45f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            } else {
+                bool isSys = item.groupKey.starts_with(L"HOST:") || item.groupKey.starts_with(L"KERNEL:");
+                ThemePalette fallbackPal = oc.isDarkGlass ? ThemePalette::Dark() : ThemePalette::Light();
+                UiDraw::DrawFallbackProcessIcon(rt, brush_.Get(), fmtCaption_.Get(), rcIcon,
+                                                item.displayName, isSys, fallbackPal);
+            }
+
+            const float rmSpace  = (!clickThrough_ && mouseInside_) ? 14.0f : 0.0f;
+            const float memRight = W - padX - rmSpace;
+            const float memLeft  = memRight - memColW;
+            const float cpuRight = memLeft - 2.0f;
+            const float cpuLeft  = showRowCpu ? (cpuRight - cpuColW) : memLeft;
+            const float nameRight = (showRowCpu ? cpuLeft : memLeft) - 3.0f;
+
+            if (fmtCaption_ && nameRight > padX + 20.0f) {
+                fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                DrawCrispText(rt, item.displayName.c_str(), static_cast<UINT32>(item.displayName.size()),
+                              fmtCaption_.Get(), D2D1::RectF(padX + 17.0f, y, nameRight, y + 24.0f),
+                              item.isRunning ? oc.textPrimary : oc.textMuted);
+            }
+            if (fmtCaption_) {
+                fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                if (showRowCpu) {
+                    std::wstring cs = item.isRunning ? FormatPercent(item.cpuPercent, settings_.showDecimals) : L"-";
+                    DrawCrispText(rt, cs.c_str(), static_cast<UINT32>(cs.size()), fmtCaption_.Get(),
+                                  D2D1::RectF(cpuLeft, y, cpuRight, y + 24.0f),
+                                  item.cpuPercent >= 35.0 ? oc.red : oc.textSecondary);
+                }
+                std::wstring ms = item.isRunning ? FormatBytesMemory(item.privateWorkingSet) : L"0 KB";
+                DrawCrispText(rt, ms.c_str(), static_cast<UINT32>(ms.size()), fmtCaption_.Get(),
+                              D2D1::RectF(memLeft, y, memRight, y + 24.0f),
+                              item.isRunning ? oc.accent : oc.textMuted);
+            }
+            if (!clickThrough_) {
+                D2D1_RECT_F rcRm = D2D1::RectF(W - padX - 12.0f, midY - 6.0f, W - padX + 2.0f, midY + 6.0f);
+                rowRemoveRects_[idx] = rcRm;
+                if (mouseInside_ || isRowHover) {
+                    UiDraw::DrawIconClose(rt, brush_.Get(), roundStroke_.Get(),
+                                          (rcRm.left + rcRm.right) * 0.5f, midY, 2.5f,
+                                          isRowHover ? oc.red : oc.textMuted);
+                }
+            }
+            y += 24.0f;
+        }
+    }
+
+    // Whisper-subtle top-right indicator dot when locked (zero text clutter!)
+    if (clickThrough_) {
+        D2D1_COLOR_F dotCol = oc.amber;
+        dotCol.a *= 0.72f;
+        brush_->SetColor(dotCol);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(W - 6.5f, 6.5f), 1.8f, 1.8f), brush_.Get());
+    } else if (mouseInside_) {
+        // Hover-only frosted mini action pill along top edge (zero layout jump!)
+        const float pillH = 22.0f;
+        const float pillW = std::min(W - 12.0f, 92.0f);
+        const float pillL = (W - pillW) * 0.5f;
+        D2D1_RECT_F rcPill = D2D1::RectF(pillL, 4.0f, pillL + pillW, 4.0f + pillH);
+        D2D1_COLOR_F pillBg = oc.isDarkGlass ? ColorHex(0x161B24, 0.94f) : ColorHex(0xFFFFFF, 0.96f);
+        brush_->SetColor(pillBg);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(rcPill, 6.0f, 6.0f), brush_.Get());
+        brush_->SetColor(oc.borderOuter);
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(rcPill, 6.0f, 6.0f), brush_.Get(), 1.0f);
+
+        const float slotW = (pillW - 8.0f) / 4.0f;
+        const float by0 = rcPill.top + 2.0f;
+        const float by1 = rcPill.bottom - 2.0f;
+        const float midY = (by0 + by1) * 0.5f;
+        rcBtnStyle_    = D2D1::RectF(pillL + 4.0f,            by0, pillL + 4.0f + slotW,        by1);
+        rcBtnSettings_ = D2D1::RectF(pillL + 4.0f + slotW,    by0, pillL + 4.0f + slotW * 2.0f, by1);
+        rcBtnLock_     = D2D1::RectF(pillL + 4.0f + slotW*2,  by0, pillL + 4.0f + slotW * 3.0f, by1);
+        rcBtnClose_    = D2D1::RectF(pillL + 4.0f + slotW*3,  by0, pillL + 4.0f + slotW * 4.0f, by1);
+
+        auto drawHoverBtn = [&](int id, const D2D1_RECT_F& r) -> D2D1_COLOR_F {
+            if (hoverBtn_ == id) {
+                brush_->SetColor(id == 4 ? oc.redSoft : oc.bgHover);
+                rt->FillRoundedRectangle(D2D1::RoundedRect(r, 4.0f, 4.0f), brush_.Get());
+            }
+            return (id == 4 && hoverBtn_ == 4) ? oc.red : oc.textSecondary;
+        };
+
+        UiDraw::DrawIconGlassStyle(rt, brush_.Get(),
+                                   (rcBtnStyle_.left + rcBtnStyle_.right) * 0.5f, midY, 4.0f, drawHoverBtn(0, rcBtnStyle_));
+        UiDraw::DrawIconSettings(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(),
+                                 (rcBtnSettings_.left + rcBtnSettings_.right) * 0.5f, midY, 4.6f, drawHoverBtn(1, rcBtnSettings_));
+        UiDraw::DrawIconLock(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(),
+                             (rcBtnLock_.left + rcBtnLock_.right) * 0.5f, midY, false, drawHoverBtn(2, rcBtnLock_));
+        UiDraw::DrawIconClose(rt, brush_.Get(), roundStroke_.Get(),
+                              (rcBtnClose_.left + rcBtnClose_.right) * 0.5f, midY, 3.0f, drawHoverBtn(4, rcBtnClose_));
+    }
+
+    brush_->SetColor(oc.borderOuter);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(rcShell, cornerR, cornerR), brush_.Get(), 1.0f);
+}
+
+void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, const OverlayColors& oc) {
     const float cornerR = 10.0f;
     D2D1_RECT_F rcShell = D2D1::RectF(0.5f, 0.5f, W - 0.5f, H - 0.5f);
     brush_->SetColor(oc.bgShell);
     rt->FillRoundedRectangle(D2D1::RoundedRect(rcShell, cornerR, cornerR), brush_.Get());
 
     const bool showHeader = !settings_.overlayAutoHideHeader || mouseInside_ || clickThrough_;
+    const bool tightW = (W < 268.0f);
+    const bool ultraTightW = (W < 210.0f);
     float curY = 6.0f;
 
     // 1. Clean Micro Header Bar
     if (showHeader) {
         const float midH = kHeaderHeightDip * 0.5f;
-        brush_->SetColor(clickThrough_ ? oc.amber : oc.green);
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(14.0f, midH), 2.6f, 2.6f), brush_.Get());
+        const float dotX = ultraTightW ? 11.0f : 14.0f;
+        D2D1_COLOR_F dotCol = clickThrough_ ? oc.amber : oc.green;
+        if (clickThrough_) dotCol.a *= 0.78f;
+        brush_->SetColor(dotCol);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, midH), 2.5f, 2.5f), brush_.Get());
 
-        if (fmtHeader_) {
-            fmtHeader_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            fmtHeader_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            const wchar_t* title = L"WinMonitor";
-            DrawCrispText(rt, title, static_cast<UINT32>(std::wcslen(title)), fmtHeader_.Get(),
-                          D2D1::RectF(23.0f, 0.0f, W - 115.0f, kHeaderHeightDip), oc.textSecondary);
-        }
-
+        float titleRight = W - 115.0f;
         if (!clickThrough_) {
-            const float btnW = 20.0f, btnH = 19.0f;
+            const float btnW = ultraTightW ? 17.0f : (tightW ? 18.5f : 20.0f);
+            const float btnH = 19.0f;
+            const float btnGap = ultraTightW ? 1.0f : 2.0f;
+            const float rightPad = ultraTightW ? 6.0f : 8.0f;
             const float btnY = (kHeaderHeightDip - btnH) * 0.5f;
-            rcBtnClose_    = D2D1::RectF(W - 8.0f - btnW, btnY, W - 8.0f, btnY + btnH);
-            rcBtnMain_     = D2D1::RectF(rcBtnClose_.left - 2.0f - btnW, btnY, rcBtnClose_.left - 2.0f, btnY + btnH);
-            rcBtnLock_     = D2D1::RectF(rcBtnMain_.left - 2.0f - btnW, btnY, rcBtnMain_.left - 2.0f, btnY + btnH);
-            rcBtnSettings_ = D2D1::RectF(rcBtnLock_.left - 2.0f - btnW, btnY, rcBtnLock_.left - 2.0f, btnY + btnH);
-            rcBtnStyle_    = D2D1::RectF(rcBtnSettings_.left - 2.0f - btnW, btnY, rcBtnSettings_.left - 2.0f, btnY + btnH);
+            rcBtnClose_    = D2D1::RectF(W - rightPad - btnW, btnY, W - rightPad, btnY + btnH);
+            rcBtnMain_     = D2D1::RectF(rcBtnClose_.left - btnGap - btnW, btnY, rcBtnClose_.left - btnGap, btnY + btnH);
+            rcBtnLock_     = D2D1::RectF(rcBtnMain_.left - btnGap - btnW, btnY, rcBtnMain_.left - btnGap, btnY + btnH);
+            rcBtnSettings_ = D2D1::RectF(rcBtnLock_.left - btnGap - btnW, btnY, rcBtnLock_.left - btnGap, btnY + btnH);
+            rcBtnStyle_    = D2D1::RectF(rcBtnSettings_.left - btnGap - btnW, btnY, rcBtnSettings_.left - btnGap, btnY + btnH);
+            titleRight     = rcBtnStyle_.left - 3.0f;
 
             float iconAlpha = mouseInside_ ? 1.0f : 0.65f;
             auto btnCol = [&](int id, const D2D1_RECT_F& r) -> D2D1_COLOR_F {
@@ -432,26 +685,45 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
             };
 
             UiDraw::DrawIconGlassStyle(rt, brush_.Get(),
-                                       (rcBtnStyle_.left + rcBtnStyle_.right) * 0.5f, midH, 4.5f,
+                                       (rcBtnStyle_.left + rcBtnStyle_.right) * 0.5f, midH, 4.3f,
                                        btnCol(0, rcBtnStyle_));
             UiDraw::DrawIconSettings(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(),
-                                     (rcBtnSettings_.left + rcBtnSettings_.right) * 0.5f, midH, 5.2f,
+                                     (rcBtnSettings_.left + rcBtnSettings_.right) * 0.5f, midH, 5.0f,
                                      btnCol(1, rcBtnSettings_));
             UiDraw::DrawIconLock(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(),
                                  (rcBtnLock_.left + rcBtnLock_.right) * 0.5f, midH, false,
                                  btnCol(2, rcBtnLock_));
             UiDraw::DrawIconOverlayPip(rt, brush_.Get(),
-                                       (rcBtnMain_.left + rcBtnMain_.right) * 0.5f, midH, 5.0f, 4.0f,
+                                       (rcBtnMain_.left + rcBtnMain_.right) * 0.5f, midH, 4.8f, 3.8f,
                                        btnCol(3, rcBtnMain_));
             UiDraw::DrawIconClose(rt, brush_.Get(), roundStroke_.Get(),
-                                  (rcBtnClose_.left + rcBtnClose_.right) * 0.5f, midH, 3.4f,
+                                  (rcBtnClose_.left + rcBtnClose_.right) * 0.5f, midH, 3.2f,
                                   btnCol(4, rcBtnClose_));
         } else if (fmtCaption_) {
+            // Subtle, low-contrast lock icon + shortcut hint (calm and unobtrusive!)
+            D2D1_COLOR_F hintCol = oc.textMuted;
+            hintCol.a *= 0.56f;
+            const wchar_t* keyHint = L"Ctrl+Alt+U";
+            const float txtRight = W - 10.0f;
+            const float txtLeft  = std::max(dotX + 80.0f, txtRight - 54.0f);
+            const float lockCx   = txtLeft - 8.5f;
+            titleRight = lockCx - 8.0f;
+
+            UiDraw::DrawIconLock(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(),
+                                 lockCx, midH - 0.5f, true, hintCol);
             fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
             fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            const wchar_t* tag = I18n::Tr(isMini ? I18n::S::OvClickThroughMini : I18n::S::OvClickThroughFull);
-            DrawCrispText(rt, tag, static_cast<UINT32>(std::wcslen(tag)), fmtCaption_.Get(),
-                          D2D1::RectF(W - 180.0f, 0.0f, W - 10.0f, kHeaderHeightDip), oc.amber);
+            DrawCrispText(rt, keyHint, static_cast<UINT32>(std::wcslen(keyHint)), fmtCaption_.Get(),
+                          D2D1::RectF(txtLeft, 0.0f, txtRight, kHeaderHeightDip), hintCol);
+        }
+
+        IDWriteTextFormat* hdrFmt = ultraTightW ? fmtCaption_.Get() : fmtHeader_.Get();
+        if (hdrFmt) {
+            hdrFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            hdrFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            const wchar_t* title = L"WinMonitor";
+            DrawCrispText(rt, title, static_cast<UINT32>(std::wcslen(title)), hdrFmt,
+                          D2D1::RectF(dotX + 8.0f, 0.0f, std::max(dotX + 20.0f, titleRight), kHeaderHeightDip), oc.textSecondary);
         }
 
         curY = kHeaderHeightDip;
@@ -463,7 +735,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
 
     // 2. Core System Telemetry Block (Unified surface on glass modes, elevated card on solid theme mode!)
     const bool anyGauge = settings_.ovShowCpu || settings_.ovShowMem || (!settings_.ovShowNet && !settings_.ovShowDisk && !settings_.ovShowGpu);
-    float gaugeSecH = anyGauge ? ((isMini && settings_.ovShowCpu && settings_.ovShowMem) ? 62.0f : kGaugeRowH) : 0.0f;
+    float gaugeSecH = anyGauge ? kGaugeRowH : 0.0f;
     float gpuSecH   = settings_.ovShowGpu ? kGpuRowH : 0.0f;
     float netSecH   = settings_.ovShowNet ? kNetRowH : 0.0f;
     float diskSecH  = settings_.ovShowDisk ? kDiskRowH : 0.0f;
@@ -488,20 +760,23 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
 
             auto drawGaugeCell = [&](float x0, float x1, float y0, float h, const wchar_t* label,
                                      const std::wstring& valStr, double pct, const D2D1_COLOR_F& barColor) {
+                float cellW = x1 - x0;
+                float padX  = (cellW < 124.0f) ? 7.0f : 10.0f;
                 if (fmtCaption_) {
                     fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                     fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                     DrawCrispText(rt, label, static_cast<UINT32>(std::wcslen(label)), fmtCaption_.Get(),
-                                  D2D1::RectF(x0 + 10.0f, y0 + 3.0f, x0 + 50.0f, y0 + h - 12.0f), oc.textMuted);
+                                  D2D1::RectF(x0 + padX, y0 + 3.0f, x0 + padX + 36.0f, y0 + h - 12.0f), oc.textMuted);
                 }
-                if (fmtBigVal_) {
-                    fmtBigVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-                    fmtBigVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                    DrawCrispText(rt, valStr.c_str(), static_cast<UINT32>(valStr.size()), fmtBigVal_.Get(),
-                                  D2D1::RectF(x0 + 40.0f, y0 + 2.0f, x1 - 10.0f, y0 + h - 11.0f),
+                IDWriteTextFormat* valFmt = (cellW < 126.0f && valStr.size() >= 6) ? fmtNetVal_.Get() : fmtBigVal_.Get();
+                if (valFmt) {
+                    valFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    valFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                    DrawCrispText(rt, valStr.c_str(), static_cast<UINT32>(valStr.size()), valFmt,
+                                  D2D1::RectF(x0 + padX + 26.0f, y0 + 2.0f, x1 - padX, y0 + h - 11.0f),
                                   pct >= 85.0 ? oc.red : oc.textPrimary);
                 }
-                D2D1_RECT_F track = D2D1::RectF(x0 + 10.0f, y0 + h - 8.5f, x1 - 10.0f, y0 + h - 5.0f);
+                D2D1_RECT_F track = D2D1::RectF(x0 + padX, y0 + h - 8.5f, x1 - padX, y0 + h - 5.0f);
                 brush_->SetColor(oc.bgTrack);
                 rt->FillRoundedRectangle(D2D1::RoundedRect(track, 1.8f, 1.8f), brush_.Get());
                 float ratio = std::clamp(static_cast<float>(pct / 100.0), 0.02f, 1.0f);
@@ -516,15 +791,10 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
             std::wstring memStr = FormatMemoryMetric(sys_.memUsagePercent, sys_.memUsedBytes, settings_.memDisplayMode, settings_.showDecimals);
 
             if (showCpu && showMem) {
-                if (isMini) {
-                    drawGaugeCell(rcSys.left, rcSys.right, secY, 31.0f, L"CPU", cpuStr, sys_.totalCpuPercent, oc.accent);
-                    drawGaugeCell(rcSys.left, rcSys.right, secY + 31.0f, 31.0f, I18n::Tr(I18n::S::OvMemShort), memStr, sys_.memUsagePercent, oc.purple);
-                } else {
-                    drawGaugeCell(rcSys.left, midX, secY, kGaugeRowH, L"CPU", cpuStr, sys_.totalCpuPercent, oc.accent);
-                    drawGaugeCell(midX, rcSys.right, secY, kGaugeRowH, I18n::Tr(I18n::S::OvMemShort), memStr, sys_.memUsagePercent, oc.purple);
-                    brush_->SetColor(oc.borderInner);
-                    rt->DrawLine(D2D1::Point2F(midX, secY + 7.0f), D2D1::Point2F(midX, secY + kGaugeRowH - 5.0f), brush_.Get(), 1.0f);
-                }
+                drawGaugeCell(rcSys.left, midX, secY, kGaugeRowH, L"CPU", cpuStr, sys_.totalCpuPercent, oc.accent);
+                drawGaugeCell(midX, rcSys.right, secY, kGaugeRowH, I18n::Tr(I18n::S::OvMemShort), memStr, sys_.memUsagePercent, oc.purple);
+                brush_->SetColor(oc.borderInner);
+                rt->DrawLine(D2D1::Point2F(midX, secY + 7.0f), D2D1::Point2F(midX, secY + kGaugeRowH - 5.0f), brush_.Get(), 1.0f);
             } else if (showCpu) {
                 drawGaugeCell(rcSys.left, rcSys.right, secY, kGaugeRowH, I18n::Tr(I18n::S::MetricCpu), cpuStr, sys_.totalCpuPercent, oc.accent);
             } else {
@@ -542,7 +812,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
                 fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 wchar_t gpuLbl[64];
-                if (!isMini && sys_.gpuVramTotalBytes > 0) {
+                if (sys_.gpuVramTotalBytes > 0) {
                     std::swprintf(gpuLbl, 64, I18n::Tr(I18n::S::OvGpuVramFmt),
                                   static_cast<double>(sys_.gpuVramUsedBytes) / (1024.0 * 1024.0 * 1024.0),
                                   static_cast<double>(sys_.gpuVramTotalBytes) / (1024.0 * 1024.0 * 1024.0));
@@ -579,10 +849,12 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
             brush_->SetColor(oc.borderInner);
             rt->DrawLine(D2D1::Point2F(midX, secY + 6.0f), D2D1::Point2F(midX, secY + kNetRowH - 6.0f), brush_.Get(), 1.0f);
 
+            const bool compactNet = tightW;
             auto drawNetHalf = [&](float x0, float x1, bool isDown, double rate) {
                 float cy = secY + kNetRowH * 0.5f;
-                UiDraw::DrawIconArrowVertical(rt, brush_.Get(), roundStroke_.Get(), x0 + 13.0f, cy, 4.4f, isDown, isDown ? oc.green : oc.amber);
-                if (!isMini && fmtCaption_) {
+                float arrowX = ultraTightW ? (x0 + 9.0f) : (x0 + 13.0f);
+                UiDraw::DrawIconArrowVertical(rt, brush_.Get(), roundStroke_.Get(), arrowX, cy, 4.2f, isDown, isDown ? oc.green : oc.amber);
+                if (!compactNet && fmtCaption_) {
                     fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                     fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                     const wchar_t* tag = I18n::Tr(isDown ? I18n::S::OvDown : I18n::S::OvUp);
@@ -592,8 +864,10 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
                     fmtNetVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                     fmtNetVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                     std::wstring s = FormatCompactRate(rate, settings_.netUnitMode);
+                    float valLeft = compactNet ? (arrowX + 6.0f) : (x0 + 50.0f);
+                    float valRight = x1 - (ultraTightW ? 6.0f : 9.0f);
                     DrawCrispText(rt, s.c_str(), static_cast<UINT32>(s.size()), fmtNetVal_.Get(),
-                                  D2D1::RectF(x0 + (isMini ? 20.0f : 50.0f), secY, x1 - 9.0f, secY + kNetRowH),
+                                  D2D1::RectF(valLeft, secY, valRight, secY + kNetRowH),
                                   rate >= 1024.0 ? oc.textPrimary : oc.textSecondary);
                 }
             };
@@ -610,24 +884,26 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
             brush_->SetColor(oc.borderInner);
             rt->DrawLine(D2D1::Point2F(midX, secY + 5.0f), D2D1::Point2F(midX, secY + kDiskRowH - 5.0f), brush_.Get(), 1.0f);
 
+            const bool compactDisk = tightW;
             auto drawDiskHalf = [&](float x0, float x1, const wchar_t* tag, double rate, const D2D1_COLOR_F& tagCol) {
+                float pad = ultraTightW ? 7.0f : 10.0f;
                 if (fmtCaption_) {
                     fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                     fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                     DrawCrispText(rt, tag, static_cast<UINT32>(std::wcslen(tag)), fmtCaption_.Get(),
-                                  D2D1::RectF(x0 + 10.0f, secY, x0 + 48.0f, secY + kDiskRowH), tagCol);
+                                  D2D1::RectF(x0 + pad, secY, x0 + (compactDisk ? 26.0f : 48.0f), secY + kDiskRowH), tagCol);
                 }
                 if (fmtNetVal_) {
                     fmtNetVal_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                     fmtNetVal_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                     std::wstring s = FormatCompactRate(rate, NetUnitMode::AutoBytes);
                     DrawCrispText(rt, s.c_str(), static_cast<UINT32>(s.size()), fmtNetVal_.Get(),
-                                  D2D1::RectF(x0 + 42.0f, secY, x1 - 9.0f, secY + kDiskRowH),
+                                  D2D1::RectF(x0 + (compactDisk ? 22.0f : 42.0f), secY, x1 - (ultraTightW ? 6.0f : 9.0f), secY + kDiskRowH),
                                   rate >= 1024.0 ? oc.textPrimary : oc.textSecondary);
                 }
             };
-            drawDiskHalf(rcSys.left, midX, I18n::Tr(isMini ? I18n::S::OvReadShort : I18n::S::OvDiskRead), sys_.diskReadBytesPerSec, oc.green);
-            drawDiskHalf(midX, rcSys.right, I18n::Tr(isMini ? I18n::S::OvWriteShort : I18n::S::OvDiskWrite), sys_.diskWriteBytesPerSec, oc.cyan);
+            drawDiskHalf(rcSys.left, midX, I18n::Tr(compactDisk ? I18n::S::OvReadShort : I18n::S::OvDiskRead), sys_.diskReadBytesPerSec, oc.green);
+            drawDiskHalf(midX, rcSys.right, I18n::Tr(compactDisk ? I18n::S::OvWriteShort : I18n::S::OvDiskWrite), sys_.diskWriteBytesPerSec, oc.cyan);
         }
 
         curY = rcSys.bottom + 3.0f;
@@ -642,17 +918,19 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
         }
         float y = curY;
 
+        const bool compactPinned = (W < 256.0f);
+        const float rightPad = clickThrough_ ? (ultraTightW ? 8.0f : 12.0f) : (ultraTightW ? 21.0f : 26.0f);
+        const float memW     = ultraTightW ? 54.0f : (compactPinned ? 56.0f : 68.0f);
+        const float cpuW     = ultraTightW ? 36.0f : (compactPinned ? 40.0f : 48.0f);
+
         if (fmtCaption_) {
             wchar_t secHdr[48];
             std::swprintf(secHdr, 48, I18n::Tr(I18n::S::OvPinnedHdrFmt), items_.size());
             fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             DrawCrispText(rt, secHdr, static_cast<UINT32>(std::wcslen(secHdr)), fmtCaption_.Get(),
-                          D2D1::RectF(12.0f, y, 130.0f, y + kWatchHdrHeightDip), oc.textMuted);
+                          D2D1::RectF(12.0f, y, std::max(72.0f, W - rightPad - memW - cpuW - 8.0f), y + kWatchHdrHeightDip), oc.textMuted);
 
-            const float rightPad = clickThrough_ ? 12.0f : 26.0f;
-            const float memW = isMini ? 58.0f : 68.0f;
-            const float cpuW = isMini ? 42.0f : 48.0f;
             fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
             DrawCrispText(rt, L"CPU", 3, fmtCaption_.Get(),
                           D2D1::RectF(W - rightPad - memW - cpuW - 4.0f, y, W - rightPad - memW - 4.0f, y + kWatchHdrHeightDip),
@@ -666,11 +944,10 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
         int visCount = std::min<int>(static_cast<int>(items_.size()) - scrollOffset_, kMaxVisibleRows);
         rowRemoveRects_.assign(items_.size(), D2D1::RectF(0, 0, 0, 0));
 
-        const float rightPad  = clickThrough_ ? 12.0f : 26.0f;
         const float memRight  = W - rightPad;
-        const float memLeft   = memRight - (isMini ? 58.0f : 68.0f);
+        const float memLeft   = memRight - memW;
         const float cpuRight  = memLeft - 4.0f;
-        const float cpuLeft   = cpuRight - (isMini ? 42.0f : 48.0f);
+        const float cpuLeft   = cpuRight - cpuW;
         const float nameRight = cpuLeft - 4.0f;
 
         for (int v = 0; v < visCount; ++v) {

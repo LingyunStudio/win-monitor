@@ -9,3 +9,4 @@
 
 #define WINMONITOR_GITHUB_OWNER_W L"LingyunStudio"
 #define WINMONITOR_GITHUB_REPO_W  L"win-monitor"
+#define WINMONITOR_RELEASES_URL_W L"https://github.com/" WINMONITOR_GITHUB_OWNER_W L"/" WINMONITOR_GITHUB_REPO_W L"/releases"

@@ -199,6 +199,18 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     renderOverlayStylePreview(OverlayStyle::FollowTheme,      OverlayLayout::StandardCard, L"overlay_follow_theme.bmp", true);
     renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::CompactBar,   L"overlay_compact_bar.bmp",  false);
 
+    // 5. Verify new sleek vertical MiniCard, locked StandardCard, and narrow widths (70%)!
+    renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::MiniCard,     L"overlay_mini_clean.bmp",      false);
+    renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::MiniCard,     L"overlay_mini_pinned.bmp",     true);
+    overlay_.SetClickThrough(true);
+    renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::StandardCard, L"overlay_standard_locked.bmp", true);
+    overlay_.SetClickThrough(false);
+    settings_.overlayWidthScale = 70;
+    renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::StandardCard, L"overlay_standard_narrow.bmp", true);
+    renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::MiniCard,     L"overlay_mini_narrow.bmp",     true);
+    renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::CompactBar,   L"overlay_compact_narrow.bmp",  false);
+    settings_.overlayWidthScale = 100;
+
     return true;
 }
 

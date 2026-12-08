@@ -92,6 +92,7 @@ private:
     // Settings Drawer Interaction
     bool HandleSettingsMouseDown(float mx, float my);
     void UpdateOpacityFromMouseX(float mx);
+    void UpdateWidthScaleFromMouseX(float mx);
 
     // Native-feel Search Box Text Editing & Selection
     ComPtr<IDWriteTextLayout> CreateSearchTextLayout() const;
@@ -200,11 +201,14 @@ private:
     float settingsScrollY_ = 0.0f;
     float settingsMaxScrollY_ = 0.0f;
     bool draggingOpacitySlider_ = false;
+    bool draggingWidthSlider_ = false;
     int  hoveredSettingIdx_ = -1;
+    ULONGLONG releasesCopiedTick_ = 0;
     D2D1_RECT_F rcSettingsPanel_{};
     D2D1_RECT_F rcSettingsClose_{};
     D2D1_RECT_F rcSettingsReset_{};
     D2D1_RECT_F rcOpacitySlider_{};
+    D2D1_RECT_F rcWidthSlider_{};
     std::array<D2D1_RECT_F, 3> rcSettingsCats_{};
 
     struct SettingsHitItem {

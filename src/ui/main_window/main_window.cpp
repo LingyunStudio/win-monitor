@@ -144,10 +144,11 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
         InvalidateRect(hwnd_, nullptr, FALSE);
     };
     overlay_.onSettingsChangedByOverlay = [this](const AppSettings& updated) {
-        settings_.overlayStyle  = updated.overlayStyle;
-        settings_.overlayLayout = updated.overlayLayout;
-        settings_.overlayPosX   = updated.overlayPosX;
-        settings_.overlayPosY   = updated.overlayPosY;
+        settings_.overlayStyle      = updated.overlayStyle;
+        settings_.overlayLayout     = updated.overlayLayout;
+        settings_.overlayWidthScale = updated.overlayWidthScale;
+        settings_.overlayPosX       = updated.overlayPosX;
+        settings_.overlayPosY       = updated.overlayPosY;
         SaveAppSettings(settings_);
         if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
     };

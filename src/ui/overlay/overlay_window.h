@@ -29,6 +29,7 @@ public:
 
     // Computes ideal DIP size for current settings & pinned item count
     void ComputeDesiredDipSize(float& outW, float& outH) const noexcept;
+    bool GetCurrentWindowPos(int& outX, int& outY) const noexcept;
 
     std::function<void()> onRequestShowMain;
     std::function<void()> onRequestOpenSettings;
@@ -71,6 +72,7 @@ private:
     OverlayColors ResolveColors() const noexcept;
 
     void ClampPositionToMonitor(int& x, int& y, int w, int h) const noexcept;
+    uint8_t WidthScaleFromTargetDipWidth(float targetDipW) const noexcept;
     void DrawCrispText(
         ID2D1RenderTarget* rt,
         const wchar_t* text, UINT32 len,
@@ -79,7 +81,8 @@ private:
         const D2D1_COLOR_F& color);
 
     void RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float H, const OverlayColors& oc);
-    void RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, const OverlayColors& oc, bool isMini);
+    void RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H, const OverlayColors& oc);
+    void RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, const OverlayColors& oc);
 
 private:
     HWND hwnd_ = nullptr;
@@ -117,6 +120,11 @@ private:
     int scrollOffset_ = 0;
     int hoverBtn_ = -1;
     int hoverRemoveRow_ = -1;
+
+    enum class ResizeEdge : uint8_t { None = 0, Left = 1, Right = 2 };
+    ResizeEdge resizeEdge_ = ResizeEdge::None;
+    int resizeStartCursorX_ = 0;
+    RECT resizeStartRect_{};
 
     D2D1_RECT_F rcBtnStyle_{};
     D2D1_RECT_F rcBtnSettings_{};

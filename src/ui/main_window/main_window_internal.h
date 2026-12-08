@@ -3,6 +3,7 @@
 #include "ui/main_window/main_window.h"
 #include "ui/ui_drawing.h"
 #include "core/i18n.h"
+#include "core/version.h"
 #include "resources/resource.h"
 #include <cmath>
 
@@ -92,7 +93,9 @@ enum SettingsCtrlId : int {
     SET_GEN_AUTO_UPDATE = 24,
     SET_ACT_RUN_TASK = 18,
     SET_ACT_CLEAR_PINS = 19,
-    SET_ACT_UPDATE = 25
+    SET_ACT_UPDATE = 25,
+    SET_ACT_OPEN_RELEASES = 26,
+    SET_ACT_COPY_RELEASES = 27
 };
 
 inline bool HitRect(const D2D1_RECT_F& r, float x, float y) noexcept {

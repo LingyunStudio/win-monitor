@@ -5,6 +5,7 @@ using namespace MwInternal;
 void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
     settingsHits_.clear();
     rcOpacitySlider_ = D2D1::RectF(0, 0, 0, 0);
+    rcWidthSlider_   = D2D1::RectF(0, 0, 0, 0);
     rcSettingsPanel_ = D2D1::RectF(0.0f, topY, W, bottomY);
 
     const float padX = 16.0f;
@@ -256,7 +257,7 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
 
     if (settingsCategory_ == 0) {
         // ---- Category 0: 悬浮窗 (with Live Interactive Wallpaper Preview!) ----
-        const float stageH = 148.0f;
+        const float stageH = 136.0f;
         D2D1_RECT_F rcStage = D2D1::RectF(xL, y, xR, y + stageH);
 
         // Split light/dark realistic desktop backdrop with crisp rounded corners on ALL 4 corners!
@@ -307,13 +308,13 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
 
         brush_->SetColor(theme_.borderSubtle);
         rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcStage, 8.0f, 8.0f), brush_.Get(), 1.0f);
-        y += stageH + 12.0f;
+        y += stageH + 10.0f;
 
-        // Card 1: 外观与布局 (5 rows)
+        // Card 1: 外观与布局 (6 rows)
         drawGroupLabel(I18n::Tr(I18n::S::SetGrpOvAppear));
         const float rH = 41.0f;
         float cTop = y;
-        drawCardBg(cTop, cTop + rH * 5.0f);
+        drawCardBg(cTop, cTop + rH * 6.0f);
 
         drawRowSegment(y, rH, I18n::Tr(I18n::S::SetOvStyle), nullptr, SET_OV_STYLE, static_cast<int>(settings_.overlayStyle), 312.0f,
                        { I18n::Tr(I18n::S::StyleDarkGlass), I18n::Tr(I18n::S::StyleUltraClear),
@@ -360,15 +361,66 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         }
         y += rH; drawRowSep(y);
 
+        // Row 4: Overlay Width Slider (70%..140%, synced with direct edge-drag resizing!)
+        {
+            float midS = y + rH * 0.5f;
+            if (fmtNav_) {
+                fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textPrimary);
+                const wchar_t* wLbl = I18n::Tr(I18n::S::SetOvWidth);
+                rt_->DrawTextW(wLbl, static_cast<UINT32>(std::wcslen(wLbl)), fmtNav_.Get(),
+                               D2D1::RectF(xL + 16.0f, y + 5.0f, xR - 260.0f, y + 22.0f), brush_.Get());
+            }
+            if (fmtCardSub_) {
+                fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textMuted);
+                const wchar_t* wSub = I18n::Tr(I18n::S::SetOvWidthSub);
+                rt_->DrawTextW(wSub, static_cast<UINT32>(std::wcslen(wSub)), fmtCardSub_.Get(),
+                               D2D1::RectF(xL + 16.0f, y + 21.0f, xR - 260.0f, y + rH - 4.0f), brush_.Get());
+            }
+            wchar_t wPct[16];
+            std::swprintf(wPct, 16, L"%u%%", static_cast<unsigned>(settings_.overlayWidthScale));
+            if (fmtMetric_) {
+                fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textSecondary);
+                rt_->DrawTextW(wPct, static_cast<UINT32>(std::wcslen(wPct)), fmtMetric_.Get(),
+                               D2D1::RectF(xR - 54.0f, y, xR - 16.0f, y + rH), brush_.Get());
+            }
+            rcWidthSlider_ = D2D1::RectF(xR - 252.0f, midS - 12.0f, xR - 60.0f, midS + 12.0f);
+            D2D1_RECT_F track = D2D1::RectF(rcWidthSlider_.left + 4.0f, midS - 2.0f, rcWidthSlider_.right - 4.0f, midS + 2.0f);
+            brush_->SetColor(theme_.bgInput);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 2.0f, 2.0f), brush_.Get());
+            // Subtle default 100% tick mark along track
+            float defRatio = static_cast<float>(100 - 70) / 70.0f;
+            float defX = track.left + (track.right - track.left) * defRatio;
+            brush_->SetColor(theme_.borderStrong);
+            rt_->DrawLine(D2D1::Point2F(defX, midS - 5.0f), D2D1::Point2F(defX, midS + 5.0f), brush_.Get(), 1.0f);
+
+            float ratio = std::clamp(static_cast<float>(settings_.overlayWidthScale - 70) / 70.0f, 0.0f, 1.0f);
+            float knobX = track.left + (track.right - track.left) * ratio;
+            brush_->SetColor(theme_.accent);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(track.left, track.top, knobX, track.bottom), 2.0f, 2.0f), brush_.Get());
+            brush_->SetColor(theme_.bgSurface);
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 8.0f, 8.0f), brush_.Get());
+            brush_->SetColor(theme_.borderStrong);
+            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 8.0f, 8.0f), brush_.Get(), 1.0f);
+            brush_->SetColor(theme_.accent);
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 4.0f, 4.0f), brush_.Get());
+        }
+        y += rH; drawRowSep(y);
+
         drawRowToggle(xL, xR, y, rH, I18n::Tr(I18n::S::SetOvAutoHide), nullptr, SET_OV_AUTOHIDE, settings_.overlayAutoHideHeader);
         y += rH; drawRowSep(y);
 
         drawRowToggle(xL, xR, y, rH, I18n::Tr(I18n::S::SetOvClickThrough), I18n::Tr(I18n::S::SetOvClickThroughSub), SET_OV_CLICKTHROUGH, overlay_.IsClickThrough());
-        y += rH + 12.0f;
+        y += rH + 10.0f;
 
         // Card 2: 显示内容 (Compact 2-column grid -> 3 clean rows, fits with zero scrollbar!)
         drawGroupLabel(I18n::Tr(I18n::S::SetGrpOvContent));
-        const float tH = 38.0f;
+        const float tH = 37.0f;
         float c2Top = y;
         drawCardBg(c2Top, c2Top + tH * 3.0f);
         float midX = (xL + xR) * 0.5f;
@@ -545,10 +597,10 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         drawRowActionBtn(y, rH, I18n::Tr(I18n::S::SetPinnedAppsLabel), I18n::Tr(I18n::S::SetPinnedAppsSub), I18n::Tr(I18n::S::SetPinnedAppsBtn), SET_ACT_CLEAR_PINS);
         y += rH + 14.0f;
 
-        // Card 4: 软件更新 (Online GitHub Auto-Update with System Proxy -> Direct fallback)
+        // Card 4: 软件更新 (Online GitHub Auto-Update + Direct Releases URL for manual update)
         drawGroupLabel(I18n::Tr(I18n::S::SetGrpUpdate));
         float c4Top = y;
-        drawCardBg(c4Top, c4Top + rH * 2.0f);
+        drawCardBg(c4Top, c4Top + rH * 3.0f);
 
         drawRowToggle(xL, xR, y, rH, I18n::Tr(I18n::S::SetAutoUpdateLabel), I18n::Tr(I18n::S::SetAutoUpdateSub),
                       SET_GEN_AUTO_UPDATE, settings_.autoCheckUpdates);
@@ -609,6 +661,55 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
                 rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL, barY, barL + fw, barY + 2.5f), 1.2f, 1.2f), brush_.Get());
             }
         }
+        y += rH; drawRowSep(y);
+
+        // Row 3: Repository Releases URL (clickable link + Copy URL + Open Page buttons)
+        {
+            float midY = y + rH * 0.5f;
+            const wchar_t* relTitle = I18n::Tr(I18n::S::SetUpdateReleasesLabel);
+            const wchar_t* relUrl   = WINMONITOR_RELEASES_URL_W;
+            const float btnsLeft    = xR - 186.0f;
+
+            if (fmtNav_) {
+                fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textPrimary);
+                rt_->DrawTextW(relTitle, static_cast<UINT32>(std::wcslen(relTitle)), fmtNav_.Get(),
+                               D2D1::RectF(xL + 16.0f, y + 6.0f, btnsLeft - 10.0f, y + 24.0f), brush_.Get());
+            }
+            D2D1_RECT_F rcUrlHit = D2D1::RectF(xL + 16.0f, y + 23.0f, btnsLeft - 10.0f, y + rH - 4.0f);
+            if (fmtCardSub_) {
+                fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.chartBlue);
+                rt_->DrawTextW(relUrl, static_cast<UINT32>(std::wcslen(relUrl)), fmtCardSub_.Get(), rcUrlHit, brush_.Get());
+            }
+            settingsHits_.push_back({ SET_ACT_OPEN_RELEASES, 0, rcUrlHit });
+
+            bool recentlyCopied = (releasesCopiedTick_ != 0 && (GetTickCount64() - releasesCopiedTick_) < 2200);
+            const wchar_t* copyTxt = I18n::Tr(recentlyCopied ? I18n::S::UpdBtnCopied : I18n::S::UpdBtnCopyLink);
+            const wchar_t* openTxt = I18n::Tr(I18n::S::UpdBtnOpenReleases);
+
+            D2D1_RECT_F rcBtnCopy = D2D1::RectF(xR - 180.0f, midY - 14.0f, xR - 110.0f, midY + 14.0f);
+            D2D1_RECT_F rcBtnOpen = D2D1::RectF(xR - 104.0f, midY - 14.0f, xR - 16.0f, midY + 14.0f);
+
+            auto drawMiniBtn = [&](const D2D1_RECT_F& r, const wchar_t* txt, bool highlightGreen) {
+                brush_->SetColor(highlightGreen ? theme_.greenSoft : theme_.bgElevated);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(r, 5.5f, 5.5f), brush_.Get());
+                brush_->SetColor(highlightGreen ? theme_.green : theme_.borderStrong);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(r, 5.5f, 5.5f), brush_.Get(), 1.0f);
+                if (fmtBadge_) {
+                    fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                    fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                    brush_->SetColor(highlightGreen ? theme_.green : theme_.textPrimary);
+                    rt_->DrawTextW(txt, static_cast<UINT32>(std::wcslen(txt)), fmtBadge_.Get(), r, brush_.Get());
+                }
+            };
+            drawMiniBtn(rcBtnCopy, copyTxt, recentlyCopied);
+            drawMiniBtn(rcBtnOpen, openTxt, false);
+            settingsHits_.push_back({ SET_ACT_COPY_RELEASES, 0, rcBtnCopy });
+            settingsHits_.push_back({ SET_ACT_OPEN_RELEASES, 0, rcBtnOpen });
+        }
         y += rH + 14.0f;
     }
 
@@ -636,6 +737,19 @@ void MainWindow::UpdateOpacityFromMouseX(float mx) {
     uint8_t newOp = static_cast<uint8_t>(35 + static_cast<int>(ratio * 65.0f + 0.5f));
     if (newOp != settings_.overlayOpacity) {
         settings_.overlayOpacity = newOp;
+        overlay_.ApplySettings(settings_);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void MainWindow::UpdateWidthScaleFromMouseX(float mx) {
+    float trackL = rcWidthSlider_.left + 4.0f;
+    float trackR = rcWidthSlider_.right - 4.0f;
+    if (trackR <= trackL) return;
+    float ratio = std::clamp((mx - trackL) / (trackR - trackL), 0.0f, 1.0f);
+    uint8_t newScale = static_cast<uint8_t>(70 + static_cast<int>(ratio * 70.0f + 0.5f));
+    if (newScale != settings_.overlayWidthScale) {
+        settings_.overlayWidthScale = newScale;
         overlay_.ApplySettings(settings_);
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
@@ -731,6 +845,12 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
         UpdateOpacityFromMouseX(mx);
         return true;
     }
+    if (HitRect(rcWidthSlider_, mx, my)) {
+        draggingWidthSlider_ = true;
+        SetCapture(hwnd_);
+        UpdateWidthScaleFromMouseX(mx);
+        return true;
+    }
 
     for (const auto& item : settingsHits_) {
         if (!HitRect(item.rect, mx, my)) continue;
@@ -781,6 +901,14 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
             InvalidateRect(hwnd_, nullptr, FALSE);
             return true;
         }
+        case SET_ACT_OPEN_RELEASES:
+            ShellExecuteW(hwnd_, L"open", WINMONITOR_RELEASES_URL_W, nullptr, nullptr, SW_SHOWNORMAL);
+            return true;
+        case SET_ACT_COPY_RELEASES:
+            CopyTextToClipboard(hwnd_, WINMONITOR_RELEASES_URL_W);
+            releasesCopiedTick_ = GetTickCount64();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return true;
         }
         ApplySettingsToAll(true);
         return true;

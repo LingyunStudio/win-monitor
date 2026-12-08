@@ -1,5 +1,6 @@
 #include "overlay_window_internal.h"
 #include <windowsx.h>
+#include <cmath>
 
 using namespace OvInternal;
 
@@ -162,20 +163,41 @@ void OverlayWindow::ApplySettings(const AppSettings& settings) {
     }
 }
 
+bool OverlayWindow::GetCurrentWindowPos(int& outX, int& outY) const noexcept {
+    if (!hwnd_) return false;
+    RECT rc{};
+    if (!GetWindowRect(hwnd_, &rc)) return false;
+    outX = rc.left;
+    outY = rc.top;
+    return true;
+}
+
+uint8_t OverlayWindow::WidthScaleFromTargetDipWidth(float targetDipW) const noexcept {
+    const bool showPinned = settings_.ovShowPinned && !items_.empty();
+    if (settings_.overlayLayout == OverlayLayout::CompactBar) {
+        uint8_t bestScale = settings_.overlayWidthScale;
+        float bestDiff = 1e9f;
+        for (int s = 70; s <= 140; ++s) {
+            CompactBarSpec sp = BuildCompactBarSpec(settings_, clickThrough_, showPinned, static_cast<uint8_t>(s));
+            float d = std::abs(sp.totalW - targetDipW);
+            if (d < bestDiff) {
+                bestDiff = d;
+                bestScale = static_cast<uint8_t>(s);
+            }
+        }
+        return bestScale;
+    }
+    const float baseW = (settings_.overlayLayout == OverlayLayout::MiniCard) ? kMiniWidthDip : kStandardWidthDip;
+    int s = static_cast<int>(std::round((targetDipW / baseW) * 100.0f));
+    return static_cast<uint8_t>(std::clamp(s, 70, 140));
+}
+
 void OverlayWindow::ComputeDesiredDipSize(float& outW, float& outH) const noexcept {
     const bool showPinned = settings_.ovShowPinned && !items_.empty();
 
     if (settings_.overlayLayout == OverlayLayout::CompactBar) {
-        float w = 26.0f;
-        int segs = 0;
-        if (settings_.ovShowCpu)  { w += 76.0f; ++segs; }
-        if (settings_.ovShowMem)  { w += (settings_.memDisplayMode == MemDisplayMode::Both ? 114.0f : 78.0f); ++segs; }
-        if (settings_.ovShowGpu)  { w += 76.0f; ++segs; }
-        if (settings_.ovShowNet)  { w += 152.0f; ++segs; }
-        if (settings_.ovShowDisk) { w += 108.0f; ++segs; }
-        if (segs == 0) { w += 96.0f; }
-        if (!clickThrough_) w += 74.0f;
-        outW = std::clamp(w, 190.0f, 640.0f);
+        CompactBarSpec sp = BuildCompactBarSpec(settings_, clickThrough_, showPinned, settings_.overlayWidthScale);
+        outW = sp.totalW;
 
         float h = kCompactBarH;
         if (showPinned) {
@@ -186,15 +208,56 @@ void OverlayWindow::ComputeDesiredDipSize(float& outW, float& outH) const noexce
         return;
     }
 
-    const bool isMini = (settings_.overlayLayout == OverlayLayout::MiniCard);
-    outW = isMini ? kMiniWidthDip : kStandardWidthDip;
+    if (settings_.overlayLayout == OverlayLayout::MiniCard) {
+        const float wScale = std::clamp(static_cast<float>(settings_.overlayWidthScale) / 100.0f, 0.70f, 1.40f);
+        outW = std::clamp(std::round(kMiniWidthDip * wScale), 118.0f, 224.0f);
+
+        const bool showCpu = settings_.ovShowCpu ||
+            (!settings_.ovShowMem && !settings_.ovShowGpu && !settings_.ovShowNet && !settings_.ovShowDisk);
+        float h = 14.0f; // top 7 + bottom 7
+        bool hasPrev = false;
+        if (showCpu) {
+            h += 26.0f;
+            hasPrev = true;
+        }
+        if (settings_.ovShowMem) {
+            if (hasPrev) h += 3.0f;
+            h += 26.0f;
+            hasPrev = true;
+        }
+        if (settings_.ovShowGpu) {
+            if (hasPrev) h += 3.0f;
+            h += 26.0f;
+            hasPrev = true;
+        }
+        if (settings_.ovShowNet) {
+            if (hasPrev) h += 7.0f;
+            h += 36.0f;
+            hasPrev = true;
+        }
+        if (settings_.ovShowDisk) {
+            if (hasPrev) h += 7.0f;
+            h += 34.0f;
+            hasPrev = true;
+        }
+        if (showPinned) {
+            int visCount = std::min<int>(static_cast<int>(items_.size()), 5);
+            if (hasPrev) h += 7.0f;
+            h += static_cast<float>(visCount) * 24.0f;
+        }
+        outH = std::max(40.0f, h);
+        return;
+    }
+
+    const float wScale = std::clamp(static_cast<float>(settings_.overlayWidthScale) / 100.0f, 0.70f, 1.40f);
+    outW = std::clamp(std::round(kStandardWidthDip * wScale), 216.0f, 440.0f);
 
     const bool showHeader = !settings_.overlayAutoHideHeader || mouseInside_ || clickThrough_;
     float h = showHeader ? kHeaderHeightDip : 6.0f;
 
     const bool anyGauge = settings_.ovShowCpu || settings_.ovShowMem || (!settings_.ovShowNet && !settings_.ovShowDisk && !settings_.ovShowGpu);
     float cardH = 0.0f;
-    if (anyGauge) cardH += (isMini && settings_.ovShowCpu && settings_.ovShowMem) ? 62.0f : kGaugeRowH;
+    if (anyGauge) cardH += kGaugeRowH;
     if (settings_.ovShowGpu)  cardH += kGpuRowH;
     if (settings_.ovShowNet)  cardH += kNetRowH;
     if (settings_.ovShowDisk) cardH += kDiskRowH;
@@ -222,14 +285,47 @@ void OverlayWindow::UpdateWindowSizeToFit() {
 
     RECT rc{};
     GetWindowRect(hwnd_, &rc);
+    int curW = rc.right - rc.left;
+    int curH = rc.bottom - rc.top;
     int desiredW = static_cast<int>(dipW * scale + 0.5f);
     int desiredH = static_cast<int>(dipH * scale + 0.5f);
     int desiredX = rc.left;
     int desiredY = rc.top;
+
+    // Smart nearest-edge anchoring: if placed on the right (or bottom) half of the monitor,
+    // preserve the right (or bottom) edge when width/height changes (e.g., locking CompactBar!).
+    if (curW > 0 && curH > 0 && (desiredW != curW || desiredH != curH)) {
+        POINT center{ rc.left + curW / 2, rc.top + curH / 2 };
+        HMONITOR hMon = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        RECT area{};
+        if (hMon && GetMonitorInfoW(hMon, &mi)) {
+            area = mi.rcWork;
+        } else {
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+        }
+
+        if (desiredW != curW) {
+            int distLeft  = rc.left - area.left;
+            int distRight = area.right - rc.right;
+            if (distRight < distLeft) {
+                desiredX = rc.right - desiredW;
+            }
+        }
+        if (desiredH != curH) {
+            int distTop    = rc.top - area.top;
+            int distBottom = area.bottom - rc.bottom;
+            if (distBottom < distTop) {
+                desiredY = rc.bottom - desiredH;
+            }
+        }
+    }
+
     ClampPositionToMonitor(desiredX, desiredY, desiredW, desiredH);
 
     if (desiredX != rc.left || desiredY != rc.top ||
-        (rc.right - rc.left) != desiredW || (rc.bottom - rc.top) != desiredH) {
+        curW != desiredW || curH != desiredH) {
         SetWindowPos(hwnd_, HWND_TOPMOST, desiredX, desiredY, desiredW, desiredH,
                      SWP_NOACTIVATE | SWP_NOZORDER);
     }
@@ -240,7 +336,8 @@ void OverlayWindow::UpdateData(const SystemSnapshot& sys, const std::vector<Watc
     const bool countChanged = (items_.size() != watchedItems.size());
     items_ = watchedItems;
 
-    int maxScroll = std::max<int>(0, static_cast<int>(items_.size()) - kMaxVisibleRows);
+    int maxVis = (settings_.overlayLayout == OverlayLayout::StandardCard) ? kMaxVisibleRows : 5;
+    int maxScroll = std::max<int>(0, static_cast<int>(items_.size()) - maxVis);
     if (scrollOffset_ > maxScroll) scrollOffset_ = maxScroll;
 
     if (hwnd_ && IsVisible()) {
@@ -422,7 +519,7 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_MOUSEWHEEL: {
         if (settings_.ovShowPinned && !items_.empty()) {
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-            int maxVis = (settings_.overlayLayout == OverlayLayout::CompactBar) ? 5 : kMaxVisibleRows;
+            int maxVis = (settings_.overlayLayout == OverlayLayout::StandardCard) ? kMaxVisibleRows : 5;
             int maxScroll = std::max<int>(0, static_cast<int>(items_.size()) - maxVis);
             scrollOffset_ = std::clamp(scrollOffset_ - (delta > 0 ? 1 : -1), 0, maxScroll);
             Render();
@@ -430,7 +527,55 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
 
+    case WM_SETCURSOR:
+        if (!clickThrough_ && LOWORD(lParam) == HTCLIENT) {
+            if (resizeEdge_ != ResizeEdge::None) {
+                SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                return TRUE;
+            }
+            POINT pt{};
+            RECT wndRc{};
+            if (GetCursorPos(&pt) && GetWindowRect(hwnd_, &wndRc)) {
+                float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
+                float localDipX = static_cast<float>(pt.x - wndRc.left) / scale;
+                float curDipW   = static_cast<float>(wndRc.right - wndRc.left) / scale;
+                if (localDipX <= kResizeEdgeDip || localDipX >= curDipW - kResizeEdgeDip) {
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                    return TRUE;
+                }
+            }
+        }
+        break;
+
     case WM_MOUSEMOVE: {
+        if (resizeEdge_ != ResizeEdge::None) {
+            POINT pt{};
+            if (GetCursorPos(&pt)) {
+                float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
+                int startW = resizeStartRect_.right - resizeStartRect_.left;
+                int dx = pt.x - resizeStartCursorX_;
+                int targetPxW = (resizeEdge_ == ResizeEdge::Right) ? (startW + dx) : (startW - dx);
+                float targetDipW = static_cast<float>(targetPxW) / scale;
+                uint8_t newScale = WidthScaleFromTargetDipWidth(targetDipW);
+                if (newScale != settings_.overlayWidthScale) {
+                    settings_.overlayWidthScale = newScale;
+                    float dipW = 0.0f, dipH = 0.0f;
+                    ComputeDesiredDipSize(dipW, dipH);
+                    int newPxW = static_cast<int>(dipW * scale + 0.5f);
+                    int newPxH = static_cast<int>(dipH * scale + 0.5f);
+                    int newX = (resizeEdge_ == ResizeEdge::Left)
+                        ? (resizeStartRect_.right - newPxW)
+                        : resizeStartRect_.left;
+                    int newY = resizeStartRect_.top;
+                    ClampPositionToMonitor(newX, newY, newPxW, newPxH);
+                    SetWindowPos(hwnd_, HWND_TOPMOST, newX, newY, newPxW, newPxH,
+                                 SWP_NOACTIVATE | SWP_NOZORDER);
+                    Render();
+                }
+            }
+            return 0;
+        }
+
         TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd_, 0 };
         TrackMouseEvent(&tme);
 
@@ -462,7 +607,8 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             mouseInside_ = true;
             hoverBtn_ = newHoverBtn;
             hoverRemoveRow_ = newHoverRm;
-            if (enterChanged && settings_.overlayAutoHideHeader) {
+            if (enterChanged && settings_.overlayAutoHideHeader &&
+                settings_.overlayLayout == OverlayLayout::StandardCard) {
                 UpdateWindowSizeToFit();
             }
             Render();
@@ -475,7 +621,8 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             mouseInside_ = false;
             hoverBtn_ = -1;
             hoverRemoveRow_ = -1;
-            if (settings_.overlayAutoHideHeader) {
+            if (settings_.overlayAutoHideHeader &&
+                settings_.overlayLayout == OverlayLayout::StandardCard) {
                 UpdateWindowSizeToFit();
             }
             Render();
@@ -493,6 +640,22 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
         float mx = static_cast<float>(GET_X_LPARAM(lParam)) / scale;
         float my = static_cast<float>(GET_Y_LPARAM(lParam)) / scale;
+
+        if (!clickThrough_) {
+            RECT wndRc{};
+            if (GetWindowRect(hwnd_, &wndRc)) {
+                float curDipW = static_cast<float>(wndRc.right - wndRc.left) / scale;
+                if (mx <= kResizeEdgeDip || mx >= curDipW - kResizeEdgeDip) {
+                    POINT pt{};
+                    GetCursorPos(&pt);
+                    resizeEdge_ = (mx <= kResizeEdgeDip) ? ResizeEdge::Left : ResizeEdge::Right;
+                    resizeStartCursorX_ = pt.x;
+                    resizeStartRect_ = wndRc;
+                    SetCapture(hwnd_);
+                    return 0;
+                }
+            }
+        }
 
         auto hit = [&](const D2D1_RECT_F& r) {
             return r.right > r.left && mx >= r.left && mx <= r.right && my >= r.top && my <= r.bottom;
@@ -532,6 +695,23 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         SendMessageW(hwnd_, WM_NCLBUTTONDOWN, HTCAPTION, 0);
         return 0;
     }
+
+    case WM_LBUTTONUP:
+    case WM_CAPTURECHANGED:
+        if (resizeEdge_ != ResizeEdge::None) {
+            resizeEdge_ = ResizeEdge::None;
+            if (msg == WM_LBUTTONUP && GetCapture() == hwnd_) {
+                ReleaseCapture();
+            }
+            RECT rc{};
+            if (GetWindowRect(hwnd_, &rc)) {
+                settings_.overlayPosX = rc.left;
+                settings_.overlayPosY = rc.top;
+            }
+            if (onSettingsChangedByOverlay) onSettingsChangedByOverlay(settings_);
+            return 0;
+        }
+        break;
 
     case WM_LBUTTONDBLCLK:
         if (onRequestShowMain) onRequestShowMain();
