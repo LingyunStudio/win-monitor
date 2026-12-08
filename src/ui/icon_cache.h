@@ -23,6 +23,7 @@ private:
         bool attempted = false;
     };
     std::unordered_map<std::wstring, CachedIcon> cache_;
+    std::wstring lookupKeyScratch_;
     std::vector<uint32_t> scratchPixels_;
     ID2D1RenderTarget* boundRt_ = nullptr;
     size_t maxEntries_ = 72;

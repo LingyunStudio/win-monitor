@@ -3,8 +3,6 @@
 #include "core/common.h"
 #include <atomic>
 #include <functional>
-#include <mutex>
-#include <thread>
 
 enum class UpdatePhase : uint8_t {
     Idle = 0,
@@ -69,10 +67,13 @@ public:
 private:
     void CancelAndJoin();
     void PublishStatus(const UpdateStatus& st);
+    void SetActiveHttpSession(void* hSession) noexcept;
+    bool TakeActiveHttpSession(void* hSession) noexcept;
 
-    mutable std::mutex mutex_;
+    mutable SRWLOCK lock_ = SRWLOCK_INIT;
     UpdateStatus status_{};
     std::function<void()> notifyCb_;
     std::atomic<bool> cancel_{ false };
-    std::thread worker_;
+    void* activeHttpSession_ = nullptr; // HINTERNET closed on cancel for instant exit!
+    HANDLE workerThread_ = nullptr;
 };

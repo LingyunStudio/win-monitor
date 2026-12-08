@@ -331,15 +331,7 @@ void MainWindow::RenderServicesView(float W, float viewTop, float viewBottom) {
     rcTableBody_   = D2D1::RectF(padX, viewTop + hdrH, W - padX - scrollW - 4.0f, viewBottom);
     rcScrollTrack_ = D2D1::RectF(W - padX - scrollW - 2.0f, viewTop + hdrH + 4.0f, W - padX - 2.0f, viewBottom - 4.0f);
     ClampScrollOffset();
-
-    brush_->SetColor(theme_.bgSurface);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get());
-    brush_->SetColor(theme_.bgElevated);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(padX, viewTop, W - padX, viewTop + hdrH + 6.0f), 10.0f, 10.0f), brush_.Get());
-    brush_->SetColor(theme_.bgSurface);
-    rt_->FillRectangle(D2D1::RectF(padX, viewTop + hdrH, W - padX, viewTop + hdrH + 8.0f), brush_.Get());
-    brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawLine(D2D1::Point2F(padX, viewTop + hdrH), D2D1::Point2F(W - padX, viewTop + hdrH), brush_.Get(), 1.0f);
+    DrawTableCardShell(rcContainer, hdrH, false);
 
     float cNameL = padX + 14.0f, cNameR = padX + 230.0f;
     float cPidR  = rcTableBody_.right - 108.0f;
@@ -424,17 +416,7 @@ void MainWindow::RenderServicesView(float W, float viewTop, float viewBottom) {
     rt_->PopAxisAlignedClip();
 
     // Scrollbar
-    float trackH = rcScrollTrack_.bottom - rcScrollTrack_.top;
-    if (maxScrollY_ > 1.0f && trackH > 20.0f) {
-        float viewH = rcTableBody_.bottom - rcTableBody_.top;
-        float thumbH = std::clamp((viewH / (viewH + maxScrollY_)) * trackH, 28.0f, trackH);
-        float thumbY = rcScrollTrack_.top + (scrollY_ / maxScrollY_) * (trackH - thumbH);
-        rcScrollThumb_ = D2D1::RectF(rcScrollTrack_.left + 1.5f, thumbY, rcScrollTrack_.right - 1.5f, thumbY + thumbH);
-        brush_->SetColor(draggingScrollbar_ ? theme_.accent : theme_.borderStrong);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcScrollThumb_, 3.0f, 3.0f), brush_.Get());
-    } else {
-        rcScrollThumb_ = D2D1::RectF(0, 0, 0, 0);
-    }
+    DrawVerticalScrollbar();
 
     brush_->SetColor(theme_.borderSubtle);
     rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get(), 1.0f);
@@ -450,15 +432,7 @@ void MainWindow::RenderStartupView(float W, float viewTop, float viewBottom) {
     rcTableBody_   = D2D1::RectF(padX, viewTop + hdrH, W - padX - scrollW - 4.0f, viewBottom);
     rcScrollTrack_ = D2D1::RectF(W - padX - scrollW - 2.0f, viewTop + hdrH + 4.0f, W - padX - 2.0f, viewBottom - 4.0f);
     ClampScrollOffset();
-
-    brush_->SetColor(theme_.bgSurface);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get());
-    brush_->SetColor(theme_.bgElevated);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(padX, viewTop, W - padX, viewTop + hdrH + 6.0f), 10.0f, 10.0f), brush_.Get());
-    brush_->SetColor(theme_.bgSurface);
-    rt_->FillRectangle(D2D1::RectF(padX, viewTop + hdrH, W - padX, viewTop + hdrH + 8.0f), brush_.Get());
-    brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawLine(D2D1::Point2F(padX, viewTop + hdrH), D2D1::Point2F(W - padX, viewTop + hdrH), brush_.Get(), 1.0f);
+    DrawTableCardShell(rcContainer, hdrH, false);
 
     float cNameL = padX + 14.0f, cNameR = padX + 230.0f;
     float cStL   = rcTableBody_.right - 96.0f;
@@ -545,6 +519,8 @@ void MainWindow::RenderStartupView(float W, float viewTop, float viewBottom) {
         curY = nextY;
     }
     rt_->PopAxisAlignedClip();
+
+    DrawVerticalScrollbar();
 
     brush_->SetColor(theme_.borderSubtle);
     rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get(), 1.0f);

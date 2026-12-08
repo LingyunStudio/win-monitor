@@ -132,9 +132,7 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
     };
     overlay_.onRequestOpenSettings = [this]() {
         RestoreFromTray();
-        settingsOpen_ = true;
-        settingsScrollY_ = 0.0f;
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        OpenSettingsPage(0, false);
     };
     overlay_.onRequestRemoveWatch = [this](const std::wstring& groupKey) {
         grouper_.RemoveWatchGroup(groupKey);
@@ -155,6 +153,11 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
     overlay_.onStateChanged = [this]() {
         if (overlay_.IsClickThrough()) {
             EnsureTrayIcon(); // Guarantee user always has a tray unlock path even if Ctrl+Alt+U is taken!
+        }
+        if (hwnd_ && !IsWindowVisible(hwnd_) && !overlay_.IsVisible()) {
+            collector_.TrimTransientMemory(true);
+            grouper_.TrimTransientMemory();
+            trayTrimPending_ = true;
         }
         if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
     };
@@ -266,6 +269,57 @@ void MainWindow::RestoreFromTray() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void MainWindow::OpenSettingsPage(int category, bool scrollToBottom) {
+    settingsOpen_ = true;
+    if (category >= 0 && category <= 2) {
+        settingsCategory_ = category;
+    }
+    settingsScrollY_ = 0.0f;
+    scrollSettingsToBottom_ = scrollToBottom;
+    metricEditMask_ = 0;
+    for (MetricKind mk : settings_.dashboardMetrics) {
+        metricEditMask_ |= static_cast<uint8_t>(1u << static_cast<uint8_t>(mk));
+    }
+    grouper_.CollectWatchedSnapshots(watchedSnapshots_);
+    overlay_.UpdateData(sysSnap_, watchedSnapshots_);
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, bool drawShadow) {
+    if (drawShadow && !theme_.isDark) {
+        brush_->SetColor(ColorHex(0x0F172A, 0.04f));
+        rt_->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(rcContainer.left + 1.0f, rcContainer.top + 2.0f,
+                                          rcContainer.right - 1.0f, rcContainer.bottom + 1.5f), 10.0f, 10.0f),
+            brush_.Get());
+    }
+    brush_->SetColor(theme_.bgSurface);
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get());
+    brush_->SetColor(theme_.bgElevated);
+    rt_->FillRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(rcContainer.left, rcContainer.top, rcContainer.right, rcContainer.top + hdrH + 6.0f), 10.0f, 10.0f),
+        brush_.Get());
+    brush_->SetColor(theme_.bgSurface);
+    rt_->FillRectangle(D2D1::RectF(rcContainer.left, rcContainer.top + hdrH, rcContainer.right, rcContainer.top + hdrH + 8.0f), brush_.Get());
+    brush_->SetColor(theme_.borderSubtle);
+    rt_->DrawLine(D2D1::Point2F(rcContainer.left, rcContainer.top + hdrH),
+                  D2D1::Point2F(rcContainer.right, rcContainer.top + hdrH), brush_.Get(), 1.0f);
+}
+
+void MainWindow::DrawVerticalScrollbar() {
+    float trackH = rcScrollTrack_.bottom - rcScrollTrack_.top;
+    if (maxScrollY_ > 1.0f && trackH > 20.0f) {
+        float viewH = rcTableBody_.bottom - rcTableBody_.top;
+        float thumbH = std::clamp((viewH / (viewH + maxScrollY_)) * trackH, 28.0f, trackH);
+        float thumbY = rcScrollTrack_.top + (scrollY_ / maxScrollY_) * (trackH - thumbH);
+        rcScrollThumb_ = D2D1::RectF(rcScrollTrack_.left + 1.5f, thumbY, rcScrollTrack_.right - 1.5f, thumbY + thumbH);
+        brush_->SetColor(draggingScrollbar_ ? theme_.accent : theme_.borderStrong);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcScrollThumb_, 3.0f, 3.0f), brush_.Get());
+    } else {
+        rcScrollThumb_ = D2D1::RectF(0, 0, 0, 0);
+    }
+}
+
 void MainWindow::MinimizeToTray() {
     if (!hwnd_) return;
     EnsureTrayIcon();
@@ -278,7 +332,8 @@ void MainWindow::MinimizeToTray() {
     flatRows_.shrink_to_fit();
     rawProcs_.clear();
     rawProcs_.shrink_to_fit();
-    collector_.TrimTransientMemory();
+    const bool releaseProcCaches = !(overlay_.IsVisible() && settings_.ovShowPinned && grouper_.GetWatchedCount() > 0);
+    collector_.TrimTransientMemory(releaseProcCaches);
     grouper_.TrimTransientMemory();
     DiscardDeviceResources();
     trayTrimPending_ = true;

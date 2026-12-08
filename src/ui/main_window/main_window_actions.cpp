@@ -48,14 +48,17 @@ void MainWindow::TerminateSelectedRow(bool entireGroupTree) {
     if (row.groupIndex >= groups.size()) return;
     const auto& grp = groups[row.groupIndex];
 
+    // Snapshot target PIDs BEFORE MessageBoxW (modal loop allows WM_TIMER to rebuild flatRows_/groups!)
     wchar_t prompt[512];
     if (entireGroupTree || row.isGroupHeader) {
+        std::vector<std::pair<uint32_t, std::wstring>> targets;
+        targets.reserve(grp.members.size());
         bool allCritical = true;
         for (const auto& m : grp.members) {
             if (!NtTelemetryCollector::IsCriticalSystemProcess(m.imageName, m.pid)) {
                 allCritical = false;
-                break;
             }
+            targets.emplace_back(m.pid, m.imageName);
         }
         if (allCritical) {
             MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgProtectedBody),
@@ -66,22 +69,23 @@ void MainWindow::TerminateSelectedRow(bool entireGroupTree) {
                       I18n::Tr(I18n::S::MsgKillTreeFmt),
                       grp.displayName.c_str(), grp.totalProcessCount);
         if (MessageBoxW(hwnd_, prompt, I18n::Tr(I18n::S::MsgKillTreeTitle), MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES) {
-            for (const auto& m : grp.members) {
-                TerminatePidSafe(m.pid, m.imageName);
+            for (const auto& [pid, name] : targets) {
+                TerminatePidSafe(pid, name);
             }
             Sleep(80);
             RefreshTelemetry();
         }
     } else if (row.memberIndex < grp.members.size()) {
-        const auto& m = grp.members[row.memberIndex];
-        if (NtTelemetryCollector::IsCriticalSystemProcess(m.imageName, m.pid)) {
+        const uint32_t targetPid = grp.members[row.memberIndex].pid;
+        const std::wstring targetName = grp.members[row.memberIndex].imageName;
+        if (NtTelemetryCollector::IsCriticalSystemProcess(targetName, targetPid)) {
             MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgProtectedBody),
                         I18n::Tr(I18n::S::MsgProtectedTitle), MB_ICONINFORMATION);
             return;
         }
-        std::swprintf(prompt, 512, I18n::Tr(I18n::S::MsgKillProcFmt), m.imageName.c_str(), m.pid);
+        std::swprintf(prompt, 512, I18n::Tr(I18n::S::MsgKillProcFmt), targetName.c_str(), targetPid);
         if (MessageBoxW(hwnd_, prompt, I18n::Tr(I18n::S::MsgKillProcTitle), MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES) {
-            TerminatePidSafe(m.pid, m.imageName);
+            TerminatePidSafe(targetPid, targetName);
             Sleep(80);
             RefreshTelemetry();
         }
@@ -165,15 +169,28 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
     const auto& groups = grouper_.GetFullGroups();
     if (row.groupIndex >= groups.size()) return;
     const auto& grp = groups[row.groupIndex];
+    // Snapshot values BEFORE TrackPopupMenu (modal loop lets WM_TIMER rebuild flatRows_/fullGroups_!)
     const std::wstring groupKey = grp.groupKey;
-    const uint32_t targetPid = ((!row.isGroupHeader || row.isFlatDetail) && row.memberIndex < grp.members.size())
+    const bool isGroupHdr = row.isGroupHeader;
+    const bool isWatched  = row.isWatched;
+    const uint32_t totalProcCount = grp.totalProcessCount;
+    const uint32_t targetPid = ((!isGroupHdr || row.isFlatDetail) && row.memberIndex < grp.members.size())
         ? grp.members[row.memberIndex].pid : grp.representativePid;
+    std::vector<std::pair<uint32_t, std::wstring>> actionTargets;
+    if (isGroupHdr) {
+        actionTargets.reserve(grp.members.size());
+        for (const auto& m : grp.members) {
+            actionTargets.emplace_back(m.pid, m.imageName);
+        }
+    } else if (row.memberIndex < grp.members.size()) {
+        actionTargets.emplace_back(grp.members[row.memberIndex].pid, grp.members[row.memberIndex].imageName);
+    }
 
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) return;
 
     AppendMenuW(hMenu, MF_STRING, CMD_TOGGLE_WATCH,
-                I18n::Tr(row.isWatched ? I18n::S::MenuUnpin : I18n::S::MenuPinGroup));
+                I18n::Tr(isWatched ? I18n::S::MenuUnpin : I18n::S::MenuPinGroup));
     AppendMenuW(hMenu, MF_STRING, CMD_OPEN_OVERLAY,
                 I18n::Tr(overlay_.IsVisible() ? I18n::S::MenuHideOv : I18n::S::MenuPinOpenOv));
     if (grouper_.GetWatchedCount() > 0) {
@@ -181,7 +198,7 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
     }
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
-    if (!settings_.flatProcessView && grp.totalProcessCount > 1) {
+    if (!settings_.flatProcessView && totalProcCount > 1) {
         AppendMenuW(hMenu, MF_STRING, CMD_TOGGLE_EXPAND,
                     I18n::Tr(grouper_.IsGroupExpanded(groupKey) ? I18n::S::MenuCollapseGrp : I18n::S::MenuExpandGrp));
     }
@@ -212,27 +229,20 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
     AppendMenuW(hMenu, MF_STRING, CMD_COPY_INFO, I18n::Tr(I18n::S::MenuCopyInfo));
     AppendMenuW(hMenu, MF_STRING, CMD_RUN_NEW_TASK, I18n::Tr(I18n::S::MenuRunTaskDots));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    if (!row.isGroupHeader) {
+    if (!isGroupHdr) {
         AppendMenuW(hMenu, MF_STRING, CMD_KILL_SINGLE, I18n::Tr(I18n::S::MenuKillSingle));
     }
     wchar_t killTreeLabel[96];
-    std::swprintf(killTreeLabel, 96, I18n::Tr(I18n::S::MenuKillTreeFmt), grp.totalProcessCount);
+    std::swprintf(killTreeLabel, 96, I18n::Tr(I18n::S::MenuKillTreeFmt), totalProcCount);
     AppendMenuW(hMenu, MF_STRING, CMD_KILL_GROUP_TREE, killTreeLabel);
 
     UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenX, screenY, 0, hwnd_, nullptr);
     DestroyMenu(hMenu);
 
     auto applyToTargetOrGroupSafe = [&](auto fn, bool blockCritical) {
-        if (row.isGroupHeader) {
-            for (const auto& m : grp.members) {
-                if (!blockCritical || !NtTelemetryCollector::IsCriticalSystemProcess(m.imageName, m.pid)) {
-                    fn(m.pid);
-                }
-            }
-        } else if (row.memberIndex < grp.members.size()) {
-            const auto& m = grp.members[row.memberIndex];
-            if (!blockCritical || !NtTelemetryCollector::IsCriticalSystemProcess(m.imageName, m.pid)) {
-                fn(m.pid);
+        for (const auto& [pid, name] : actionTargets) {
+            if (!blockCritical || !NtTelemetryCollector::IsCriticalSystemProcess(name, pid)) {
+                fn(pid);
             }
         }
     };
@@ -290,8 +300,8 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
 
 void MainWindow::ShowServiceContextMenu(int screenX, int screenY, int svcIdx) {
     if (svcIdx < 0 || static_cast<size_t>(svcIdx) >= filteredServiceIndices_.size()) return;
-    const auto& svc = services_[filteredServiceIndices_[svcIdx]];
-    bool running = (svc.currentState == SERVICE_RUNNING);
+    const std::wstring svcName = services_[filteredServiceIndices_[svcIdx]].serviceName;
+    const bool running = (services_[filteredServiceIndices_[svcIdx]].currentState == SERVICE_RUNNING);
 
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) return;
@@ -306,25 +316,25 @@ void MainWindow::ShowServiceContextMenu(int screenX, int screenY, int svcIdx) {
     DestroyMenu(hMenu);
 
     if (cmd == CMD_SVC_START) {
-        if (!NtTelemetryCollector::ControlWindowsService(svc.serviceName, true, false)) {
+        if (!NtTelemetryCollector::ControlWindowsService(svcName, true, false)) {
             MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgSvcStartFail), I18n::Tr(I18n::S::MsgSvcTitle), MB_ICONINFORMATION);
         }
         RefreshServicesData();
         InvalidateRect(hwnd_, nullptr, FALSE);
     } else if (cmd == CMD_SVC_STOP) {
-        if (!NtTelemetryCollector::ControlWindowsService(svc.serviceName, false, false)) {
+        if (!NtTelemetryCollector::ControlWindowsService(svcName, false, false)) {
             MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgSvcStopFail), I18n::Tr(I18n::S::MsgSvcTitle), MB_ICONINFORMATION);
         }
         RefreshServicesData();
         InvalidateRect(hwnd_, nullptr, FALSE);
     } else if (cmd == CMD_SVC_RESTART) {
-        if (!NtTelemetryCollector::ControlWindowsService(svc.serviceName, true, true)) {
+        if (!NtTelemetryCollector::ControlWindowsService(svcName, true, true)) {
             MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgSvcRestartFail), I18n::Tr(I18n::S::MsgSvcTitle), MB_ICONINFORMATION);
         }
         RefreshServicesData();
         InvalidateRect(hwnd_, nullptr, FALSE);
     } else if (cmd == CMD_SVC_COPY) {
-        CopyTextToClipboard(hwnd_, svc.serviceName.c_str());
+        CopyTextToClipboard(hwnd_, svcName.c_str());
     } else if (cmd == CMD_SVC_REFRESH) {
         RefreshServicesData();
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -333,12 +343,12 @@ void MainWindow::ShowServiceContextMenu(int screenX, int screenY, int svcIdx) {
 
 void MainWindow::ShowStartupContextMenu(int screenX, int screenY, int appIdx) {
     if (appIdx < 0 || static_cast<size_t>(appIdx) >= filteredStartupIndices_.size()) return;
-    auto& app = startupApps_[filteredStartupIndices_[appIdx]];
+    const StartupAppItem appCopy = startupApps_[filteredStartupIndices_[appIdx]];
 
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) return;
-    AppendMenuW(hMenu, MF_STRING, CMD_ST_TOGGLE, I18n::Tr(app.isEnabled ? I18n::S::StMenuDisable : I18n::S::StMenuEnable));
-    AppendMenuW(hMenu, MF_STRING | (app.exePath.empty() ? MF_GRAYED : 0), CMD_ST_OPEN_LOC, I18n::Tr(I18n::S::BtnOpenLoc));
+    AppendMenuW(hMenu, MF_STRING, CMD_ST_TOGGLE, I18n::Tr(appCopy.isEnabled ? I18n::S::StMenuDisable : I18n::S::StMenuEnable));
+    AppendMenuW(hMenu, MF_STRING | (appCopy.exePath.empty() ? MF_GRAYED : 0), CMD_ST_OPEN_LOC, I18n::Tr(I18n::S::BtnOpenLoc));
     AppendMenuW(hMenu, MF_STRING, CMD_ST_COPY, I18n::Tr(I18n::S::StMenuCopy));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING, CMD_ST_REFRESH, I18n::Tr(I18n::S::StMenuRefresh));
@@ -347,17 +357,22 @@ void MainWindow::ShowStartupContextMenu(int screenX, int screenY, int appIdx) {
     DestroyMenu(hMenu);
 
     if (cmd == CMD_ST_TOGGLE) {
-        if (NtTelemetryCollector::SetStartupAppEnabled(app, !app.isEnabled)) {
-            app.isEnabled = !app.isEnabled;
+        if (NtTelemetryCollector::SetStartupAppEnabled(appCopy, !appCopy.isEnabled)) {
+            for (auto& a : startupApps_) {
+                if (a.name == appCopy.name && a.isMachineScope == appCopy.isMachineScope) {
+                    a.isEnabled = !appCopy.isEnabled;
+                    break;
+                }
+            }
             InvalidateRect(hwnd_, nullptr, FALSE);
         } else {
             MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgStAdminNeed), I18n::Tr(I18n::S::MsgStTitle), MB_ICONINFORMATION);
         }
-    } else if (cmd == CMD_ST_OPEN_LOC && IsSafeExistingFilePath(app.exePath)) {
-        std::wstring param = L"/select,\"" + app.exePath + L"\"";
+    } else if (cmd == CMD_ST_OPEN_LOC && IsSafeExistingFilePath(appCopy.exePath)) {
+        std::wstring param = L"/select,\"" + appCopy.exePath + L"\"";
         ShellExecuteW(hwnd_, L"open", L"explorer.exe", param.c_str(), nullptr, SW_SHOWNORMAL);
     } else if (cmd == CMD_ST_COPY) {
-        CopyTextToClipboard(hwnd_, app.command.c_str());
+        CopyTextToClipboard(hwnd_, appCopy.command.c_str());
     } else if (cmd == CMD_ST_REFRESH) {
         RefreshStartupData();
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -406,9 +421,7 @@ void MainWindow::ShowTrayContextMenu() {
     case CMD_TRAY_STYLE_LIGHT_GLASS:  settings_.overlayStyle = OverlayStyle::LightTranslucent; ApplySettingsToAll(true); break;
     case CMD_TRAY_SETTINGS:
         RestoreFromTray();
-        settingsOpen_ = true;
-        settingsScrollY_ = 0.0f;
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        OpenSettingsPage(-1, false);
         break;
     case CMD_TRAY_EXIT:
         DestroyWindow(hwnd_);

@@ -33,13 +33,14 @@ std::wstring ProcessGroupingEngine::PrettifyPackageName(std::wstring_view pfn) {
 }
 
 void ProcessGroupingEngine::TrimTransientMemory() {
-    pidToIdxScratch_.clear();
-    metasScratch_.clear();
-    metasScratch_.shrink_to_fit();
+    std::unordered_map<uint32_t, size_t>().swap(pidToIdxScratch_);
+    std::vector<const ProcessStaticMeta*>().swap(metasScratch_);
+    std::unordered_map<std::wstring, HostExeCandidate>().swap(exeCandScratch_);
+    std::vector<ProcAssignment>().swap(assignsScratch_);
+    std::vector<std::vector<size_t>>().swap(bucketsScratch_);
     if (watchedOrder_.empty()) {
-        fullGroups_.clear();
-        fullGroups_.shrink_to_fit();
-        groupKeyToIndex_.clear();
+        std::vector<ProcessGroupNode>().swap(fullGroups_);
+        std::unordered_map<std::wstring, size_t>().swap(groupKeyToIndex_);
     }
 }
 
@@ -61,11 +62,7 @@ void ProcessGroupingEngine::UpdateFullTree(
         metasScratch_[i] = collector.GetStaticMeta(rawProcs[i].pid, rawProcs[i].createTime);
     }
 
-    struct HostExeCandidate {
-        std::wstring groupKey;
-        bool ambiguous = false;
-    };
-    std::unordered_map<std::wstring, HostExeCandidate> exeNameToGroupCandidate;
+    exeCandScratch_.clear();
 
     for (size_t i = 0; i < n; ++i) {
         const auto& p = rawProcs[i];
@@ -81,28 +78,25 @@ void ProcessGroupingEngine::UpdateFullTree(
         }
         if (!gKey.empty()) {
             std::wstring lowerExe = ToLowerW(p.imageName);
-            auto it = exeNameToGroupCandidate.find(lowerExe);
-            if (it == exeNameToGroupCandidate.end()) {
-                exeNameToGroupCandidate.emplace(std::move(lowerExe), HostExeCandidate{ std::move(gKey), false });
+            auto it = exeCandScratch_.find(lowerExe);
+            if (it == exeCandScratch_.end()) {
+                exeCandScratch_.emplace(std::move(lowerExe), HostExeCandidate{ std::move(gKey), false });
             } else if (it->second.groupKey != gKey) {
                 it->second.ambiguous = true;
             }
         }
     }
 
-    struct Assignment {
-        std::wstring groupKey;
-        GroupLayerOrigin origin = GroupLayerOrigin::SameExePath;
-        size_t rootProcIdx = 0;
-        int32_t validParentIdx = -1;
-    };
-    std::vector<Assignment> assigns(n);
+    assignsScratch_.resize(n);
 
     for (size_t i = 0; i < n; ++i) {
         const auto& proc = rawProcs[i];
         const ProcessStaticMeta* meta = metasScratch_[i];
-        Assignment& asg = assigns[i];
+        ProcAssignment& asg = assignsScratch_[i];
+        asg.groupKey.clear();
+        asg.origin = GroupLayerOrigin::SameExePath;
         asg.rootProcIdx = i;
+        asg.validParentIdx = -1;
 
         if (proc.parentPid != 0 && proc.parentPid != proc.pid) {
             auto pIt = pidToIdxScratch_.find(proc.parentPid);
@@ -185,8 +179,8 @@ void ProcessGroupingEngine::UpdateFullTree(
                 }
                 if (!rootMeta->attributedHostExe.empty()) {
                     std::wstring hostLower = ToLowerW(rootMeta->attributedHostExe);
-                    auto candIt = exeNameToGroupCandidate.find(hostLower);
-                    if (candIt != exeNameToGroupCandidate.end() && !candIt->second.ambiguous) {
+                    auto candIt = exeCandScratch_.find(hostLower);
+                    if (candIt != exeCandScratch_.end() && !candIt->second.ambiguous) {
                         asg.groupKey = candIt->second.groupKey;
                         asg.origin = GroupLayerOrigin::HostIsolated;
                         continue;
@@ -218,13 +212,11 @@ void ProcessGroupingEngine::UpdateFullTree(
         }
     }
 
-    struct TempGroupBucket {
-        std::vector<size_t> procIndices;
-    };
-    std::vector<TempGroupBucket> buckets;
+    for (auto& b : bucketsScratch_) b.clear();
+    size_t bucketCount = 0;
 
     for (size_t i = 0; i < n; ++i) {
-        const Assignment& asg = assigns[i];
+        const ProcAssignment& asg = assignsScratch_[i];
         auto it = groupKeyToIndex_.find(asg.groupKey);
         size_t gIdx = 0;
         if (it == groupKeyToIndex_.end()) {
@@ -234,7 +226,10 @@ void ProcessGroupingEngine::UpdateFullTree(
             grp.groupKey = asg.groupKey;
             grp.origin = asg.origin;
             fullGroups_.push_back(std::move(grp));
-            buckets.push_back(TempGroupBucket{});
+            if (bucketCount >= bucketsScratch_.size()) {
+                bucketsScratch_.emplace_back();
+            }
+            ++bucketCount;
         } else {
             gIdx = it->second;
             if (asg.origin == GroupLayerOrigin::Package) {
@@ -244,101 +239,61 @@ void ProcessGroupingEngine::UpdateFullTree(
                 fullGroups_[gIdx].origin = GroupLayerOrigin::ProcessTree;
             }
         }
-        buckets[gIdx].procIndices.push_back(i);
+        bucketsScratch_[gIdx].push_back(i);
     }
 
     for (size_t gIdx = 0; gIdx < fullGroups_.size(); ++gIdx) {
         ProcessGroupNode& grp = fullGroups_[gIdx];
-        const auto& indices = buckets[gIdx].procIndices;
+        const auto& indices = bucketsScratch_[gIdx];
 
-        std::unordered_map<size_t, size_t> globalToLocal;
-        globalToLocal.reserve(indices.size() * 2);
-        for (size_t localIdx = 0; localIdx < indices.size(); ++localIdx) {
-            globalToLocal.emplace(indices[localIdx], localIdx);
-        }
+        auto assignGroupDisplayMeta = [&](size_t primaryGlobalIdx) {
+            const auto& repProc = rawProcs[primaryGlobalIdx];
+            const ProcessStaticMeta* repMeta = metasScratch_[primaryGlobalIdx];
 
-        std::vector<std::vector<size_t>> childrenOf(indices.size());
-        std::vector<size_t> localRoots;
-        for (size_t localIdx = 0; localIdx < indices.size(); ++localIdx) {
-            size_t globalIdx = indices[localIdx];
-            int32_t parGlobal = assigns[globalIdx].validParentIdx;
-            if (parGlobal >= 0) {
-                auto pLocalIt = globalToLocal.find(static_cast<size_t>(parGlobal));
-                if (pLocalIt != globalToLocal.end() && pLocalIt->second != localIdx) {
-                    childrenOf[pLocalIt->second].push_back(localIdx);
-                    continue;
-                }
+            grp.representativePid = repProc.pid;
+            grp.isBlacklistedHost = IsBlacklistedPublicHost(repProc.imageName);
+            if (repMeta) {
+                grp.iconExePath = repMeta->fullPath;
+                grp.packageFamilyName = repMeta->packageFamilyName;
             }
-            localRoots.push_back(localIdx);
-        }
 
-        auto sortLocalByCreate = [&](std::vector<size_t>& vec) {
-            std::sort(vec.begin(), vec.end(), [&](size_t a, size_t b) {
-                const auto& pa = rawProcs[indices[a]];
-                const auto& pb = rawProcs[indices[b]];
-                if (pa.createTime != pb.createTime) return pa.createTime < pb.createTime;
-                return pa.pid < pb.pid;
-            });
-        };
-        sortLocalByCreate(localRoots);
-        for (auto& ch : childrenOf) sortLocalByCreate(ch);
-
-        size_t primaryGlobalIdx = indices[localRoots.empty() ? 0 : localRoots[0]];
-        for (size_t lr : localRoots) {
-            size_t gi = indices[lr];
-            if (!IsBlacklistedPublicHost(rawProcs[gi].imageName)) {
-                primaryGlobalIdx = gi;
-                break;
-            }
-        }
-        const auto& repProc = rawProcs[primaryGlobalIdx];
-        const ProcessStaticMeta* repMeta = metasScratch_[primaryGlobalIdx];
-
-        grp.representativePid = repProc.pid;
-        grp.isBlacklistedHost = IsBlacklistedPublicHost(repProc.imageName);
-        if (repMeta) {
-            grp.iconExePath = repMeta->fullPath;
-            grp.packageFamilyName = repMeta->packageFamilyName;
-        }
-
-        if (grp.groupKey.starts_with(L"WV2:")) {
-            std::wstring hostExe = repMeta ? repMeta->attributedHostExe : L"App";
-            grp.displayName = L"WebView2 宿主";
-            grp.subtitle = hostExe;
-        } else if (grp.isBlacklistedHost) {
-            if (EqualsIgnoreCase(repProc.imageName, L"svchost.exe")) {
-                grp.displayName = L"系统服务宿主";
-                if (repMeta && !repMeta->serviceNames.empty()) {
-                    grp.subtitle = repMeta->serviceNames;
-                } else if (repMeta && !repMeta->roleLabel.empty()) {
-                    grp.subtitle = repMeta->roleLabel;
+            if (grp.groupKey.starts_with(L"WV2:")) {
+                std::wstring hostExe = repMeta ? repMeta->attributedHostExe : L"App";
+                grp.displayName = L"WebView2 宿主";
+                grp.subtitle = std::move(hostExe);
+            } else if (grp.isBlacklistedHost) {
+                if (EqualsIgnoreCase(repProc.imageName, L"svchost.exe")) {
+                    grp.displayName = L"系统服务宿主";
+                    if (repMeta && !repMeta->serviceNames.empty()) {
+                        grp.subtitle = repMeta->serviceNames;
+                    } else if (repMeta && !repMeta->roleLabel.empty()) {
+                        grp.subtitle = repMeta->roleLabel;
+                    } else {
+                        grp.subtitle = L"svchost.exe";
+                    }
                 } else {
-                    grp.subtitle = L"svchost.exe";
+                    grp.displayName = (repMeta && !repMeta->friendlyAppName.empty())
+                        ? repMeta->friendlyAppName : repProc.imageName;
+                    if (repMeta && !repMeta->roleLabel.empty()) {
+                        grp.subtitle = repMeta->roleLabel;
+                    } else if (!EqualsIgnoreCase(grp.displayName, repProc.imageName)) {
+                        grp.subtitle = repProc.imageName;
+                    }
                 }
-            } else {
-                grp.displayName = (repMeta && !repMeta->friendlyAppName.empty())
-                    ? repMeta->friendlyAppName : repProc.imageName;
-                if (repMeta && !repMeta->roleLabel.empty()) {
-                    grp.subtitle = repMeta->roleLabel;
-                } else if (!EqualsIgnoreCase(grp.displayName, repProc.imageName)) {
+            } else if (repMeta && !repMeta->friendlyAppName.empty()) {
+                grp.displayName = repMeta->friendlyAppName;
+                if (!EqualsIgnoreCase(grp.displayName, repProc.imageName)) {
                     grp.subtitle = repProc.imageName;
                 }
-            }
-        } else if (repMeta && !repMeta->friendlyAppName.empty()) {
-            grp.displayName = repMeta->friendlyAppName;
-            if (!EqualsIgnoreCase(grp.displayName, repProc.imageName)) {
+            } else if (repMeta && !repMeta->packageFamilyName.empty()) {
+                grp.displayName = PrettifyPackageName(repMeta->packageFamilyName);
                 grp.subtitle = repProc.imageName;
+            } else {
+                grp.displayName = repProc.imageName;
             }
-        } else if (repMeta && !repMeta->packageFamilyName.empty()) {
-            grp.displayName = PrettifyPackageName(repMeta->packageFamilyName);
-            grp.subtitle = repProc.imageName;
-        } else {
-            grp.displayName = repProc.imageName;
-        }
+        };
 
-        grp.members.reserve(indices.size());
-        auto dfsEmit = [&](auto& self, size_t localIdx, uint32_t depth, bool isLast) -> void {
-            size_t gi = indices[localIdx];
+        auto emitMember = [&](size_t gi, uint32_t depth, bool isLast, bool multiGroup) {
             const auto& rp = rawProcs[gi];
             const ProcessStaticMeta* m = metasScratch_[gi];
 
@@ -358,7 +313,7 @@ void ProcessGroupingEngine::UpdateFullTree(
             node.threadCount       = rp.threadCount;
             node.handleCount       = rp.handleCount;
 
-            if ((!m || m->roleLabel.empty()) && depth == 0 && indices.size() > 1 && !IsBlacklistedPublicHost(rp.imageName)) {
+            if ((!m || m->roleLabel.empty()) && depth == 0 && multiGroup && !IsBlacklistedPublicHost(rp.imageName)) {
                 node.isGroupMain = true;
             }
 
@@ -374,17 +329,70 @@ void ProcessGroupingEngine::UpdateFullTree(
             if (grp.iconExePath.empty() && m && !m->fullPath.empty() && !IsBlacklistedPublicHost(rp.imageName)) {
                 grp.iconExePath = m->fullPath;
             }
-
             grp.members.push_back(std::move(node));
-
-            const auto& kids = childrenOf[localIdx];
-            for (size_t k = 0; k < kids.size(); ++k) {
-                self(self, kids[k], std::min<uint32_t>(depth + 1, 8), k + 1 == kids.size());
-            }
         };
 
-        for (size_t r = 0; r < localRoots.size(); ++r) {
-            dfsEmit(dfsEmit, localRoots[r], 0, r + 1 == localRoots.size());
+        // Fast-path for single-process groups (~80% of groups): ZERO temporary maps/vectors/sorts!
+        if (indices.size() == 1) {
+            assignGroupDisplayMeta(indices[0]);
+            grp.members.reserve(1);
+            emitMember(indices[0], 0, true, false);
+        } else {
+            std::unordered_map<size_t, size_t> globalToLocal;
+            globalToLocal.reserve(indices.size() * 2);
+            for (size_t localIdx = 0; localIdx < indices.size(); ++localIdx) {
+                globalToLocal.emplace(indices[localIdx], localIdx);
+            }
+
+            std::vector<std::vector<size_t>> childrenOf(indices.size());
+            std::vector<size_t> localRoots;
+            for (size_t localIdx = 0; localIdx < indices.size(); ++localIdx) {
+                size_t globalIdx = indices[localIdx];
+                int32_t parGlobal = assignsScratch_[globalIdx].validParentIdx;
+                if (parGlobal >= 0) {
+                    auto pLocalIt = globalToLocal.find(static_cast<size_t>(parGlobal));
+                    if (pLocalIt != globalToLocal.end() && pLocalIt->second != localIdx) {
+                        childrenOf[pLocalIt->second].push_back(localIdx);
+                        continue;
+                    }
+                }
+                localRoots.push_back(localIdx);
+            }
+
+            auto sortLocalByCreate = [&](std::vector<size_t>& vec) {
+                if (vec.size() <= 1) return;
+                std::sort(vec.begin(), vec.end(), [&](size_t a, size_t b) {
+                    const auto& pa = rawProcs[indices[a]];
+                    const auto& pb = rawProcs[indices[b]];
+                    if (pa.createTime != pb.createTime) return pa.createTime < pb.createTime;
+                    return pa.pid < pb.pid;
+                });
+            };
+            sortLocalByCreate(localRoots);
+            for (auto& ch : childrenOf) sortLocalByCreate(ch);
+
+            size_t primaryGlobalIdx = indices[localRoots.empty() ? 0 : localRoots[0]];
+            for (size_t lr : localRoots) {
+                size_t gi = indices[lr];
+                if (!IsBlacklistedPublicHost(rawProcs[gi].imageName)) {
+                    primaryGlobalIdx = gi;
+                    break;
+                }
+            }
+            assignGroupDisplayMeta(primaryGlobalIdx);
+
+            grp.members.reserve(indices.size());
+            auto dfsEmit = [&](auto& self, size_t localIdx, uint32_t depth, bool isLast) -> void {
+                emitMember(indices[localIdx], depth, isLast, true);
+                const auto& kids = childrenOf[localIdx];
+                for (size_t k = 0; k < kids.size(); ++k) {
+                    self(self, kids[k], std::min<uint32_t>(depth + 1, 8), k + 1 == kids.size());
+                }
+            };
+
+            for (size_t r = 0; r < localRoots.size(); ++r) {
+                dfsEmit(dfsEmit, localRoots[r], 0, r + 1 == localRoots.size());
+            }
         }
 
         if (watchedSet_.find(grp.groupKey) != watchedSet_.end()) {

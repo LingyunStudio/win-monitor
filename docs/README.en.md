@@ -13,9 +13,9 @@ A lightweight, high-performance native Windows system resource monitor built wit
 
 ## Quick Download
 
-- Grab the latest standalone `WinMonitor.exe` (~880 KB) from **[GitHub Releases](https://github.com/LingyunStudio/win-monitor/releases/latest)**.
+- Grab the latest standalone `WinMonitor.exe` (~685 KB) from **[GitHub Releases](https://github.com/LingyunStudio/win-monitor/releases/latest)**.
 - **Zero-Dependency Portable Binary**: Statically linked CRT — no installer, no VC++ Redistributable, and no .NET required. Double-click to run on any 64-bit Windows 10 (1703+) or Windows 11 PC.
-- **Built-in Online Auto-Updater**: Automatically checks GitHub Releases (system proxy first, direct fallback) and updates in-place with one click.
+- **Built-in Online Auto-Updater & Releases Link**: Automatically checks GitHub Releases (system proxy first, direct fallback) and updates in-place with one click, plus a direct Releases URL (open or copy) in Settings for manual downloads.
 
 ---
 
@@ -34,13 +34,14 @@ A lightweight, high-performance native Windows system resource monitor built wit
 - **On-Demand Services & Startup Apps**: Lazily loaded only when viewing the **Services** or **Startup** tabs and freed immediately upon leaving; supports starting/stopping/restarting Windows services and toggling startup items.
 
 ### 3. Translucent Floating Overlay & Pinned App Monitoring
-- **Per-Pixel Premultiplied Alpha (`UpdateLayeredWindow`)**: Four calibrated styles (**Dark Glass**, **Sheer HUD**, **Theme**, **Light Glass**), three layouts (**Standard**, **Compact Bar**, **Mini Card**), live `35%–100%` opacity slider, auto-hide header, and mouse click-through (`Ctrl+Alt+U` to unlock).
-- **Pinned Apps**: Click the pin icon on any process group to monitor aggregated CPU & Private Working Set across its entire process tree directly inside the floating overlay.
+- **Per-Pixel Premultiplied Alpha (`UpdateLayeredWindow`)**: Four calibrated styles (**Dark Glass**, **Sheer HUD**, **Theme**, **Light Glass**), three distinct layouts (**Standard Card**, **Compact Bar**, and a sleek headerless vertical **Mini Card** capsule with hover-only quick controls), plus live `35%–100%` opacity preview.
+- **Adjustable Width & Smart Edge Anchoring**: Resize overlay width (`70%–140%`) via the Settings slider or by **dragging the left/right edges** directly on the desktop, with responsive narrow-width typography. Nearest-edge anchoring keeps overlays flush against the right or bottom screen edge when locking click-through or resizing.
+- **Pinned Apps & Subtle Click-Through**: Click the pin icon on any process group to monitor aggregated CPU & Private Working Set across its entire process tree directly inside the overlay, with unobtrusive click-through lock feedback (`Ctrl+Alt+U` to unlock).
 
 ### 4. Instant Multi-Language Switching & Ultra-Low Tray Footprint
 - **4 Languages Built-In**: **Auto (System) / 简体中文 / 繁體中文 / English / 日本語** — hot-switches every UI surface, role badge, overlay, and context menu without restarting.
-- **Minimize to Tray on Close**: Closing the window minimizes to the system tray by default (configurable in Settings), releasing Direct2D surfaces and transient buffers down to **< 1 MB** Private Working Set. Settings persist automatically to `%LOCALAPPDATA%\WinMonitor\settings.ini`.
-- **GitHub Online Auto-Update (System Proxy First + Direct Fallback)**: Uses delay-loaded WinHTTP (zero idle RAM) to check GitHub Releases automatically or on demand. Prefers Windows system proxy (manual proxy or PAC/WPAD) and seamlessly falls back to direct connection when no proxy is active; enforces HTTPS + GitHub host allowlist, x64 PE binary validation, and atomic self-replace & relaunch.
+- **Minimize to Tray on Close**: Closing the window minimizes to the system tray by default (configurable in Settings), releasing Direct2D surfaces, process caches, and transient buffers down to **< 1 MB** Private Working Set. Settings persist automatically to `%LOCALAPPDATA%\WinMonitor\settings.ini`.
+- **GitHub Online Auto-Update (System Proxy First + Direct Fallback + Releases URL)**: Uses delay-loaded WinHTTP (zero idle RAM, instant cancellation on exit) to check GitHub Releases automatically or on demand. Prefers Windows system proxy (manual proxy or PAC/WPAD) with automatic direct fallback; enforces HTTPS + GitHub host allowlist, x64 PE validation, atomic self-replace & relaunch, and includes a direct copy/open Releases link in Settings.
 
 ---
 
@@ -112,4 +113,4 @@ Requirements: Windows 10 / 11 (x64), CMake 3.20+, MSVC (Visual Studio Build Tool
 build.bat
 ```
 
-Output binary: `build\WinMonitor.exe` (~880 KB standalone executable, statically linked CRT — zero VC++ Redistributable required, runs out of the box on any 64-bit Windows 10/11 PC).
+Output binary: `build\WinMonitor.exe` (~685 KB standalone executable, statically linked CRT — zero VC++ Redistributable required, runs out of the box on any 64-bit Windows 10/11 PC).

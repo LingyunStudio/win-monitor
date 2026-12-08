@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(WinMonitor VERSION 1.2.0 LANGUAGES CXX)
+project(WinMonitor VERSION 1.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,7 @@ target_compile_definitions(WinMonitor PRIVATE
 )
 
 if(MSVC)
+    string(REPLACE "/O2" "/O1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
     set_property(TARGET WinMonitor PROPERTY
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
     )
@@ -46,7 +47,8 @@ if(MSVC)
         /utf-8
         /W4
         /EHsc
-        $<$<CONFIG:Release>:/O2 /GL /Gy /Gw>
+        /GR-
+        $<$<CONFIG:Release>:/GL /Gy /Gw /GF /Zc:inline>
     )
     target_link_options(WinMonitor PRIVATE
         /MANIFEST:EMBED
@@ -54,7 +56,7 @@ if(MSVC)
         /DELAYLOAD:shell32.dll
         /DELAYLOAD:version.dll
         /DELAYLOAD:winhttp.dll
-        $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>
+        $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF=5 /INCREMENTAL:NO>
     )
 endif()
 

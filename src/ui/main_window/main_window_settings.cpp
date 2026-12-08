@@ -255,6 +255,56 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         settingsHits_.push_back({ ctrlId, 0, rcBtn });
     };
 
+    // Helper: Native Slider Row inside SettingsCard
+    auto drawRowSlider = [&](float rowTop, float rowH, const wchar_t* label, const wchar_t* sub,
+                             int curVal, int minVal, int maxVal, int defaultTickVal, D2D1_RECT_F& outSliderRc) {
+        float midS = rowTop + rowH * 0.5f;
+        if (fmtNav_) {
+            fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(theme_.textPrimary);
+            rt_->DrawTextW(label, static_cast<UINT32>(std::wcslen(label)), fmtNav_.Get(),
+                           D2D1::RectF(xL + 16.0f, sub ? (rowTop + 5.0f) : rowTop, xR - 260.0f, sub ? (rowTop + 22.0f) : (rowTop + rowH)),
+                           brush_.Get());
+        }
+        if (sub && fmtCardSub_) {
+            fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(theme_.textMuted);
+            rt_->DrawTextW(sub, static_cast<UINT32>(std::wcslen(sub)), fmtCardSub_.Get(),
+                           D2D1::RectF(xL + 16.0f, rowTop + 21.0f, xR - 260.0f, rowTop + rowH - 4.0f), brush_.Get());
+        }
+        wchar_t pctBuf[16];
+        std::swprintf(pctBuf, 16, L"%d%%", curVal);
+        if (fmtMetric_) {
+            fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(theme_.textSecondary);
+            rt_->DrawTextW(pctBuf, static_cast<UINT32>(std::wcslen(pctBuf)), fmtMetric_.Get(),
+                           D2D1::RectF(xR - 54.0f, rowTop, xR - 16.0f, rowTop + rowH), brush_.Get());
+        }
+        outSliderRc = D2D1::RectF(xR - 252.0f, midS - 12.0f, xR - 60.0f, midS + 12.0f);
+        D2D1_RECT_F track = D2D1::RectF(outSliderRc.left + 4.0f, midS - 2.0f, outSliderRc.right - 4.0f, midS + 2.0f);
+        brush_->SetColor(theme_.bgInput);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 2.0f, 2.0f), brush_.Get());
+        float span = static_cast<float>(std::max(1, maxVal - minVal));
+        if (defaultTickVal > minVal && defaultTickVal < maxVal) {
+            float defX = track.left + (track.right - track.left) * (static_cast<float>(defaultTickVal - minVal) / span);
+            brush_->SetColor(theme_.borderStrong);
+            rt_->DrawLine(D2D1::Point2F(defX, midS - 5.0f), D2D1::Point2F(defX, midS + 5.0f), brush_.Get(), 1.0f);
+        }
+        float ratio = std::clamp(static_cast<float>(curVal - minVal) / span, 0.0f, 1.0f);
+        float knobX = track.left + (track.right - track.left) * ratio;
+        brush_->SetColor(theme_.accent);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(track.left, track.top, knobX, track.bottom), 2.0f, 2.0f), brush_.Get());
+        brush_->SetColor(theme_.bgSurface);
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 8.0f, 8.0f), brush_.Get());
+        brush_->SetColor(theme_.borderStrong);
+        rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 8.0f, 8.0f), brush_.Get(), 1.0f);
+        brush_->SetColor(theme_.accent);
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 4.0f, 4.0f), brush_.Get());
+    };
+
     if (settingsCategory_ == 0) {
         // ---- Category 0: 悬浮窗 (with Live Interactive Wallpaper Preview!) ----
         const float stageH = 136.0f;
@@ -326,90 +376,13 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         y += rH; drawRowSep(y);
 
         // Row 3: Background Opacity Slider
-        {
-            float midS = y + rH * 0.5f;
-            if (fmtNav_) {
-                fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-                fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(theme_.textPrimary);
-                const wchar_t* opLbl = I18n::Tr(I18n::S::SetOvOpacity);
-                rt_->DrawTextW(opLbl, static_cast<UINT32>(std::wcslen(opLbl)), fmtNav_.Get(), D2D1::RectF(xL + 16.0f, y, xL + 200.0f, y + rH), brush_.Get());
-            }
-            wchar_t opPct[16];
-            std::swprintf(opPct, 16, L"%u%%", static_cast<unsigned>(settings_.overlayOpacity));
-            if (fmtMetric_) {
-                fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-                fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(theme_.textSecondary);
-                rt_->DrawTextW(opPct, static_cast<UINT32>(std::wcslen(opPct)), fmtMetric_.Get(),
-                               D2D1::RectF(xR - 54.0f, y, xR - 16.0f, y + rH), brush_.Get());
-            }
-            rcOpacitySlider_ = D2D1::RectF(xR - 252.0f, midS - 12.0f, xR - 60.0f, midS + 12.0f);
-            D2D1_RECT_F track = D2D1::RectF(rcOpacitySlider_.left + 4.0f, midS - 2.0f, rcOpacitySlider_.right - 4.0f, midS + 2.0f);
-            brush_->SetColor(theme_.bgInput);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 2.0f, 2.0f), brush_.Get());
-            float ratio = std::clamp(static_cast<float>(settings_.overlayOpacity - 35) / 65.0f, 0.0f, 1.0f);
-            float knobX = track.left + (track.right - track.left) * ratio;
-            brush_->SetColor(theme_.accent);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(track.left, track.top, knobX, track.bottom), 2.0f, 2.0f), brush_.Get());
-            brush_->SetColor(theme_.bgSurface);
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 8.0f, 8.0f), brush_.Get());
-            brush_->SetColor(theme_.borderStrong);
-            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 8.0f, 8.0f), brush_.Get(), 1.0f);
-            brush_->SetColor(theme_.accent);
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 4.0f, 4.0f), brush_.Get());
-        }
+        drawRowSlider(y, rH, I18n::Tr(I18n::S::SetOvOpacity), nullptr,
+                      static_cast<int>(settings_.overlayOpacity), 35, 100, -1, rcOpacitySlider_);
         y += rH; drawRowSep(y);
 
         // Row 4: Overlay Width Slider (70%..140%, synced with direct edge-drag resizing!)
-        {
-            float midS = y + rH * 0.5f;
-            if (fmtNav_) {
-                fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-                fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(theme_.textPrimary);
-                const wchar_t* wLbl = I18n::Tr(I18n::S::SetOvWidth);
-                rt_->DrawTextW(wLbl, static_cast<UINT32>(std::wcslen(wLbl)), fmtNav_.Get(),
-                               D2D1::RectF(xL + 16.0f, y + 5.0f, xR - 260.0f, y + 22.0f), brush_.Get());
-            }
-            if (fmtCardSub_) {
-                fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-                fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(theme_.textMuted);
-                const wchar_t* wSub = I18n::Tr(I18n::S::SetOvWidthSub);
-                rt_->DrawTextW(wSub, static_cast<UINT32>(std::wcslen(wSub)), fmtCardSub_.Get(),
-                               D2D1::RectF(xL + 16.0f, y + 21.0f, xR - 260.0f, y + rH - 4.0f), brush_.Get());
-            }
-            wchar_t wPct[16];
-            std::swprintf(wPct, 16, L"%u%%", static_cast<unsigned>(settings_.overlayWidthScale));
-            if (fmtMetric_) {
-                fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-                fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(theme_.textSecondary);
-                rt_->DrawTextW(wPct, static_cast<UINT32>(std::wcslen(wPct)), fmtMetric_.Get(),
-                               D2D1::RectF(xR - 54.0f, y, xR - 16.0f, y + rH), brush_.Get());
-            }
-            rcWidthSlider_ = D2D1::RectF(xR - 252.0f, midS - 12.0f, xR - 60.0f, midS + 12.0f);
-            D2D1_RECT_F track = D2D1::RectF(rcWidthSlider_.left + 4.0f, midS - 2.0f, rcWidthSlider_.right - 4.0f, midS + 2.0f);
-            brush_->SetColor(theme_.bgInput);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 2.0f, 2.0f), brush_.Get());
-            // Subtle default 100% tick mark along track
-            float defRatio = static_cast<float>(100 - 70) / 70.0f;
-            float defX = track.left + (track.right - track.left) * defRatio;
-            brush_->SetColor(theme_.borderStrong);
-            rt_->DrawLine(D2D1::Point2F(defX, midS - 5.0f), D2D1::Point2F(defX, midS + 5.0f), brush_.Get(), 1.0f);
-
-            float ratio = std::clamp(static_cast<float>(settings_.overlayWidthScale - 70) / 70.0f, 0.0f, 1.0f);
-            float knobX = track.left + (track.right - track.left) * ratio;
-            brush_->SetColor(theme_.accent);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(track.left, track.top, knobX, track.bottom), 2.0f, 2.0f), brush_.Get());
-            brush_->SetColor(theme_.bgSurface);
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 8.0f, 8.0f), brush_.Get());
-            brush_->SetColor(theme_.borderStrong);
-            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 8.0f, 8.0f), brush_.Get(), 1.0f);
-            brush_->SetColor(theme_.accent);
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), 4.0f, 4.0f), brush_.Get());
-        }
+        drawRowSlider(y, rH, I18n::Tr(I18n::S::SetOvWidth), I18n::Tr(I18n::S::SetOvWidthSub),
+                      static_cast<int>(settings_.overlayWidthScale), 70, 140, 100, rcWidthSlider_);
         y += rH; drawRowSep(y);
 
         drawRowToggle(xL, xR, y, rH, I18n::Tr(I18n::S::SetOvAutoHide), nullptr, SET_OV_AUTOHIDE, settings_.overlayAutoHideHeader);
@@ -716,6 +689,13 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
     float totalContentH = (y - startY) + 12.0f;
     float viewH = clipRc.bottom - clipRc.top;
     settingsMaxScrollY_ = std::max(0.0f, totalContentH - viewH);
+    if (scrollSettingsToBottom_) {
+        scrollSettingsToBottom_ = false;
+        if (settingsMaxScrollY_ > 1.0f && settingsScrollY_ < settingsMaxScrollY_) {
+            settingsScrollY_ = settingsMaxScrollY_;
+            if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+    }
     settingsScrollY_ = std::clamp(settingsScrollY_, 0.0f, settingsMaxScrollY_);
 
     rt_->PopAxisAlignedClip();

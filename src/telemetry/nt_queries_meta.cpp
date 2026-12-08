@@ -90,8 +90,14 @@ std::wstring NtTelemetryCollector::LookupExeDescription(const std::wstring& full
     DWORD dummy = 0;
     DWORD verSize = GetFileVersionInfoSizeW(fullPath.c_str(), &dummy);
     if (verSize > 0 && verSize <= 65536) {
-        std::vector<uint8_t> verBuf(verSize);
-        if (GetFileVersionInfoW(fullPath.c_str(), 0, verSize, verBuf.data())) {
+        uint8_t stackVerBuf[4096];
+        std::vector<uint8_t> heapVerBuf;
+        uint8_t* verData = stackVerBuf;
+        if (verSize > sizeof(stackVerBuf)) {
+            heapVerBuf.resize(verSize);
+            verData = heapVerBuf.data();
+        }
+        if (GetFileVersionInfoW(fullPath.c_str(), 0, verSize, verData)) {
             struct LangCodePage {
                 WORD language;
                 WORD codePage;
@@ -103,7 +109,7 @@ std::wstring NtTelemetryCollector::LookupExeDescription(const std::wstring& full
                 std::swprintf(subBlock, 64, L"\\StringFileInfo\\%04x%04x\\FileDescription", lang, cp);
                 LPWSTR val = nullptr;
                 UINT valLen = 0;
-                if (VerQueryValueW(verBuf.data(), subBlock, reinterpret_cast<LPVOID*>(&val), &valLen) &&
+                if (VerQueryValueW(verData, subBlock, reinterpret_cast<LPVOID*>(&val), &valLen) &&
                     val && valLen > 0) {
                     size_t safeLen = wcsnlen(val, static_cast<size_t>(valLen));
                     std::wstring s(val, safeLen);
@@ -114,7 +120,7 @@ std::wstring NtTelemetryCollector::LookupExeDescription(const std::wstring& full
                 return {};
             };
 
-            if (VerQueryValueW(verBuf.data(), L"\\VarFileInfo\\Translation",
+            if (VerQueryValueW(verData, L"\\VarFileInfo\\Translation",
                                reinterpret_cast<LPVOID*>(&translate), &cbTranslate) &&
                 translate && cbTranslate >= sizeof(LangCodePage)) {
                 UINT count = cbTranslate / sizeof(LangCodePage);
@@ -355,11 +361,20 @@ void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, 
             ULONG cmdBytes = 0;
             NTSTATUS st = g_NtQueryInformationProcess(hProc, kProcessCommandLineInformation, nullptr, 0, &cmdBytes);
             if ((st == kStatusInfoLengthMismatch || cmdBytes > 0) && cmdBytes >= sizeof(NT_UNICODE_STRING) && cmdBytes <= 65536) {
-                std::vector<uint8_t> cmdBuf(cmdBytes + sizeof(wchar_t), 0);
-                if (g_NtQueryInformationProcess(hProc, kProcessCommandLineInformation, cmdBuf.data(), cmdBytes, &cmdBytes) >= 0) {
-                    const auto* us = reinterpret_cast<const NT_UNICODE_STRING*>(cmdBuf.data());
-                    const uintptr_t bufBegin = reinterpret_cast<uintptr_t>(cmdBuf.data());
-                    const uintptr_t bufEnd   = bufBegin + cmdBuf.size();
+                uint8_t stackCmdBuf[2048];
+                std::vector<uint8_t> heapCmdBuf;
+                const size_t allocBytes = static_cast<size_t>(cmdBytes) + sizeof(wchar_t);
+                uint8_t* cmdData = stackCmdBuf;
+                if (allocBytes > sizeof(stackCmdBuf)) {
+                    heapCmdBuf.resize(allocBytes, 0);
+                    cmdData = heapCmdBuf.data();
+                } else {
+                    std::memset(stackCmdBuf, 0, allocBytes);
+                }
+                if (g_NtQueryInformationProcess(hProc, kProcessCommandLineInformation, cmdData, cmdBytes, &cmdBytes) >= 0) {
+                    const auto* us = reinterpret_cast<const NT_UNICODE_STRING*>(cmdData);
+                    const uintptr_t bufBegin = reinterpret_cast<uintptr_t>(cmdData);
+                    const uintptr_t bufEnd   = bufBegin + allocBytes;
                     const uintptr_t strPtr   = reinterpret_cast<uintptr_t>(us->Buffer);
                     if (us->Buffer && us->Length > 0 &&
                         strPtr >= bufBegin && strPtr < bufEnd &&

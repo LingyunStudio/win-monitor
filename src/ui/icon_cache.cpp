@@ -89,6 +89,8 @@ bool ExtractIconPixelsBGRA(const std::wstring& exePath, uint32_t sz, std::vector
 
 void IconBitmapCache::ClearRenderTargetBitmaps() {
     cache_.clear();
+    lookupKeyScratch_.clear();
+    lookupKeyScratch_.shrink_to_fit();
     scratchPixels_.clear();
     scratchPixels_.shrink_to_fit();
     boundRt_ = nullptr;
@@ -104,8 +106,11 @@ ID2D1Bitmap* IconBitmapCache::GetOrLoadIcon(
         boundRt_ = rt;
     }
 
-    std::wstring key = ToLowerW(fullExePath);
-    auto it = cache_.find(key);
+    lookupKeyScratch_.resize(fullExePath.size());
+    for (size_t i = 0; i < fullExePath.size(); ++i) {
+        lookupKeyScratch_[i] = static_cast<wchar_t>(std::towlower(fullExePath[i]));
+    }
+    auto it = cache_.find(lookupKeyScratch_);
     if (it != cache_.end()) {
         return it->second.bitmap.Get();
     }
@@ -131,6 +136,6 @@ ID2D1Bitmap* IconBitmapCache::GetOrLoadIcon(
     }
 
     ID2D1Bitmap* result = entry.bitmap.Get();
-    cache_.emplace(std::move(key), std::move(entry));
+    cache_.emplace(lookupKeyScratch_, std::move(entry));
     return result;
 }

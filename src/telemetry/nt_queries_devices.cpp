@@ -303,8 +303,7 @@ void NtTelemetryCollector::SampleGpuMetrics(double dtSec, SystemSnapshot& outSys
     }
 
     size_t bestIdx = 0;
-    double bestUsage = -1.0;
-    std::vector<double> adapterUsages(gpuAdapters_.size(), 0.0);
+    double bestUsage = 0.0;
 
     const double elapsed100ns = dtSec * 10000000.0;
     for (size_t a = 0; a < gpuAdapters_.size(); ++a) {
@@ -329,21 +328,21 @@ void NtTelemetryCollector::SampleGpuMetrics(double dtSec, SystemSnapshot& outSys
             g.hasPrevRun = true;
         }
 
-        adapterUsages[a] = std::clamp(maxNodePct, 0.0, 100.0);
+        double curUsage = std::clamp(maxNodePct, 0.0, 100.0);
         // Prefer discrete/primary GPU unless another hardware GPU is actively loaded (> 2% while primary is idle)
         if (a == 0) {
             bestIdx = 0;
-            bestUsage = adapterUsages[0];
-        } else if (adapterUsages[a] > bestUsage + 2.0 && bestUsage < 2.0) {
+            bestUsage = curUsage;
+        } else if (curUsage > bestUsage + 2.0 && bestUsage < 2.0) {
             bestIdx = a;
-            bestUsage = adapterUsages[a];
+            bestUsage = curUsage;
         }
     }
 
     const auto& chosen = gpuAdapters_[bestIdx];
     outSystem.gpuAvailable    = true;
     outSystem.gpuName         = chosen.name;
-    outSystem.gpuUsagePercent = adapterUsages[bestIdx];
+    outSystem.gpuUsagePercent = bestUsage;
 
     // Query system-wide GPU VRAM across all processes via D3DKMT_QUERYSTATISTICS_SEGMENT (Task Manager exact!)
     uint64_t localUsed = 0;

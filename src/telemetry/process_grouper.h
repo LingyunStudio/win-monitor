@@ -166,8 +166,21 @@ private:
     std::unordered_map<std::wstring, size_t> groupKeyToIndex_;
 
     // Reusable scratch containers to prevent per-tick heap churn/fragmentation
+    struct HostExeCandidate {
+        std::wstring groupKey;
+        bool ambiguous = false;
+    };
+    struct ProcAssignment {
+        std::wstring groupKey;
+        GroupLayerOrigin origin = GroupLayerOrigin::SameExePath;
+        size_t rootProcIdx = 0;
+        int32_t validParentIdx = -1;
+    };
     std::unordered_map<uint32_t, size_t> pidToIdxScratch_;
     std::vector<const ProcessStaticMeta*> metasScratch_;
+    std::unordered_map<std::wstring, HostExeCandidate> exeCandScratch_;
+    std::vector<ProcAssignment> assignsScratch_;
+    std::vector<std::vector<size_t>> bucketsScratch_;
 
     std::unordered_set<std::wstring> expandedGroups_;
 

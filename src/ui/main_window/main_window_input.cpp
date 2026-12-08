@@ -233,10 +233,13 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
             else if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) newBtn = 16;
             else if (HitRect(rcBtnOverlay_, mx, my)) newBtn = 4;
+            else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
             else if (HitRect(rcBtnOnlyWatched_, mx, my)) newBtn = 3;
             else if (HitRect(rcBtnRefreshRate_, mx, my)) newBtn = 6;
             else if (HitRect(rcBtnSettings_, mx, my)) newBtn = 10;
             else if (HitRect(rcBtnTheme_, mx, my)) newBtn = 7;
+            else if (HitRect(rcBtnRunTask_, mx, my)) newBtn = 15;
+            else if (HitRect(rcBtnUpdateBadge_, mx, my)) newBtn = 17;
             else if (HitRect(rcSettingsCats_[0], mx, my)) newBtn = 20;
             else if (HitRect(rcSettingsCats_[1], mx, my)) newBtn = 21;
             else if (HitRect(rcSettingsCats_[2], mx, my)) newBtn = 22;
@@ -381,18 +384,13 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if (HitRect(rcBtnRefreshRate_, mx, my)) { CycleRefreshRate(); return 0; }
         if (HitRect(rcBtnSettings_, mx, my)) {
-            if (settingsOpen_) FinalizeDashboardMetricSelection();
-            settingsOpen_ = !settingsOpen_;
-            settingsScrollY_ = 0.0f;
             if (settingsOpen_) {
-                metricEditMask_ = 0;
-                for (MetricKind mk : settings_.dashboardMetrics) {
-                    metricEditMask_ |= static_cast<uint8_t>(1u << static_cast<uint8_t>(mk));
-                }
-                grouper_.CollectWatchedSnapshots(watchedSnapshots_);
-                overlay_.UpdateData(sysSnap_, watchedSnapshots_);
+                FinalizeDashboardMetricSelection();
+                settingsOpen_ = false;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            } else {
+                OpenSettingsPage(-1, false);
             }
-            InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         }
         if (HitRect(rcBtnTheme_, mx, my))    { ToggleTheme(); return 0; }
@@ -400,10 +398,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (HitRect(rcBtnOpenLoc_, mx, my))  { OpenSelectedFileLocation(); return 0; }
         if (HitRect(rcBtnRunTask_, mx, my))  { RunNewTaskDialog(); return 0; }
         if (HitRect(rcBtnUpdateBadge_, mx, my)) {
-            settingsOpen_ = true;
-            settingsCategory_ = 2;
-            settingsScrollY_ = settingsMaxScrollY_;
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            OpenSettingsPage(2, true);
             return 0;
         }
         if (settingsOpen_) return 0;
@@ -486,7 +481,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             };
             SortColumn extraSort = (settings_.extraColumn == ExtraColumnMode::Handles) ? SortColumn::Handles :
                                    (settings_.extraColumn == ExtraColumnMode::Commit ? SortColumn::Commit : SortColumn::Threads);
-            if (mx >= cols_.nameLeft && mx < cols_.nameRight - 130.0f) toggleSort(SortColumn::Name);
+            float nameSortRight = (rcBtnViewMode_.right > rcBtnViewMode_.left) ? rcBtnViewMode_.left : (cols_.nameRight - 130.0f);
+            if (mx >= cols_.nameLeft && mx < nameSortRight) toggleSort(SortColumn::Name);
             else if (mx >= cols_.pidLeft && mx < cols_.pidRight) toggleSort(SortColumn::Pid);
             else if (mx >= cols_.cpuLeft && mx < cols_.cpuRight) toggleSort(SortColumn::Cpu);
             else if (mx >= cols_.memLeft && mx < cols_.memRight) toggleSort(SortColumn::Memory);

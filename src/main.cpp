@@ -2,9 +2,20 @@
 #include "core/updater.h"
 #include <objbase.h>
 #include <shellapi.h>
-#include <fstream>
 
 namespace {
+
+bool WriteUtf8File(const std::wstring& path, std::string_view content) noexcept {
+    HANDLE hFile = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    bool ok = content.empty() ||
+              (WriteFile(hFile, content.data(), static_cast<DWORD>(content.size()), &written, nullptr) &&
+               written == content.size());
+    CloseHandle(hFile);
+    return ok;
+}
 
 int RunVerificationReport(const std::wstring& outPath) {
     NtTelemetryCollector collector;
@@ -17,8 +28,8 @@ int RunVerificationReport(const std::wstring& outPath) {
     collector.Collect(raw, sys);
     grouper.UpdateFullTree(raw, collector);
 
-    std::ofstream ofs(outPath, std::ios::binary);
-    if (!ofs) return 2;
+    std::string out;
+    out.reserve(8192);
 
     auto toUtf8 = [](std::wstring_view w) -> std::string {
         if (w.empty()) return {};
@@ -45,14 +56,14 @@ int RunVerificationReport(const std::wstring& outPath) {
                   static_cast<unsigned long long>(sys.gpuVramUsedBytes / (1024 * 1024)),
                   static_cast<unsigned long long>(sys.gpuVramTotalBytes / (1024 * 1024)),
                   sys.totalProcesses, grouper.GetFullGroups().size());
-    ofs << line;
+    out += line;
     for (const auto& d : sys.disks) {
         std::snprintf(line, sizeof(line), "  - PhysicalDrive%u (%s) [%s]: R=%.1f KB/s W=%.1f KB/s Active=%.1f%%\n",
                       d.driveIndex, toUtf8(d.driveLetters).c_str(), toUtf8(d.modelName).c_str(),
                       d.readBytesPerSec / 1024.0, d.writeBytesPerSec / 1024.0, d.activePercent);
-        ofs << line;
+        out += line;
     }
-    if (!sys.disks.empty()) ofs << "\n";
+    if (!sys.disks.empty()) out += "\n";
 
     // Count layer origins & verify blacklist isolation
     size_t layerCounts[5]{};
@@ -74,12 +85,12 @@ int RunVerificationReport(const std::wstring& outPath) {
                   "Layer 4 (Same Exe Path): %zu groups\n"
                   "Multi-process groups:    %zu\n\n",
                   layerCounts[1], layerCounts[2], layerCounts[3], svchostGroups, layerCounts[4], multiProcGroups);
-    ofs << line;
+    out += line;
 
     // Print top 12 groups by Memory with role samples
     std::vector<FlatTableRow> rows;
     grouper.BuildPresentationRows(L"", false, SortColumn::Memory, true, rows);
-    ofs << "=== Top 12 Groups by Private Working Set ===\n";
+    out += "=== Top 12 Groups by Private Working Set ===\n";
     for (size_t i = 0; i < std::min<size_t>(12, rows.size()); ++i) {
         const auto& g = grouper.GetFullGroups()[rows[i].groupIndex];
         std::snprintf(line, sizeof(line), "[L%u] %s | Procs: %u | CPU: %.1f%% | PrivWS: %.2f MB\n",
@@ -88,7 +99,7 @@ int RunVerificationReport(const std::wstring& outPath) {
                       g.totalProcessCount,
                       g.totalCpuPercent,
                       static_cast<double>(g.totalPrivateWorkingSet) / (1024.0 * 1024.0));
-        ofs << line;
+        out += line;
         for (size_t m = 0; m < std::min<size_t>(4, g.members.size()); ++m) {
             const auto& mem = g.members[m];
             std::wstring_view role = mem.RoleLabel();
@@ -99,7 +110,7 @@ int RunVerificationReport(const std::wstring& outPath) {
                               mem.pid,
                               toUtf8(role).c_str(),
                               static_cast<double>(mem.privateWorkingSet) / (1024.0 * 1024.0));
-                ofs << line;
+                out += line;
             }
         }
     }
@@ -107,7 +118,7 @@ int RunVerificationReport(const std::wstring& outPath) {
     // Verify Rule 2.2: Filter semantics ("显示 X / 共 Y 项" & full-group real total preservation)
     std::vector<FlatTableRow> filteredRows;
     grouper.BuildPresentationRows(L"GPU, svchost", false, SortColumn::Memory, true, filteredRows);
-    ofs << "\n=== Filter Rule Verification (Query: 'GPU, svchost') ===\n";
+    out += "\n=== Filter Rule Verification (Query: 'GPU, svchost') ===\n";
     for (size_t i = 0; i < std::min<size_t>(8, filteredRows.size()); ++i) {
         const auto& r = filteredRows[i];
         if (!r.isGroupHeader) continue;
@@ -117,10 +128,10 @@ int RunVerificationReport(const std::wstring& outPath) {
                       r.visibleMatchCount,
                       r.totalMemberCount,
                       static_cast<double>(g.totalPrivateWorkingSet) / (1024.0 * 1024.0));
-        ofs << line;
+        out += line;
     }
 
-    return 0;
+    return WriteUtf8File(outPath, out) ? 0 : 2;
 }
 
 } // namespace
@@ -152,22 +163,23 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                 std::wstring outPath = argv[2];
                 LocalFree(argv);
                 UpdateStatus st = AppUpdater::CheckForUpdatesSync();
-                std::ofstream ofs(outPath, std::ios::binary);
-                if (ofs) {
-                    auto w2u8 = [](std::wstring_view w) {
-                        if (w.empty()) return std::string{};
-                        int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-                        std::string s(static_cast<size_t>(n), '\0');
-                        WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
-                        return s;
-                    };
-                    ofs << "phase=" << static_cast<int>(st.phase)
-                        << " error=" << static_cast<int>(st.error)
-                        << " used_system_proxy=" << (st.usedSystemProxy ? "true" : "false")
-                        << " current=" << w2u8(st.currentVersion)
-                        << " latest=" << w2u8(st.latestTag)
-                        << " url=" << w2u8(st.downloadUrl)
-                        << " size=" << st.assetSizeBytes << "\n";
+                auto w2u8 = [](std::wstring_view w) {
+                    if (w.empty()) return std::string{};
+                    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+                    std::string s(static_cast<size_t>(n), '\0');
+                    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+                    return s;
+                };
+                char buf[1024];
+                int len = std::snprintf(
+                    buf, sizeof(buf),
+                    "phase=%d error=%d used_system_proxy=%s current=%s latest=%s url=%s size=%llu\n",
+                    static_cast<int>(st.phase), static_cast<int>(st.error),
+                    st.usedSystemProxy ? "true" : "false",
+                    w2u8(st.currentVersion).c_str(), w2u8(st.latestTag).c_str(),
+                    w2u8(st.downloadUrl).c_str(), static_cast<unsigned long long>(st.assetSizeBytes));
+                if (len > 0) {
+                    WriteUtf8File(outPath, std::string_view(buf, static_cast<size_t>(std::min<int>(len, static_cast<int>(sizeof(buf) - 1)))));
                 }
                 return (st.phase == UpdatePhase::Failed) ? 1 : 0;
             }

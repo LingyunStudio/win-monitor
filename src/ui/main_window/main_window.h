@@ -55,6 +55,9 @@ private:
     void RenderStartupView(float W, float viewTop, float viewBottom);
     void RenderStatusBar(float W, float barTop, float H);
     void RenderSettingsPage(float W, float topY, float bottomY);
+    void DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, bool drawShadow = false);
+    void DrawVerticalScrollbar();
+    void OpenSettingsPage(int category = -1, bool scrollToBottom = false);
 
     void DrawSparkline(
         const D2D1_RECT_F& rc,
@@ -200,9 +203,9 @@ private:
     int  settingsCategory_ = 0; // 0: 悬浮窗, 1: 显示与格式, 2: 常规
     float settingsScrollY_ = 0.0f;
     float settingsMaxScrollY_ = 0.0f;
+    bool scrollSettingsToBottom_ = false;
     bool draggingOpacitySlider_ = false;
     bool draggingWidthSlider_ = false;
-    int  hoveredSettingIdx_ = -1;
     ULONGLONG releasesCopiedTick_ = 0;
     D2D1_RECT_F rcSettingsPanel_{};
     D2D1_RECT_F rcSettingsClose_{};

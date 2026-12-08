@@ -117,7 +117,22 @@ void NtTelemetryCollector::InitNtApis() {
     }
 }
 
-void NtTelemetryCollector::TrimTransientMemory() {
+void NtTelemetryCollector::TrimTransientMemory(bool releaseProcessCaches) {
+    if (releaseProcessCaches) {
+        std::vector<uint8_t>().swap(spiBuffer_);
+        prevProcMap_.clear();
+        std::unordered_map<ProcInstanceKey, PrevProcCounters, ProcInstanceKeyHash>().swap(prevProcMap_);
+        std::unordered_map<ProcInstanceKey, PrevProcCounters, ProcInstanceKeyHash>().swap(nextProcMapScratch_);
+        std::unordered_map<ProcInstanceKey, ProcessStaticMeta, ProcInstanceKeyHash>().swap(staticMetaMap_);
+        std::unordered_map<std::wstring, std::wstring>().swap(exeDescCache_);
+        std::unordered_map<std::wstring, std::wstring>().swap(comGuidCache_);
+        std::unordered_map<uint32_t, std::wstring>().swap(servicePidMap_);
+        std::vector<CycleFallbackRef>().swap(subTickProcsScratch_);
+        hasPrevProcSample_ = false;
+        lastServiceRefreshMs_ = 0;
+        return;
+    }
+
     if (spiBuffer_.capacity() > 384 * 1024) {
         std::vector<uint8_t>(256 * 1024).swap(spiBuffer_);
     }
@@ -125,12 +140,32 @@ void NtTelemetryCollector::TrimTransientMemory() {
     lastServiceRefreshMs_ = 0;
     nextProcMapScratch_.clear();
     curNicScratch_.clear();
+    subTickProcsScratch_.clear();
     if (exeDescCache_.size() > 160) exeDescCache_.clear();
     if (comGuidCache_.size() > 64) comGuidCache_.clear();
 }
 
 uint64_t NtTelemetryCollector::QuerySelfPrivateWorkingSet() noexcept {
-    // Fast zero-allocation exact private working set query for self
+    // Prefer exact PrivateWorkingSetSize (Win10/11 Task Manager metric), fallback to PrivateUsage
+    struct LocalPmcEx2 {
+        DWORD  cb;
+        DWORD  PageFaultCount;
+        SIZE_T PeakWorkingSetSize;
+        SIZE_T WorkingSetSize;
+        SIZE_T QuotaPeakPagedPoolUsage;
+        SIZE_T QuotaPagedPoolUsage;
+        SIZE_T QuotaPeakNonPagedPoolUsage;
+        SIZE_T QuotaNonPagedPoolUsage;
+        SIZE_T PagefileUsage;
+        SIZE_T PeakPagefileUsage;
+        SIZE_T PrivateUsage;
+        SIZE_T PrivateWorkingSetSize;
+        ULONG64 SharedCommitUsage;
+    } pmc2{};
+    pmc2.cb = sizeof(pmc2);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc2), sizeof(pmc2))) {
+        return static_cast<uint64_t>(pmc2.PrivateWorkingSetSize > 0 ? pmc2.PrivateWorkingSetSize : pmc2.PrivateUsage);
+    }
     PROCESS_MEMORY_COUNTERS_EX pmc{};
     pmc.cb = sizeof(pmc);
     if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
@@ -245,7 +280,7 @@ void NtTelemetryCollector::SampleSystemCoreMetrics(double& outDtSec, uint64_t& o
 }
 
 void NtTelemetryCollector::CollectSystemOnly(SystemSnapshot& outSystem) {
-    outSystem = SystemSnapshot{};
+    outSystem.ResetValues();
     double dtSec = 0.0;
     uint64_t totalSysTimeDelta = 0;
     SampleSystemCoreMetrics(dtSec, totalSysTimeDelta, outSystem);
@@ -259,7 +294,7 @@ void NtTelemetryCollector::CollectSystemOnly(SystemSnapshot& outSystem) {
 
 void NtTelemetryCollector::Collect(std::vector<RawProcessSample>& outProcesses, SystemSnapshot& outSystem) {
     outProcesses.clear();
-    outSystem = SystemSnapshot{};
+    outSystem.ResetValues();
 
     double dtSec = 0.0;
     uint64_t totalSysTimeDelta = 0;
@@ -268,6 +303,10 @@ void NtTelemetryCollector::Collect(std::vector<RawProcessSample>& outProcesses, 
     if (!g_NtQuerySystemInformation) {
         hasPrevSample_ = true;
         return;
+    }
+
+    if (spiBuffer_.size() < 256 * 1024) {
+        spiBuffer_.resize(320 * 1024);
     }
 
     ULONG needed = 0;
@@ -298,11 +337,7 @@ void NtTelemetryCollector::Collect(std::vector<RawProcessSample>& outProcesses, 
     nextProcMapScratch_.clear();
 
     uint64_t totalCycleDeltaAll = 0;
-    struct CycleFallbackRef {
-        size_t index;
-        uint64_t cycleDelta;
-    };
-    std::vector<CycleFallbackRef> subTickProcs;
+    subTickProcsScratch_.clear();
     double totalProcIoRate = 0.0;
 
     uint32_t procCount = 0;
@@ -367,7 +402,7 @@ void NtTelemetryCollector::Collect(std::vector<RawProcessSample>& outProcesses, 
                                 static_cast<double>(dTime) * 100.0 / static_cast<double>(totalSysTimeDelta),
                                 0.0, 100.0);
                         } else if (dCycle > 0) {
-                            subTickProcs.push_back({ outProcesses.size(), dCycle });
+                            subTickProcsScratch_.push_back({ outProcesses.size(), dCycle });
                         }
                     }
                     if (dtSec > 0.001) {
@@ -407,7 +442,7 @@ void NtTelemetryCollector::Collect(std::vector<RawProcessSample>& outProcesses, 
     outSystem.totalHandles   = hndlCount;
 
     if (totalCycleDeltaAll > 0) {
-        for (const auto& st : subTickProcs) {
+        for (const auto& st : subTickProcsScratch_) {
             if (st.index < outProcesses.size()) {
                 outProcesses[st.index].cpuPercent = std::clamp(
                     static_cast<double>(st.cycleDelta) * 100.0 / static_cast<double>(totalCycleDeltaAll),

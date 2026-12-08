@@ -25,24 +25,7 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
     cols_.nameRight  = std::max(cols_.nameLeft + 200.0f, cols_.pidLeft);
 
     ClampScrollOffset();
-
-    if (!theme_.isDark) {
-        brush_->SetColor(ColorHex(0x0F172A, 0.04f));
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcContainer.left + 1.0f, rcContainer.top + 2.0f, rcContainer.right - 1.0f, rcContainer.bottom + 1.5f), 10.0f, 10.0f), brush_.Get());
-    }
-
-    brush_->SetColor(theme_.bgSurface);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get());
-
-    brush_->SetColor(theme_.bgElevated);
-    rt_->FillRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(padX, tableTop, W - padX, tableTop + hdrH + 6.0f), 10.0f, 10.0f),
-        brush_.Get());
-    brush_->SetColor(theme_.bgSurface);
-    rt_->FillRectangle(D2D1::RectF(padX, tableTop + hdrH, W - padX, tableTop + hdrH + 8.0f), brush_.Get());
-
-    brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawLine(D2D1::Point2F(padX, tableTop + hdrH), D2D1::Point2F(W - padX, tableTop + hdrH), brush_.Get(), 1.0f);
+    DrawTableCardShell(rcContainer, hdrH, true);
 
     auto drawColHdr = [&](float x0, float x1, const wchar_t* title, SortColumn col, bool sortable, DWRITE_TEXT_ALIGNMENT align) {
         if (!fmtColHeader_) return;
@@ -424,18 +407,7 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
     rt_->PopAxisAlignedClip();
 
     // Minimalist Floating Scrollbar
-    float trackH = rcScrollTrack_.bottom - rcScrollTrack_.top;
-    if (maxScrollY_ > 1.0f && trackH > 20.0f) {
-        float viewH = rcTableBody_.bottom - rcTableBody_.top;
-        float thumbH = std::clamp((viewH / (viewH + maxScrollY_)) * trackH, 28.0f, trackH);
-        float thumbY = rcScrollTrack_.top + (scrollY_ / maxScrollY_) * (trackH - thumbH);
-        rcScrollThumb_ = D2D1::RectF(rcScrollTrack_.left + 1.5f, thumbY, rcScrollTrack_.right - 1.5f, thumbY + thumbH);
-
-        brush_->SetColor(draggingScrollbar_ ? theme_.accent : theme_.borderStrong);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcScrollThumb_, 3.0f, 3.0f), brush_.Get());
-    } else {
-        rcScrollThumb_ = D2D1::RectF(0, 0, 0, 0);
-    }
+    DrawVerticalScrollbar();
 
     brush_->SetColor(theme_.borderSubtle);
     rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get(), 1.0f);

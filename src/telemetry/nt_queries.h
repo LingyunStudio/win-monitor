@@ -87,6 +87,27 @@ struct SystemSnapshot {
     uint64_t uptimeSeconds = 0;
 
     uint64_t selfPrivateWorkingSet = 0;
+
+    // Reset scalar fields while preserving vector/string capacities to eliminate per-tick heap churn
+    void ResetValues() noexcept {
+        totalCpuPercent = 0.0;
+        kernelCpuPercent = 0.0;
+        logicalCoreCount = 0;
+        perCoreCpuPercent.clear();
+        memTotalBytes = memUsedBytes = memAvailBytes = 0;
+        memUsagePercent = 0.0;
+        commitTotalBytes = commitLimitBytes = cachedBytes = pagedPoolBytes = nonPagedPoolBytes = 0;
+        diskReadBytesPerSec = diskWriteBytesPerSec = 0.0;
+        disks.clear();
+        netRecvBytesPerSec = netSendBytesPerSec = 0.0;
+        gpuAvailable = false;
+        gpuName.clear();
+        gpuUsagePercent = 0.0;
+        gpuVramUsedBytes = gpuVramTotalBytes = 0;
+        totalProcesses = totalThreads = totalHandles = 0;
+        uptimeSeconds = 0;
+        selfPrivateWorkingSet = 0;
+    }
 };
 
 // Task Manager "Services" tab item (lazy-loaded on demand)
@@ -137,8 +158,8 @@ public:
     // Ultra-lightweight system-only snapshot (skips process enumeration when main window hidden & 0 pinned apps)
     void CollectSystemOnly(SystemSnapshot& outSystem);
 
-    // Release temporary/oversized buffers when main window is hidden
-    void TrimTransientMemory();
+    // Release temporary/oversized buffers when main window is hidden (and process caches when not needed)
+    void TrimTransientMemory(bool releaseProcessCaches = false);
 
     // Looks up cached static metadata for (pid, createTime)
     const ProcessStaticMeta* GetStaticMeta(uint32_t pid, int64_t createTime) const noexcept;
@@ -243,6 +264,12 @@ private:
     };
     std::vector<GpuAdapterState> gpuAdapters_;
     bool gpuInitialized_ = false;
+
+    struct CycleFallbackRef {
+        size_t index;
+        uint64_t cycleDelta;
+    };
+    std::vector<CycleFallbackRef> subTickProcsScratch_;
 
     // Network per-interface LUID previous octets (reusable scratch map)
     struct NicCounters {
