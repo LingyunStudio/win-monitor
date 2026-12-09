@@ -90,6 +90,7 @@ private:
     void ShowStartupContextMenu(int screenX, int screenY, int appIdx);
     void ShowTrayContextMenu();
     void EnsureTrayIcon();
+    void RecreateTrayIconAfterExplorerRestart();
     void RemoveTrayIcon();
 
     // Settings Drawer Interaction

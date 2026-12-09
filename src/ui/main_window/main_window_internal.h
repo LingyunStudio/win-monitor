@@ -20,6 +20,12 @@ constexpr UINT     kWmUpdateExit    = WM_APP + 21;
 constexpr int      kHotkeyOverlay  = 0x7001;
 constexpr int      kHotkeyUnlock   = 0x7002;
 
+// Registered message broadcast by Explorer whenever the taskbar is (re)created.
+inline UINT TaskbarCreatedMessage() {
+    static const UINT msg = RegisterWindowMessageW(L"TaskbarCreated");
+    return msg;
+}
+
 constexpr float kGroupRowH = 36.0f;
 constexpr float kChildRowH = 29.0f;
 constexpr float kSecRowH   = 34.0f;

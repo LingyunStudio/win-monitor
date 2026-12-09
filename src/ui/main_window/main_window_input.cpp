@@ -49,6 +49,11 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return -1;
     };
 
+    if (msg == TaskbarCreatedMessage()) {
+        RecreateTrayIconAfterExplorerRestart();
+        return 0;
+    }
+
     switch (msg) {
     case WM_ERASEBKGND:
         return 1;

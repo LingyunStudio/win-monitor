@@ -122,6 +122,10 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
 
     if (!hwnd_) return false;
 
+    // Explorer broadcasts "TaskbarCreated" after it restarts (crash, update, driver reset).
+    // Allow it through UIPI in case we run elevated, so the tray icon can be re-registered.
+    ChangeWindowMessageFilterEx(hwnd_, TaskbarCreatedMessage(), MSGFLT_ALLOW, nullptr);
+
     ApplyWindowChromeAndTopmost();
 
     overlay_.Create(hInst, d2dFactory_.Get(), dwriteFactory_.Get());
@@ -248,6 +252,14 @@ void MainWindow::EnsureTrayIcon() {
     if (!nid_.hIcon) nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     wcsncpy_s(nid_.szTip, I18n::Tr(I18n::S::TrayTip), _TRUNCATE);
     trayAdded_ = (Shell_NotifyIconW(NIM_ADD, &nid_) == TRUE);
+}
+
+void MainWindow::RecreateTrayIconAfterExplorerRestart() {
+    // The old icon was wiped together with the previous Explorer instance.
+    // Only restore it if we had one before; otherwise keep the lazy-add behavior.
+    if (!trayAdded_) return;
+    trayAdded_ = false;
+    EnsureTrayIcon();
 }
 
 void MainWindow::RemoveTrayIcon() {
