@@ -61,16 +61,18 @@ void OverlayWindow::CreateTextFormats() {
     if (!dwriteFactory_) return;
     const wchar_t* locale = I18n::GetLocaleName();
     activeFontLangIdx_ = I18n::ActiveLangIndex();
+    activeFontScale_   = std::clamp<uint8_t>(settings_.overlayFontScale, 85, 120);
+    const float fs = static_cast<float>(activeFontScale_) / 100.0f;
 
     auto makeFmt = [&](const wchar_t* font, DWRITE_FONT_WEIGHT weight, float sz, ComPtr<IDWriteTextFormat>& out) {
         out.Reset();
         dwriteFactory_->CreateTextFormat(
             font, nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-            sz, locale, out.GetAddressOf());
+            sz * fs, locale, out.GetAddressOf());
         if (!out) {
             dwriteFactory_->CreateTextFormat(
                 L"Microsoft YaHei UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                sz, locale, out.GetAddressOf());
+                sz * fs, locale, out.GetAddressOf());
         }
         if (out) {
             out->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -144,11 +146,21 @@ void OverlayWindow::ShowPhysically() {
 void OverlayWindow::Hide() {
     if (!hwnd_) return;
     HideOverlayTooltip();
+    if (tipHwnd_) {
+        DestroyWindow(tipHwnd_);
+        tipHwnd_ = nullptr;
+    }
     userVisible_ = false;
     fullscreenSuppressed_ = false;
     fullscreenOverrideWnd_ = nullptr;
+    resizeEdge_ = ResizeEdge::None;
+    mouseInside_ = false;
+    hoverBtn_ = -1;
+    hoverRemoveRow_ = -1;
     ShowWindow(hwnd_, SW_HIDE);
     DiscardDeviceResources();
+    items_.clear();
+    items_.shrink_to_fit();
     UpdateFullscreenWatch();
     if (onStateChanged) onStateChanged();
 }
@@ -200,6 +212,11 @@ void OverlayWindow::CheckFullscreenState() {
     }
     const bool shouldHide = (fs != nullptr && fs != fullscreenOverrideWnd_);
     if (shouldHide && !fullscreenSuppressed_) {
+        HideOverlayTooltip();
+        if (tipHwnd_) {
+            DestroyWindow(tipHwnd_);
+            tipHwnd_ = nullptr;
+        }
         fullscreenSuppressed_ = true;
         ShowWindow(hwnd_, SW_HIDE);
         DiscardDeviceResources();
@@ -270,7 +287,8 @@ void OverlayWindow::SetTheme(const ThemePalette& palette) {
 void OverlayWindow::ApplySettings(const AppSettings& settings) {
     const bool firstPosRestore = (settings_.overlayPosX == INT32_MIN && settings.overlayPosX != INT32_MIN);
     settings_ = settings;
-    if (I18n::ActiveLangIndex() != activeFontLangIdx_) {
+    const uint8_t targetFontScale = std::clamp<uint8_t>(settings_.overlayFontScale, 85, 120);
+    if (I18n::ActiveLangIndex() != activeFontLangIdx_ || targetFontScale != activeFontScale_) {
         CreateTextFormats();
         if (hwnd_) SetWindowTextW(hwnd_, I18n::Tr(I18n::S::OvWindowTitle));
     }
@@ -317,8 +335,20 @@ uint8_t OverlayWindow::WidthScaleFromTargetDipWidth(float targetDipW) const noex
         }
         return bestScale;
     }
-    const float baseW = (settings_.overlayLayout == OverlayLayout::MiniCard) ? kMiniWidthDip : kStandardWidthDip;
-    int s = static_cast<int>(std::round((targetDipW / baseW) * 100.0f));
+    if (settings_.overlayLayout == OverlayLayout::MiniCard) {
+        uint8_t bestScale = settings_.overlayWidthScale;
+        float bestDiff = 1e9f;
+        for (int s = 70; s <= 140; ++s) {
+            MiniTileSpec sp = BuildMiniTileSpec(settings_, showPinned, static_cast<uint8_t>(s));
+            float d = std::abs(sp.totalW - targetDipW);
+            if (d < bestDiff) {
+                bestDiff = d;
+                bestScale = static_cast<uint8_t>(s);
+            }
+        }
+        return bestScale;
+    }
+    int s = static_cast<int>(std::round((targetDipW / kStandardWidthDip) * 100.0f));
     return static_cast<uint8_t>(std::clamp(s, 70, 140));
 }
 
@@ -339,71 +369,53 @@ void OverlayWindow::ComputeDesiredDipSize(float& outW, float& outH) const noexce
     }
 
     if (settings_.overlayLayout == OverlayLayout::MiniCard) {
-        const float wScale = std::clamp(static_cast<float>(settings_.overlayWidthScale) / 100.0f, 0.70f, 1.40f);
-        outW = std::clamp(std::round(kMiniWidthDip * wScale), 118.0f, 224.0f);
-
-        const bool showCpu = settings_.ovShowCpu ||
-            (!settings_.ovShowMem && !settings_.ovShowGpu && !settings_.ovShowNet && !settings_.ovShowDisk);
+        MiniTileSpec sp = BuildMiniTileSpec(settings_, showPinned, settings_.overlayWidthScale);
+        outW = sp.totalW;
         const bool showMiniBar = (!clickThrough_ && mouseInside_);
-        float h = showMiniBar ? 37.0f : 14.0f; // Reserve 23px non-overlapping top strip on hover + top/bottom padding
-        bool hasPrev = false;
-        if (showCpu) {
-            h += 26.0f;
-            hasPrev = true;
-        }
-        if (settings_.ovShowMem) {
-            if (hasPrev) h += 3.0f;
-            h += 26.0f;
-            hasPrev = true;
-        }
-        if (settings_.ovShowGpu) {
-            if (hasPrev) h += 3.0f;
-            h += 26.0f;
-            hasPrev = true;
-        }
-        if (settings_.ovShowNet) {
-            if (hasPrev) h += 7.0f;
-            h += 36.0f;
-            hasPrev = true;
-        }
-        if (settings_.ovShowDisk) {
-            if (hasPrev) h += 7.0f;
-            h += 34.0f;
-            hasPrev = true;
-        }
+        float h = (showMiniBar ? kMiniHoverBarH : 0.0f) + kMiniTileH;
         if (showPinned) {
             int visCount = std::min<int>(static_cast<int>(items_.size()), 5);
-            if (hasPrev) h += 7.0f;
-            h += static_cast<float>(visCount) * 24.0f;
+            h += 3.0f + static_cast<float>(visCount) * 22.0f + 3.0f;
         }
-        outH = std::max(40.0f, h);
+        outH = std::max(kMiniTileH, h);
         return;
     }
 
     const float wScale = std::clamp(static_cast<float>(settings_.overlayWidthScale) / 100.0f, 0.70f, 1.40f);
-    outW = std::clamp(std::round(kStandardWidthDip * wScale), 216.0f, 440.0f);
+    outW = std::clamp(std::round(kStandardWidthDip * wScale), 176.0f, 336.0f);
 
-    const bool showHeader = !settings_.overlayAutoHideHeader || mouseInside_ || clickThrough_;
-    float h = showHeader ? kHeaderHeightDip : 6.0f;
+    const bool showHeader = !clickThrough_ && (!settings_.overlayAutoHideHeader || mouseInside_);
+    float h = showHeader ? (kHeaderHeightDip + 4.0f) : 6.0f;
 
-    const bool anyGauge = settings_.ovShowCpu || settings_.ovShowMem || (!settings_.ovShowNet && !settings_.ovShowDisk && !settings_.ovShowGpu);
-    float cardH = 0.0f;
-    if (anyGauge) cardH += kGaugeRowH;
-    if (settings_.ovShowGpu)  cardH += kGpuRowH;
-    if (settings_.ovShowNet)  cardH += kNetRowH;
-    if (settings_.ovShowDisk) cardH += kDiskRowH;
-    if (cardH > 0.0f) {
-        h += cardH + 6.0f;
+    const bool anyGauge = settings_.ovShowCpu || settings_.ovShowMem || settings_.ovShowGpu ||
+                          (!settings_.ovShowNet && !settings_.ovShowDisk);
+    bool hasRow = false;
+    if (anyGauge) {
+        h += kGaugeRowH;
+        hasRow = true;
+    }
+    if (settings_.ovShowNet) {
+        if (hasRow) h += 4.0f;
+        h += kNetRowH;
+        hasRow = true;
+    }
+    if (settings_.ovShowDisk) {
+        if (hasRow) h += 3.0f;
+        h += kDiskRowH;
+        hasRow = true;
+    }
+    if (hasRow) {
+        h += 6.0f; // bottom pad
     }
 
     if (showPinned) {
         int visCount = std::min<int>(static_cast<int>(items_.size()), kMaxVisibleRows);
-        h += kWatchHdrHeightDip + static_cast<float>(visCount) * kRowHeightDip + 6.0f;
+        h += 2.0f + kWatchHdrHeightDip + static_cast<float>(visCount) * kRowHeightDip + 4.0f;
         if (items_.size() >= 2) {
-            h += kFooterHeightDip + 4.0f;
+            h += kFooterHeightDip + 2.0f;
         }
     }
-    outH = std::max(44.0f, h);
+    outH = std::max(40.0f, h);
 }
 
 void OverlayWindow::UpdateWindowSizeToFit() {
@@ -578,10 +590,10 @@ void OverlayWindow::ShowContextMenu(int screenX, int screenY) {
 
     bool changed = false;
     switch (cmd) {
-    case OV_CMD_STYLE_DARK_GLASS:   settings_.overlayStyle = OverlayStyle::DarkTranslucent;  changed = true; break;
-    case OV_CMD_STYLE_ULTRA_CLEAR:  settings_.overlayStyle = OverlayStyle::UltraClearDark;   changed = true; break;
-    case OV_CMD_STYLE_FOLLOW_THEME: settings_.overlayStyle = OverlayStyle::FollowTheme;      changed = true; break;
-    case OV_CMD_STYLE_LIGHT_GLASS:  settings_.overlayStyle = OverlayStyle::LightTranslucent; changed = true; break;
+    case OV_CMD_STYLE_DARK_GLASS:   settings_.overlayStyle = OverlayStyle::DarkTranslucent;  settings_.overlayUseCustomBg = false; changed = true; break;
+    case OV_CMD_STYLE_ULTRA_CLEAR:  settings_.overlayStyle = OverlayStyle::UltraClearDark;   settings_.overlayUseCustomBg = false; changed = true; break;
+    case OV_CMD_STYLE_FOLLOW_THEME: settings_.overlayStyle = OverlayStyle::FollowTheme;      settings_.overlayUseCustomBg = false; changed = true; break;
+    case OV_CMD_STYLE_LIGHT_GLASS:  settings_.overlayStyle = OverlayStyle::LightTranslucent; settings_.overlayUseCustomBg = false; changed = true; break;
     case OV_CMD_LAYOUT_STANDARD:    settings_.overlayLayout = OverlayLayout::StandardCard;   changed = true; break;
     case OV_CMD_LAYOUT_COMPACT_BAR: settings_.overlayLayout = OverlayLayout::CompactBar;     changed = true; break;
     case OV_CMD_LAYOUT_MINI_CARD:   settings_.overlayLayout = OverlayLayout::MiniCard;       changed = true; break;
@@ -765,14 +777,22 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_DPICHANGED: {
         DiscardDeviceResources();
         const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
-        if (suggested) {
-            SetWindowPos(hwnd_, HWND_TOPMOST,
-                         suggested->left, suggested->top,
-                         suggested->right - suggested->left,
-                         suggested->bottom - suggested->top,
-                         SWP_NOACTIVATE | SWP_NOZORDER);
+        const UINT newDpi = HIWORD(wParam) ? HIWORD(wParam) : GetDpiForWindow(hwnd_);
+        const float scale = static_cast<float>(newDpi) / 96.0f;
+        float dipW = 0.0f, dipH = 0.0f;
+        ComputeDesiredDipSize(dipW, dipH);
+        int w = static_cast<int>(dipW * scale + 0.5f);
+        int h = static_cast<int>(dipH * scale + 0.5f);
+        int x = suggested ? suggested->left : 0;
+        int y = suggested ? suggested->top : 0;
+        if (!suggested) {
+            RECT rc{};
+            GetWindowRect(hwnd_, &rc);
+            x = rc.left;
+            y = rc.top;
         }
-        UpdateWindowSizeToFit();
+        ClampPositionToMonitor(x, y, w, h);
+        SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         Render();
         return 0;
     }
@@ -936,6 +956,7 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         if (hit(rcBtnStyle_)) {
             settings_.overlayStyle = static_cast<OverlayStyle>((static_cast<uint8_t>(settings_.overlayStyle) + 1) % 4);
+            settings_.overlayUseCustomBg = false;
             Render();
             if (onSettingsChangedByOverlay) onSettingsChangedByOverlay(settings_);
             return 0;

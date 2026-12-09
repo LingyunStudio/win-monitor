@@ -121,19 +121,39 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     settingsOpen_ = false;
     renderMainTo(L"main_light.bmp");
 
-    // 2. Native Fluent Settings Page (Category 0: Overlay with Live Preview)
+    // 2. Native Fluent Settings Pages (4 Categories)
     settingsOpen_ = true;
-    settingsCategory_ = 0;
+    settingsCategory_ = 0; // Appearance & Themes
+    renderMainTo(L"main_light_settings_theme.bmp");
+
+    // 2a. Category 1: Overlay with Live Preview
+    settingsCategory_ = 1;
     renderMainTo(L"main_light_settings.bmp");
 
-    // 2a. Native Fluent Settings Page (Category 1: Display & Format with 5-pick-4 Metric Selector)
-    settingsCategory_ = 1;
+    // 2b. Category 2: Monitor & Table
+    settingsCategory_ = 2;
     renderMainTo(L"main_light_settings_display.bmp");
 
-    // 2b. Native Fluent Settings Page (Category 2: General)
-    settingsCategory_ = 2;
+    // 2c. Category 3: General & Update
+    settingsCategory_ = 3;
     renderMainTo(L"main_light_settings_gen.bmp");
+
+    // 2d. Midnight Navy + Violet Accent Theme Preview
+    settings_.themePreset = AppThemePreset::MidnightNavy;
+    settings_.isDarkTheme = true;
+    settings_.accentPreset = AccentColorPreset::Violet;
+    theme_ = ThemePalette::Resolve(settings_);
+    settingsCategory_ = 0;
+    renderMainTo(L"main_midnight_settings_theme.bmp");
     settingsOpen_ = false;
+    activeTab_ = MainTab::Processes;
+    renderMainTo(L"main_midnight_procs.bmp");
+
+    // Restore default Porcelain Light for remaining renders
+    settings_.themePreset = AppThemePreset::PorcelainLight;
+    settings_.isDarkTheme = false;
+    settings_.accentPreset = AccentColorPreset::Auto;
+    theme_ = ThemePalette::Resolve(settings_);
     settingsCategory_ = 0;
 
     // 3. Light Mode Performance View (with GPU enabled in slot 4 + multi-drive breakdown!)
@@ -161,7 +181,7 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     I18n::SetLanguage(AppLanguage::EnUS);
     settings_.language = AppLanguage::EnUS;
     settingsOpen_ = true;
-    settingsCategory_ = 1;
+    settingsCategory_ = 2;
     renderMainTo(L"main_en_settings_display.bmp");
     settingsOpen_ = false;
     activeTab_ = MainTab::Processes;

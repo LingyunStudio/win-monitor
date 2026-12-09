@@ -103,6 +103,7 @@ private:
     bool tipDark_ = true;
     int tipPendingBtn_ = -1;
     uint8_t activeFontLangIdx_ = 0xFF;
+    uint8_t activeFontScale_ = 0;
     ID2D1Factory* d2dFactory_ = nullptr;
     IDWriteFactory* dwriteFactory_ = nullptr;
 

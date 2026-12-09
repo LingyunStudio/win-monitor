@@ -311,7 +311,8 @@ inline void DrawToggleSwitch(
     if (on) {
         brush->SetColor(theme.accent);
         rt->FillRoundedRectangle(D2D1::RoundedRect(rc, r, r), brush);
-        brush->SetColor(theme.isDark ? ColorHex(0x111317) : ColorHex(0xFFFFFF));
+        float lum = 0.299f * theme.accent.r + 0.587f * theme.accent.g + 0.114f * theme.accent.b;
+        brush->SetColor(lum > 0.58f ? ColorHex(0x111317) : ColorHex(0xFFFFFF));
         float kr = r - 3.6f;
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rc.right - r, rc.top + r), kr, kr), brush);
     } else {

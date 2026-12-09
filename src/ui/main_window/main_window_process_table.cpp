@@ -150,11 +150,13 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
     }
 
     const auto& groups = grouper_.GetFullGroups();
+    const float gH = GroupRowH();
+    const float cH = ChildRowH();
     float curY = rcTableBody_.top - scrollY_;
 
     for (size_t i = 0; i < flatRows_.size(); ++i) {
         const FlatTableRow& row = flatRows_[i];
-        const float rowH = (row.isGroupHeader || row.isFlatDetail) ? kGroupRowH : kChildRowH;
+        const float rowH = (row.isGroupHeader || row.isFlatDetail) ? gH : cH;
         const float nextY = curY + rowH;
 
         if (nextY < rcTableBody_.top) { curY = nextY; continue; }

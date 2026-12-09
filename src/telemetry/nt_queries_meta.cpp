@@ -396,12 +396,21 @@ void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, 
                             }
                         }
 
-                        // Compact command line (max 180 chars) to keep Private Working Set minimal
-                        if (fullCmd.size() <= 180) {
-                            meta.commandLine.assign(fullCmd);
-                        } else {
-                            meta.commandLine.assign(fullCmd.substr(0, 177));
-                            meta.commandLine += L"...";
+                        // Store command line only when it adds arguments beyond fullPath (saves heap across 300+ procs)
+                        std::wstring_view trimmedCmd = fullCmd;
+                        while (!trimmedCmd.empty() && (trimmedCmd.front() == L' ' || trimmedCmd.front() == L'\t')) trimmedCmd.remove_prefix(1);
+                        while (!trimmedCmd.empty() && (trimmedCmd.back() == L' ' || trimmedCmd.back() == L'\t')) trimmedCmd.remove_suffix(1);
+                        std::wstring_view unquoted = trimmedCmd;
+                        if (unquoted.size() >= 2 && unquoted.front() == L'"' && unquoted.back() == L'"') {
+                            unquoted = unquoted.substr(1, unquoted.size() - 2);
+                        }
+                        if (!unquoted.empty() && !EqualsIgnoreCase(unquoted, meta.fullPath)) {
+                            if (trimmedCmd.size() <= 128) {
+                                meta.commandLine.assign(trimmedCmd);
+                            } else {
+                                meta.commandLine.assign(trimmedCmd.substr(0, 125));
+                                meta.commandLine += L"...";
+                            }
                         }
                     }
                 }

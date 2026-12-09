@@ -112,16 +112,31 @@ ID2D1Bitmap* IconBitmapCache::GetOrLoadIcon(
     }
     auto it = cache_.find(lookupKeyScratch_);
     if (it != cache_.end()) {
+        it->second.lastUse = ++useCounter_;
         return it->second.bitmap.Get();
     }
 
-    // Tight bounded cache so D2D bitmap surfaces NEVER bloat RAM
+    // Evict only the oldest ~30% of entries instead of nuking the entire cache (prevents scroll thrashing!)
     if (cache_.size() >= maxEntries_) {
-        cache_.clear();
+        const size_t evictCount = std::max<size_t>(1, maxEntries_ / 3);
+        uint32_t threshold = (useCounter_ > evictCount) ? (useCounter_ - static_cast<uint32_t>(cache_.size() - evictCount)) : 0;
+        size_t removed = 0;
+        for (auto eit = cache_.begin(); eit != cache_.end() && removed < evictCount;) {
+            if (eit->second.lastUse <= threshold) {
+                eit = cache_.erase(eit);
+                ++removed;
+            } else {
+                ++eit;
+            }
+        }
+        if (cache_.size() >= maxEntries_) {
+            cache_.clear();
+        }
     }
 
     CachedIcon entry{};
     entry.attempted = true;
+    entry.lastUse = ++useCounter_;
 
     if (ExtractIconPixelsBGRA(fullExePath, iconPx, scratchPixels_)) {
         D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(

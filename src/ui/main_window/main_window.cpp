@@ -92,7 +92,7 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
     for (MetricKind mk : settings_.dashboardMetrics) {
         metricEditMask_ |= static_cast<uint8_t>(1u << static_cast<uint8_t>(mk));
     }
-    theme_ = settings_.isDarkTheme ? ThemePalette::Dark() : ThemePalette::Light();
+    theme_ = ThemePalette::Resolve(settings_);
 
     if (!InitDirect2D()) return false;
 
@@ -156,7 +156,7 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
     };
     overlay_.onRequestOpenSettings = [this]() {
         RestoreFromTray();
-        OpenSettingsPage(0, false);
+        OpenSettingsPage(1, false);
     };
     overlay_.onRequestRemoveWatch = [this](const std::wstring& groupKey) {
         grouper_.RemoveWatchGroup(groupKey);
@@ -166,11 +166,12 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
         InvalidateRect(hwnd_, nullptr, FALSE);
     };
     overlay_.onSettingsChangedByOverlay = [this](const AppSettings& updated) {
-        settings_.overlayStyle      = updated.overlayStyle;
-        settings_.overlayLayout     = updated.overlayLayout;
-        settings_.overlayWidthScale = updated.overlayWidthScale;
-        settings_.overlayPosX       = updated.overlayPosX;
-        settings_.overlayPosY       = updated.overlayPosY;
+        settings_.overlayStyle       = updated.overlayStyle;
+        settings_.overlayUseCustomBg = updated.overlayUseCustomBg;
+        settings_.overlayLayout      = updated.overlayLayout;
+        settings_.overlayWidthScale  = updated.overlayWidthScale;
+        settings_.overlayPosX        = updated.overlayPosX;
+        settings_.overlayPosY        = updated.overlayPosY;
         SaveAppSettings(settings_);
         if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
     };
@@ -227,7 +228,10 @@ void MainWindow::ApplyWindowChromeAndTopmost() {
     DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     DWORD corner = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
-    COLORREF capCol = theme_.isDark ? RGB(24, 26, 30) : RGB(243, 243, 245);
+    COLORREF capCol = RGB(
+        static_cast<BYTE>(std::clamp(theme_.bgWindow.r * 255.0f + 0.5f, 0.0f, 255.0f)),
+        static_cast<BYTE>(std::clamp(theme_.bgWindow.g * 255.0f + 0.5f, 0.0f, 255.0f)),
+        static_cast<BYTE>(std::clamp(theme_.bgWindow.b * 255.0f + 0.5f, 0.0f, 255.0f)));
     DwmSetWindowAttribute(hwnd_, DWMWA_CAPTION_COLOR, &capCol, sizeof(capCol));
 
     SetWindowPos(hwnd_, settings_.mainAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
@@ -239,13 +243,12 @@ void MainWindow::ApplySettingsToAll(bool persist) {
     if (I18n::ActiveLangIndex() != activeFontLangIdx_) {
         CreateTextFormats();
     }
-    theme_ = settings_.isDarkTheme ? ThemePalette::Dark() : ThemePalette::Light();
+    theme_ = ThemePalette::Resolve(settings_);
     ApplyWindowChromeAndTopmost();
     overlay_.SetTheme(theme_);
     overlay_.ApplySettings(settings_);
     if (trayAdded_) {
-        wcsncpy_s(nid_.szTip, I18n::Tr(I18n::S::TrayTip), _TRUNCATE);
-        Shell_NotifyIconW(NIM_MODIFY, &nid_);
+        UpdateTrayTooltip(true);
     }
 
     if (hwnd_) {
@@ -264,8 +267,52 @@ void MainWindow::ApplySettingsToAll(bool persist) {
     }
 }
 
+std::wstring MainWindow::FormatTrayTooltip() const {
+    std::wstring cpuStr = FormatPercent(sysSnap_.totalCpuPercent, settings_.showDecimals);
+    std::wstring memPct = FormatPercent(sysSnap_.memUsagePercent, settings_.showDecimals);
+    std::wstring dnStr  = FormatCompactRate(sysSnap_.netRecvBytesPerSec, settings_.netUnitMode);
+    std::wstring upStr  = FormatCompactRate(sysSnap_.netSendBytesPerSec, settings_.netUnitMode);
+
+    wchar_t buf[128]{};
+    if (sysSnap_.memTotalBytes > 0) {
+        double usedGb  = static_cast<double>(sysSnap_.memUsedBytes)  / (1024.0 * 1024.0 * 1024.0);
+        double totalGb = static_cast<double>(sysSnap_.memTotalBytes) / (1024.0 * 1024.0 * 1024.0);
+        std::swprintf(buf, 128,
+                      L"WinMonitor\nCPU: %s\n%s: %s (%.1f/%.1f GB)\n↓ %s: %s\n↑ %s: %s",
+                      cpuStr.c_str(),
+                      I18n::Tr(I18n::S::OvMemShort), memPct.c_str(), usedGb, totalGb,
+                      I18n::Tr(I18n::S::OvDown), dnStr.c_str(),
+                      I18n::Tr(I18n::S::OvUp), upStr.c_str());
+    } else {
+        std::swprintf(buf, 128,
+                      L"WinMonitor\nCPU: %s\n%s: %s\n↓ %s: %s\n↑ %s: %s",
+                      cpuStr.c_str(),
+                      I18n::Tr(I18n::S::OvMemShort), memPct.c_str(),
+                      I18n::Tr(I18n::S::OvDown), dnStr.c_str(),
+                      I18n::Tr(I18n::S::OvUp), upStr.c_str());
+    }
+    return buf;
+}
+
+void MainWindow::UpdateTrayTooltip(bool force) {
+    if (!hwnd_ || !trayAdded_) return;
+    std::wstring tip = FormatTrayTooltip();
+    if (!force && tip == lastTrayTip_) return;
+    lastTrayTip_ = tip;
+
+    wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
+    NOTIFYICONDATAW mod{};
+    mod.cbSize = sizeof(mod);
+    mod.hWnd   = hwnd_;
+    mod.uID    = nid_.uID;
+    mod.uFlags = NIF_TIP;
+    wcsncpy_s(mod.szTip, tip.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &mod);
+}
+
 void MainWindow::EnsureTrayIcon() {
     if (!hwnd_ || trayAdded_) return;
+    std::wstring tip = FormatTrayTooltip();
     nid_.cbSize           = sizeof(nid_);
     nid_.hWnd             = hwnd_;
     nid_.uID              = 1;
@@ -273,8 +320,9 @@ void MainWindow::EnsureTrayIcon() {
     nid_.uCallbackMessage = kWmTrayIcon;
     nid_.hIcon            = LoadIconW(hInst_, MAKEINTRESOURCEW(IDI_APP_ICON));
     if (!nid_.hIcon) nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcsncpy_s(nid_.szTip, I18n::Tr(I18n::S::TrayTip), _TRUNCATE);
+    wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
     trayAdded_ = (Shell_NotifyIconW(NIM_ADD, &nid_) == TRUE);
+    if (trayAdded_) lastTrayTip_ = std::move(tip);
 }
 
 void MainWindow::RecreateTrayIconAfterExplorerRestart() {
@@ -282,7 +330,13 @@ void MainWindow::RecreateTrayIconAfterExplorerRestart() {
     // Only restore it if we had one before; otherwise keep the lazy-add behavior.
     if (!trayAdded_) return;
     trayAdded_ = false;
+    trayRetryCount_ = 0;
     EnsureTrayIcon();
+    if (!trayAdded_ && hwnd_) {
+        // Explorer's notification area may still be initializing; retry up to 5 times
+        trayRetryCount_ = 1;
+        SetTimer(hwnd_, kTimerTrayRetry, 1200, nullptr);
+    }
 }
 
 void MainWindow::RemoveTrayIcon() {
@@ -306,7 +360,7 @@ void MainWindow::RestoreFromTray() {
 
 void MainWindow::OpenSettingsPage(int category, bool scrollToBottom) {
     settingsOpen_ = true;
-    if (category >= 0 && category <= 2) {
+    if (category >= 0 && category <= 3) {
         settingsCategory_ = category;
     }
     settingsScrollY_ = 0.0f;
@@ -568,6 +622,10 @@ void MainWindow::RefreshTelemetry() {
         // Ultra-low-RAM & ultra-low-CPU background path when minimized to tray with overlay!
         collector_.CollectSystemOnly(sysSnap_);
     }
+    lastSysSampleTick_ = GetTickCount64();
+    if (trayAdded_) {
+        UpdateTrayTooltip();
+    }
 
     const float diskR = static_cast<float>(sysSnap_.diskReadBytesPerSec / (1024.0 * 1024.0));
     const float diskW = static_cast<float>(sysSnap_.diskWriteBytesPerSec / (1024.0 * 1024.0));
@@ -589,7 +647,7 @@ void MainWindow::RefreshTelemetry() {
         RebuildRowsOnly();
     }
 
-    if (overlayVisible || (mainVisible && settingsOpen_ && settingsCategory_ == 0)) {
+    if (overlayVisible || (mainVisible && settingsOpen_ && settingsCategory_ == 1)) {
         if (overlayNeedsProcs || (mainVisible && settingsOpen_ && settings_.ovShowPinned && grouper_.GetWatchedCount() > 0)) {
             grouper_.CollectWatchedSnapshots(watchedSnapshots_);
         } else {
@@ -608,7 +666,17 @@ void MainWindow::RefreshTelemetry() {
         OptimizeProcessHeaps();
         EmptyWorkingSet(GetCurrentProcess());
     } else if (tickCounter_ % 25 == 0) {
-        OptimizeProcessHeaps();
+        if (rawProcs_.capacity() > rawProcs_.size() * 2 + 128) rawProcs_.shrink_to_fit();
+        if (flatRows_.capacity() > flatRows_.size() * 2 + 128) flatRows_.shrink_to_fit();
+        if (watchedSnapshots_.empty() && watchedSnapshots_.capacity() > 8) watchedSnapshots_.shrink_to_fit();
+        if (!mainVisible && overlayVisible) {
+            collector_.TrimTransientMemory(!overlayNeedsProcs);
+            if (!overlayNeedsProcs) grouper_.TrimTransientMemory();
+            OptimizeProcessHeaps();
+            EmptyWorkingSet(GetCurrentProcess());
+        } else {
+            OptimizeProcessHeaps();
+        }
     }
 
     if (mainVisible) {
@@ -676,14 +744,17 @@ void MainWindow::RebuildRowsOnly() {
 
 void MainWindow::ClampScrollOffset() {
     float contentH = 0.0f;
+    const float gH = GroupRowH();
+    const float cH = ChildRowH();
+    const float sH = SecRowH();
     if (activeTab_ == MainTab::Processes) {
         for (const auto& r : flatRows_) {
-            contentH += (r.isGroupHeader || r.isFlatDetail) ? kGroupRowH : kChildRowH;
+            contentH += (r.isGroupHeader || r.isFlatDetail) ? gH : cH;
         }
     } else if (activeTab_ == MainTab::Services) {
-        contentH = static_cast<float>(filteredServiceIndices_.size()) * kSecRowH;
+        contentH = static_cast<float>(filteredServiceIndices_.size()) * sH;
     } else if (activeTab_ == MainTab::Startup) {
-        contentH = static_cast<float>(filteredStartupIndices_.size()) * kSecRowH;
+        contentH = static_cast<float>(filteredStartupIndices_.size()) * sH;
     }
     float viewH = std::max(0.0f, rcTableBody_.bottom - rcTableBody_.top);
     maxScrollY_ = std::max(0.0f, contentH - viewH);
@@ -695,20 +766,23 @@ void MainWindow::EnsureSelectedRowVisible() {
     float viewH = std::max(0.0f, rcTableBody_.bottom - rcTableBody_.top);
     if (viewH <= 0.0f) return;
 
+    const float gH = GroupRowH();
+    const float cH = ChildRowH();
+    const float sH = SecRowH();
     float rowTop = 0.0f;
-    float rowH = kSecRowH;
+    float rowH = sH;
     if (activeTab_ == MainTab::Processes) {
         if (static_cast<size_t>(selectedRow_) >= flatRows_.size()) return;
         for (int i = 0; i < selectedRow_; ++i) {
-            rowTop += (flatRows_[i].isGroupHeader || flatRows_[i].isFlatDetail) ? kGroupRowH : kChildRowH;
+            rowTop += (flatRows_[i].isGroupHeader || flatRows_[i].isFlatDetail) ? gH : cH;
         }
-        rowH = (flatRows_[selectedRow_].isGroupHeader || flatRows_[selectedRow_].isFlatDetail) ? kGroupRowH : kChildRowH;
+        rowH = (flatRows_[selectedRow_].isGroupHeader || flatRows_[selectedRow_].isFlatDetail) ? gH : cH;
     } else if (activeTab_ == MainTab::Services) {
         if (static_cast<size_t>(selectedRow_) >= filteredServiceIndices_.size()) return;
-        rowTop = static_cast<float>(selectedRow_) * kSecRowH;
+        rowTop = static_cast<float>(selectedRow_) * sH;
     } else if (activeTab_ == MainTab::Startup) {
         if (static_cast<size_t>(selectedRow_) >= filteredStartupIndices_.size()) return;
-        rowTop = static_cast<float>(selectedRow_) * kSecRowH;
+        rowTop = static_cast<float>(selectedRow_) * sH;
     } else {
         return;
     }

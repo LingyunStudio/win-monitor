@@ -370,6 +370,36 @@ enum class S : uint16_t {
     TrayLockOv,
     OvScrollMoreFmt,
 
+    // Rich Themes & Deep Customization
+    SetCatTheme,
+    ThemePresetPorcelain,
+    ThemePresetWarmPaper,
+    ThemePresetMistBlue,
+    ThemePresetObsidian,
+    ThemePresetMidnight,
+    ThemePresetOled,
+    SetGrpThemePresets,
+    SetThemeAccent,
+    SetThemeAccentSub,
+    AccentAuto,
+    AccentCustomPick,
+    SetOvColorScheme,
+    OvSchemeClassic,
+    OvSchemeNordic,
+    OvSchemeNeon,
+    OvSchemeMono,
+    SetOvCornerRadius,
+    SetOvFontScale,
+    SetOvShowBorder,
+    SetOvCustomBg,
+    SetOvCustomBgSub,
+    SetOvCustomBgPick,
+    SetOvCustomBgReset,
+    SetGrpOvBehavior,
+    SetTableDensity,
+    DensityStandard,
+    DensityCompact,
+
     Count
 };
 

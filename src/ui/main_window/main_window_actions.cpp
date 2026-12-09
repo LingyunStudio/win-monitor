@@ -3,7 +3,13 @@
 using namespace MwInternal;
 
 void MainWindow::ToggleTheme() {
-    settings_.isDarkTheme = !settings_.isDarkTheme;
+    if (theme_.isDark) {
+        settings_.themePreset = AppThemePreset::PorcelainLight;
+        settings_.isDarkTheme = false;
+    } else {
+        settings_.themePreset = AppThemePreset::ObsidianDark;
+        settings_.isDarkTheme = true;
+    }
     ApplySettingsToAll(true);
 }
 
@@ -152,12 +158,13 @@ void MainWindow::CopySelectedRowInfo() {
     } else if (row.memberIndex < grp.members.size()) {
         const auto& m = grp.members[row.memberIndex];
         std::wstring roleStr = I18n::LocalizeRole(m.RoleLabel());
+        std::wstring_view cmdLine = m.CommandLine().empty() ? m.FullPath() : m.CommandLine();
         info = std::wstring(I18n::Tr(I18n::S::CopyProcess)) + m.imageName + L" (PID " + std::to_wstring(m.pid) + L")" +
                L"\r\n" + I18n::Tr(I18n::S::CopyRole) + roleStr +
                L"\r\nCPU: " + FormatPercent(m.cpuPercent) +
                L"\r\n" + I18n::Tr(I18n::S::CopyPrivWs) + FormatBytesMemory(m.privateWorkingSet) +
                L"\r\n" + I18n::Tr(I18n::S::CopyPath) + std::wstring(m.FullPath()) +
-               L"\r\n" + I18n::Tr(I18n::S::CopyCmdLine) + std::wstring(m.CommandLine());
+               L"\r\n" + I18n::Tr(I18n::S::CopyCmdLine) + std::wstring(cmdLine);
     } else {
         return;
     }
@@ -483,10 +490,10 @@ void MainWindow::ShowTrayContextMenu() {
     case CMD_TRAY_TOGGLE_OVERLAY:     overlay_.Toggle(); break;
     case CMD_TRAY_UNLOCK_OVERLAY:     overlay_.SetClickThrough(false); break;
     case CMD_TRAY_LOCK_OVERLAY:       overlay_.SetClickThrough(true); break;
-    case CMD_TRAY_STYLE_DARK_GLASS:   settings_.overlayStyle = OverlayStyle::DarkTranslucent;  ApplySettingsToAll(true); break;
-    case CMD_TRAY_STYLE_ULTRA_CLEAR:  settings_.overlayStyle = OverlayStyle::UltraClearDark;   ApplySettingsToAll(true); break;
-    case CMD_TRAY_STYLE_FOLLOW_THEME: settings_.overlayStyle = OverlayStyle::FollowTheme;      ApplySettingsToAll(true); break;
-    case CMD_TRAY_STYLE_LIGHT_GLASS:  settings_.overlayStyle = OverlayStyle::LightTranslucent; ApplySettingsToAll(true); break;
+    case CMD_TRAY_STYLE_DARK_GLASS:   settings_.overlayStyle = OverlayStyle::DarkTranslucent;  settings_.overlayUseCustomBg = false; ApplySettingsToAll(true); break;
+    case CMD_TRAY_STYLE_ULTRA_CLEAR:  settings_.overlayStyle = OverlayStyle::UltraClearDark;   settings_.overlayUseCustomBg = false; ApplySettingsToAll(true); break;
+    case CMD_TRAY_STYLE_FOLLOW_THEME: settings_.overlayStyle = OverlayStyle::FollowTheme;      settings_.overlayUseCustomBg = false; ApplySettingsToAll(true); break;
+    case CMD_TRAY_STYLE_LIGHT_GLASS:  settings_.overlayStyle = OverlayStyle::LightTranslucent; settings_.overlayUseCustomBg = false; ApplySettingsToAll(true); break;
     case CMD_TRAY_LAYOUT_STANDARD:    settings_.overlayLayout = OverlayLayout::StandardCard;   ApplySettingsToAll(true); break;
     case CMD_TRAY_LAYOUT_COMPACT_BAR: settings_.overlayLayout = OverlayLayout::CompactBar;     ApplySettingsToAll(true); break;
     case CMD_TRAY_LAYOUT_MINI_CARD:   settings_.overlayLayout = OverlayLayout::MiniCard;       ApplySettingsToAll(true); break;

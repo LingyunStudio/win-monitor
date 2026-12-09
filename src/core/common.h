@@ -118,14 +118,45 @@ enum class AppLanguage : uint8_t {
     JaJP = 4  // 日本語
 };
 
+enum class AppThemePreset : uint8_t {
+    PorcelainLight = 0, // 浅瓷白
+    WarmPaper      = 1, // 暖纸护眼
+    MistBlue       = 2, // 雾蓝晴空
+    ObsidianDark   = 3, // 曜石深灰
+    MidnightNavy   = 4, // 午夜深蓝
+    OledBlack      = 5  // 极夜纯黑
+};
+
+enum class AccentColorPreset : uint8_t {
+    Auto     = 0, // 中性随主题
+    Sapphire = 1, // 宝石蓝
+    Emerald  = 2, // 翡翠绿
+    Violet   = 3, // 紫罗兰
+    Amber    = 4, // 琥珀橙
+    Rose     = 5, // 玫瑰红
+    Cyan     = 6, // 湖水青
+    Custom   = 7  // 自定义色
+};
+
+enum class OverlayColorScheme : uint8_t {
+    Classic    = 0, // 经典蓝绿
+    Nordic     = 1, // 莫兰迪柔彩
+    Neon       = 2, // 赛博霓虹
+    Monochrome = 3  // 极简单色
+};
+
 struct AppSettings {
     // Theme, Language & General
-    bool isDarkTheme           = false; // Default Light Mode!
+    bool isDarkTheme           = false; // Synced with themePreset for backward compatibility
+    AppThemePreset themePreset = AppThemePreset::PorcelainLight;
+    AccentColorPreset accentPreset = AccentColorPreset::Auto;
+    uint32_t customAccentRgb   = 0x2563EB; // 0xRRGGBB when accentPreset == Custom
     AppLanguage language       = AppLanguage::Auto;
     bool closeToTray           = true;  // Close button minimizes to tray instead of exiting
     bool autoCheckUpdates      = true;  // Silently check GitHub Releases on startup (system proxy -> direct)
     bool mainAlwaysOnTop       = false; // Task Manager Always-on-Top
     bool flatProcessView       = false; // false = Smart Grouped Tree, true = Flat Details List
+    bool compactTableRows      = false; // Compact vertical density for process/service/startup tables
     uint32_t refreshIntervalMs = 1000;
     ExtraColumnMode extraColumn = ExtraColumnMode::Threads;
 
@@ -134,15 +165,21 @@ struct AppSettings {
         MetricKind::Cpu, MetricKind::Memory, MetricKind::Disk, MetricKind::Network
     };
 
-    // Overlay Appearance
-    OverlayStyle  overlayStyle         = OverlayStyle::DarkTranslucent; // Dark translucent HUD!
-    OverlayLayout overlayLayout        = OverlayLayout::StandardCard;
-    uint8_t       overlayOpacity       = 72;  // 35..100 (% background opacity; 72% gives >8:1 AAA contrast on white!)
-    uint8_t       overlayWidthScale    = 100; // 70..140 (% width scale across all overlay layouts)
-    bool          overlayAutoHideHeader = false;
-    bool          overlayHideOnFullscreen = true; // Get out of the way while another app runs fullscreen (games, videos)
-    int32_t       overlayPosX          = INT32_MIN; // INT32_MIN = auto top-right
-    int32_t       overlayPosY          = INT32_MIN;
+    // Overlay Appearance & Deep Customization
+    OverlayStyle       overlayStyle            = OverlayStyle::DarkTranslucent;
+    OverlayLayout      overlayLayout           = OverlayLayout::StandardCard;
+    OverlayColorScheme overlayColorScheme      = OverlayColorScheme::Classic;
+    uint8_t            overlayOpacity          = 72;  // 35..100 (%)
+    uint8_t            overlayWidthScale       = 100; // 70..140 (%)
+    uint8_t            overlayCornerRadius     = 8;   // 0..14 (DIP)
+    uint8_t            overlayFontScale        = 100; // 85..120 (%)
+    bool               overlayShowBorder       = true;
+    bool               overlayUseCustomBg      = false;
+    uint32_t           overlayCustomBgRgb      = 0x161B26; // 0xRRGGBB
+    bool               overlayAutoHideHeader   = false;
+    bool               overlayHideOnFullscreen = true;
+    int32_t            overlayPosX             = INT32_MIN; // INT32_MIN = auto top-right
+    int32_t            overlayPosY             = INT32_MIN;
 
     // Overlay Content Toggles
     bool ovShowCpu    = true;
@@ -196,11 +233,21 @@ inline void LoadAppSettings(AppSettings& s) {
     };
 
     s.isDarkTheme           = getInt(L"General", L"DarkTheme", 0) != 0;
+    int rawPreset           = getInt(L"General", L"ThemePreset", -1);
+    if (rawPreset >= 0 && rawPreset <= 5) {
+        s.themePreset = static_cast<AppThemePreset>(rawPreset);
+    } else {
+        s.themePreset = s.isDarkTheme ? AppThemePreset::ObsidianDark : AppThemePreset::PorcelainLight;
+    }
+    s.isDarkTheme           = (static_cast<uint8_t>(s.themePreset) >= 3);
+    s.accentPreset          = static_cast<AccentColorPreset>(std::clamp(getInt(L"General", L"AccentPreset", 0), 0, 7));
+    s.customAccentRgb       = static_cast<uint32_t>(getInt(L"General", L"CustomAccentRgb", 0x2563EB)) & 0xFFFFFFu;
     s.language              = static_cast<AppLanguage>(std::clamp(getInt(L"General", L"Language", 0), 0, 4));
     s.closeToTray           = getInt(L"General", L"CloseToTray", 1) != 0;
     s.autoCheckUpdates      = getInt(L"General", L"AutoCheckUpdates", 1) != 0;
     s.mainAlwaysOnTop       = getInt(L"General", L"AlwaysOnTop", 0) != 0;
     s.flatProcessView       = getInt(L"General", L"FlatProcessView", 0) != 0;
+    s.compactTableRows      = getInt(L"General", L"CompactRows", 0) != 0;
     int rate                = getInt(L"General", L"RefreshMs", 1000);
     s.refreshIntervalMs     = (rate == 0 || rate == 500 || rate == 1000 || rate == 2000)
                                 ? static_cast<uint32_t>(rate) : 1000;
@@ -208,8 +255,14 @@ inline void LoadAppSettings(AppSettings& s) {
 
     s.overlayStyle          = static_cast<OverlayStyle>(std::clamp(getInt(L"Overlay", L"Style", 0), 0, 3));
     s.overlayLayout         = static_cast<OverlayLayout>(std::clamp(getInt(L"Overlay", L"Layout", 0), 0, 2));
+    s.overlayColorScheme    = static_cast<OverlayColorScheme>(std::clamp(getInt(L"Overlay", L"ColorScheme", 0), 0, 3));
     s.overlayOpacity        = static_cast<uint8_t>(std::clamp(getInt(L"Overlay", L"Opacity", 72), 35, 100));
     s.overlayWidthScale     = static_cast<uint8_t>(std::clamp(getInt(L"Overlay", L"WidthScale", 100), 70, 140));
+    s.overlayCornerRadius   = static_cast<uint8_t>(std::clamp(getInt(L"Overlay", L"CornerRadius", 8), 0, 14));
+    s.overlayFontScale      = static_cast<uint8_t>(std::clamp(getInt(L"Overlay", L"FontScale", 100), 85, 120));
+    s.overlayShowBorder     = getInt(L"Overlay", L"ShowBorder", 1) != 0;
+    s.overlayUseCustomBg    = getInt(L"Overlay", L"UseCustomBg", 0) != 0;
+    s.overlayCustomBgRgb    = static_cast<uint32_t>(getInt(L"Overlay", L"CustomBgRgb", 0x161B26)) & 0xFFFFFFu;
     s.overlayAutoHideHeader = getInt(L"Overlay", L"AutoHideHeader", 0) != 0;
     s.overlayHideOnFullscreen = getInt(L"Overlay", L"HideOnFullscreen", 1) != 0;
     s.overlayPosX           = getInt(L"Overlay", L"PosX", INT32_MIN);
@@ -255,19 +308,29 @@ inline void SaveAppSettings(const AppSettings& s) {
         WritePrivateProfileStringW(sec, key, buf, path.c_str());
     };
 
-    setInt(L"General", L"DarkTheme", s.isDarkTheme ? 1 : 0);
+    setInt(L"General", L"DarkTheme", (static_cast<uint8_t>(s.themePreset) >= 3) ? 1 : 0);
+    setInt(L"General", L"ThemePreset", static_cast<int>(s.themePreset));
+    setInt(L"General", L"AccentPreset", static_cast<int>(s.accentPreset));
+    setInt(L"General", L"CustomAccentRgb", static_cast<int>(s.customAccentRgb & 0xFFFFFFu));
     setInt(L"General", L"Language", static_cast<int>(s.language));
     setInt(L"General", L"CloseToTray", s.closeToTray ? 1 : 0);
     setInt(L"General", L"AutoCheckUpdates", s.autoCheckUpdates ? 1 : 0);
     setInt(L"General", L"AlwaysOnTop", s.mainAlwaysOnTop ? 1 : 0);
     setInt(L"General", L"FlatProcessView", s.flatProcessView ? 1 : 0);
+    setInt(L"General", L"CompactRows", s.compactTableRows ? 1 : 0);
     setInt(L"General", L"RefreshMs", static_cast<int>(s.refreshIntervalMs));
     setInt(L"General", L"ExtraColumn", static_cast<int>(s.extraColumn));
 
     setInt(L"Overlay", L"Style", static_cast<int>(s.overlayStyle));
     setInt(L"Overlay", L"Layout", static_cast<int>(s.overlayLayout));
+    setInt(L"Overlay", L"ColorScheme", static_cast<int>(s.overlayColorScheme));
     setInt(L"Overlay", L"Opacity", static_cast<int>(s.overlayOpacity));
     setInt(L"Overlay", L"WidthScale", static_cast<int>(s.overlayWidthScale));
+    setInt(L"Overlay", L"CornerRadius", static_cast<int>(s.overlayCornerRadius));
+    setInt(L"Overlay", L"FontScale", static_cast<int>(s.overlayFontScale));
+    setInt(L"Overlay", L"ShowBorder", s.overlayShowBorder ? 1 : 0);
+    setInt(L"Overlay", L"UseCustomBg", s.overlayUseCustomBg ? 1 : 0);
+    setInt(L"Overlay", L"CustomBgRgb", static_cast<int>(s.overlayCustomBgRgb & 0xFFFFFFu));
     setInt(L"Overlay", L"AutoHideHeader", s.overlayAutoHideHeader ? 1 : 0);
     setInt(L"Overlay", L"HideOnFullscreen", s.overlayHideOnFullscreen ? 1 : 0);
     if (s.overlayPosX != INT32_MIN && s.overlayPosY != INT32_MIN) {
@@ -388,6 +451,102 @@ struct ThemePalette {
         p.purpleSoft    = ColorHex(0x6D4AFF, 0.10f);
         p.cyan          = ColorHex(0x0E7490);
         return p;
+    }
+
+    static ThemePalette FromPreset(AppThemePreset preset, AccentColorPreset accent = AccentColorPreset::Auto, uint32_t customRgb = 0x2563EB) noexcept {
+        ThemePalette p{};
+        switch (preset) {
+        case AppThemePreset::PorcelainLight:
+            p = Light();
+            break;
+        case AppThemePreset::WarmPaper:
+            p = Light();
+            p.bgWindow      = ColorHex(0xF4EFE6);
+            p.bgSurface     = ColorHex(0xFCF9F2);
+            p.bgElevated    = ColorHex(0xF7F2E7);
+            p.bgRowAlt      = ColorHex(0xF9F5EC);
+            p.bgRowHover    = ColorHex(0xEFE8DA);
+            p.bgRowSelected = ColorHex(0xE8DFCE);
+            p.bgInput       = ColorHex(0xEAE2D2);
+            p.textPrimary   = ColorHex(0x2C251E);
+            p.textSecondary = ColorHex(0x5E5245);
+            p.textMuted     = ColorHex(0x827465);
+            p.accent        = ColorHex(0x7C4A1D);
+            p.accentSoft    = ColorHex(0x7C4A1D, 0.09f);
+            p.accentBorder  = ColorHex(0x7C4A1D, 0.28f);
+            break;
+        case AppThemePreset::MistBlue:
+            p = Light();
+            p.bgWindow      = ColorHex(0xECF2F8);
+            p.bgSurface     = ColorHex(0xF9FCFF);
+            p.bgElevated    = ColorHex(0xF1F6FB);
+            p.bgRowAlt      = ColorHex(0xF4F8FC);
+            p.bgRowHover    = ColorHex(0xE4EEF8);
+            p.bgRowSelected = ColorHex(0xDCE8F5);
+            p.bgInput       = ColorHex(0xE1EAF3);
+            p.textPrimary   = ColorHex(0x0F172A);
+            p.textSecondary = ColorHex(0x475569);
+            p.textMuted     = ColorHex(0x64748B);
+            p.accent        = ColorHex(0x1D4ED8);
+            p.accentSoft    = ColorHex(0x1D4ED8, 0.09f);
+            p.accentBorder  = ColorHex(0x1D4ED8, 0.26f);
+            break;
+        case AppThemePreset::ObsidianDark:
+            p = Dark();
+            break;
+        case AppThemePreset::MidnightNavy:
+            p = Dark();
+            p.bgWindow      = ColorHex(0x0F172A);
+            p.bgSurface     = ColorHex(0x172238);
+            p.bgElevated    = ColorHex(0x1E2D4A);
+            p.bgRowAlt      = ColorHex(0x131D31);
+            p.bgRowHover    = ColorHex(0x243554);
+            p.bgRowSelected = ColorHex(0x60A5FA, 0.14f);
+            p.bgInput       = ColorHex(0x0C1322);
+            p.borderSubtle  = ColorHex(0x93C5FD, 0.10f);
+            p.borderStrong  = ColorHex(0x93C5FD, 0.20f);
+            p.textPrimary   = ColorHex(0xF1F5F9);
+            p.textSecondary = ColorHex(0x94A3B8);
+            p.textMuted     = ColorHex(0x64748B);
+            p.accent        = ColorHex(0x60A5FA);
+            p.accentSoft    = ColorHex(0x60A5FA, 0.15f);
+            p.accentBorder  = ColorHex(0x60A5FA, 0.34f);
+            break;
+        case AppThemePreset::OledBlack:
+            p = Dark();
+            p.bgWindow      = ColorHex(0x09090B);
+            p.bgSurface     = ColorHex(0x131418);
+            p.bgElevated    = ColorHex(0x1C1E24);
+            p.bgRowAlt      = ColorHex(0x0E0F12);
+            p.bgRowHover    = ColorHex(0x22252D);
+            p.bgRowSelected = ColorHex(0xFFFFFF, 0.10f);
+            p.bgInput       = ColorHex(0x050507);
+            p.borderSubtle  = ColorHex(0xFFFFFF, 0.09f);
+            p.borderStrong  = ColorHex(0xFFFFFF, 0.18f);
+            break;
+        }
+
+        if (accent != AccentColorPreset::Auto) {
+            uint32_t hex = customRgb & 0xFFFFFFu;
+            switch (accent) {
+            case AccentColorPreset::Sapphire: hex = p.isDark ? 0x60A5FA : 0x2563EB; break;
+            case AccentColorPreset::Emerald:  hex = p.isDark ? 0x34D399 : 0x059669; break;
+            case AccentColorPreset::Violet:   hex = p.isDark ? 0xA78BFA : 0x7C3AED; break;
+            case AccentColorPreset::Amber:    hex = p.isDark ? 0xFBBF24 : 0xD97706; break;
+            case AccentColorPreset::Rose:     hex = p.isDark ? 0xFB7185 : 0xE11D48; break;
+            case AccentColorPreset::Cyan:     hex = p.isDark ? 0x22D3EE : 0x0891B2; break;
+            case AccentColorPreset::Custom:   hex = customRgb & 0xFFFFFFu; break;
+            default: break;
+            }
+            p.accent       = ColorHex(hex, 1.0f);
+            p.accentSoft   = ColorHex(hex, p.isDark ? 0.16f : 0.10f);
+            p.accentBorder = ColorHex(hex, p.isDark ? 0.38f : 0.30f);
+        }
+        return p;
+    }
+
+    static ThemePalette Resolve(const AppSettings& s) noexcept {
+        return FromPreset(s.themePreset, s.accentPreset, s.customAccentRgb);
     }
 };
 

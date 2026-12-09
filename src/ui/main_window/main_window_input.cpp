@@ -1,4 +1,5 @@
 #include "main_window_internal.h"
+#include <psapi.h>
 #include <windowsx.h>
 
 using namespace MwInternal;
@@ -25,24 +26,27 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
     auto hitRowAtDipY = [&](float my) -> int {
         if (my < rcTableBody_.top || my > rcTableBody_.bottom) return -1;
+        const float gH = GroupRowH();
+        const float cH = ChildRowH();
+        const float sH = SecRowH();
         float y = rcTableBody_.top - scrollY_;
         if (activeTab_ == MainTab::Processes) {
             for (size_t i = 0; i < flatRows_.size(); ++i) {
-                float rh = (flatRows_[i].isGroupHeader || flatRows_[i].isFlatDetail) ? kGroupRowH : kChildRowH;
+                float rh = (flatRows_[i].isGroupHeader || flatRows_[i].isFlatDetail) ? gH : cH;
                 if (my >= y && my < y + rh) return static_cast<int>(i);
                 y += rh;
                 if (y > rcTableBody_.bottom) break;
             }
         } else if (activeTab_ == MainTab::Services) {
             for (size_t i = 0; i < filteredServiceIndices_.size(); ++i) {
-                if (my >= y && my < y + kSecRowH) return static_cast<int>(i);
-                y += kSecRowH;
+                if (my >= y && my < y + sH) return static_cast<int>(i);
+                y += sH;
                 if (y > rcTableBody_.bottom) break;
             }
         } else if (activeTab_ == MainTab::Startup) {
             for (size_t i = 0; i < filteredStartupIndices_.size(); ++i) {
-                if (my >= y && my < y + kSecRowH) return static_cast<int>(i);
-                y += kSecRowH;
+                if (my >= y && my < y + sH) return static_cast<int>(i);
+                y += sH;
                 if (y > rcTableBody_.bottom) break;
             }
         }
@@ -95,6 +99,28 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
 
+    case WM_DISPLAYCHANGE: {
+        if (IsWindowVisible(hwnd_) && !IsIconic(hwnd_) && !IsZoomed(hwnd_)) {
+            RECT rc{};
+            if (GetWindowRect(hwnd_, &rc)) {
+                int w = rc.right - rc.left;
+                int h = rc.bottom - rc.top;
+                HMONITOR hMon = MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST);
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                if (hMon && GetMonitorInfoW(hMon, &mi)) {
+                    const RECT& area = mi.rcWork;
+                    int nx = std::clamp<int>(rc.left, area.left, std::max<int>(area.left, area.right - w));
+                    int ny = std::clamp<int>(rc.top, area.top, std::max<int>(area.top, area.bottom - h));
+                    if (nx != rc.left || ny != rc.top) {
+                        SetWindowPos(hwnd_, nullptr, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+
     case WM_EXITSIZEMOVE:
         SaveMainWindowPlacement();
         SaveAppSettings(settings_);
@@ -132,12 +158,39 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 tooltipVisibleText_ = tooltipPendingText_;
                 InvalidateRect(hwnd_, nullptr, FALSE);
             }
+        } else if (wParam == kTimerTrayTip) {
+            const ULONGLONG now = GetTickCount64();
+            const bool activeUi = (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) || overlay_.IsVisible();
+            if (!trayAdded_ || activeUi || (now - trayHoverTick_) > 2500) {
+                KillTimer(hwnd_, kTimerTrayTip);
+            } else {
+                collector_.CollectSystemOnly(sysSnap_);
+                lastSysSampleTick_ = now;
+                UpdateTrayTooltip();
+                // Switch from fast 280ms initial delta warmup to calm 1s live updates while hovering
+                SetTimer(hwnd_, kTimerTrayTip, 1000, nullptr);
+            }
+        } else if (wParam == kTimerTrayRetry) {
+            if (!trayAdded_) EnsureTrayIcon();
+            if (trayAdded_ || trayRetryCount_ >= 5) {
+                KillTimer(hwnd_, kTimerTrayRetry);
+                trayRetryCount_ = 0;
+            } else {
+                ++trayRetryCount_;
+            }
         }
         return 0;
 
     case kWmUpdateNotify:
         if (hwnd_ && IsWindowVisible(hwnd_)) {
             InvalidateRect(hwnd_, nullptr, FALSE);
+        } else {
+            const UpdatePhase ph = updater_.GetStatus().phase;
+            if (ph != UpdatePhase::Checking && ph != UpdatePhase::Downloading) {
+                trayTrimPending_ = true;
+                OptimizeProcessHeaps();
+                EmptyWorkingSet(GetCurrentProcess());
+            }
         }
         return 0;
 
@@ -147,9 +200,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_KILLFOCUS:
         KillTimer(hwnd_, kTimerCaret);
+        pressedBtnId_ = -1;
         if (searchFocused_) {
             caretVisible_ = false;
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            InvalidateSearchBox();
         }
         return 0;
 
@@ -172,6 +226,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (settingsOpen_) {
                 if (HitRect(rcOpacitySlider_, mx, my) || HitRect(rcWidthSlider_, mx, my) ||
+                    HitRect(rcCornerSlider_, mx, my) || HitRect(rcFontScaleSlider_, mx, my) ||
                     HitRect(rcSettingsScrollThumb_, mx, my) || HitRect(rcSettingsScrollTrack_, mx, my)) {
                     SetCursor(LoadCursorW(nullptr, IDC_HAND));
                     return TRUE;
@@ -195,7 +250,22 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case kWmTrayIcon:
-        if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
+        if (lParam == WM_MOUSEMOVE) {
+            const ULONGLONG now = GetTickCount64();
+            const bool activeUi = (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) || overlay_.IsVisible();
+            if (trayAdded_ && !activeUi) {
+                const bool wasIdle = (now - trayHoverTick_) > 2500;
+                trayHoverTick_ = now;
+                // If completely asleep in tray, take an immediate baseline sample and schedule a fast
+                // 280ms delta sample right before Windows pops the tray tooltip (~400-500ms).
+                if (wasIdle || (now - lastSysSampleTick_) > 1800) {
+                    collector_.CollectSystemOnly(sysSnap_);
+                    lastSysSampleTick_ = now;
+                    UpdateTrayTooltip();
+                    SetTimer(hwnd_, kTimerTrayTip, 280, nullptr);
+                }
+            }
+        } else if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
             RestoreFromTray();
         } else if (lParam == WM_RBUTTONUP) {
             ShowTrayContextMenu();
@@ -215,11 +285,16 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (settingsOpen_) {
             settingsScrollY_ = std::clamp(settingsScrollY_ - (static_cast<float>(delta) / 120.0f) * 48.0f,
                                           0.0f, settingsMaxScrollY_);
+            hoveredSettingsHitIdx_ = -1;
+            hoveredOpacitySlider_ = false;
+            hoveredWidthSlider_ = false;
+            hoveredCornerSlider_ = false;
+            hoveredFontScaleSlider_ = false;
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         }
         if (activeTab_ != MainTab::Performance) {
-            scrollY_ -= (static_cast<float>(delta) / 120.0f) * (kGroupRowH * 3.0f);
+            scrollY_ -= (static_cast<float>(delta) / 120.0f) * (GroupRowH() * 3.0f);
             ClampScrollOffset();
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
@@ -248,6 +323,14 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if (draggingWidthSlider_) {
             UpdateWidthScaleFromMouseX(mx);
+            return 0;
+        }
+        if (draggingCornerSlider_) {
+            UpdateCornerRadiusFromMouseX(mx);
+            return 0;
+        }
+        if (draggingFontScaleSlider_) {
+            UpdateFontScaleFromMouseX(mx);
             return 0;
         }
         if (draggingSettingsScrollbar_) {
@@ -280,6 +363,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             else if (HitRect(rcSettingsCats_[0], mx, my)) newBtn = 20;
             else if (HitRect(rcSettingsCats_[1], mx, my)) newBtn = 21;
             else if (HitRect(rcSettingsCats_[2], mx, my)) newBtn = 22;
+            else if (HitRect(rcSettingsCats_[3], mx, my)) newBtn = 23;
             else if (HitRect(rcSettingsReset_, mx, my)) newBtn = 24;
             else if (HitRect(rcSettingsClose_, mx, my)) newBtn = 25;
 
@@ -292,13 +376,18 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             bool newHovOp = HitRect(rcOpacitySlider_, mx, my);
             bool newHovWd = HitRect(rcWidthSlider_, mx, my);
+            bool newHovCr = HitRect(rcCornerSlider_, mx, my);
+            bool newHovFs = HitRect(rcFontScaleSlider_, mx, my);
 
             if (newBtn != hoveredBtnId_ || newSetHit != hoveredSettingsHitIdx_ ||
-                newHovOp != hoveredOpacitySlider_ || newHovWd != hoveredWidthSlider_) {
+                newHovOp != hoveredOpacitySlider_ || newHovWd != hoveredWidthSlider_ ||
+                newHovCr != hoveredCornerSlider_ || newHovFs != hoveredFontScaleSlider_) {
                 hoveredBtnId_ = newBtn;
                 hoveredSettingsHitIdx_ = newSetHit;
                 hoveredOpacitySlider_ = newHovOp;
                 hoveredWidthSlider_ = newHovWd;
+                hoveredCornerSlider_ = newHovCr;
+                hoveredFontScaleSlider_ = newHovFs;
                 InvalidateRect(hwnd_, nullptr, FALSE);
             }
             UpdateHoverTooltipState(mx, my);
@@ -394,7 +483,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (hoveredCard_ != -1 || hoveredBtnId_ != -1 || hoveredRow_ != -1 ||
             hoveredColHdr_ != -1 || hoveredStartupPill_ || pressedBtnId_ != -1 ||
             hoveredSettingsHitIdx_ != -1 || hoveredOpacitySlider_ || hoveredWidthSlider_ ||
-            tooltipVisible_) {
+            hoveredCornerSlider_ || hoveredFontScaleSlider_ || tooltipVisible_) {
             hoveredCard_ = -1;
             hoveredBtnId_ = -1;
             pressedBtnId_ = -1;
@@ -404,6 +493,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             hoveredSettingsHitIdx_ = -1;
             hoveredOpacitySlider_ = false;
             hoveredWidthSlider_ = false;
+            hoveredCornerSlider_ = false;
+            hoveredFontScaleSlider_ = false;
             tooltipVisible_ = false;
             tooltipVisibleText_.clear();
             InvalidateRect(hwnd_, nullptr, FALSE);
@@ -503,21 +594,23 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         }
-        if (HitRect(rcBtnTheme_, mx, my))    { ToggleTheme(); return 0; }
-        if (HitRect(rcBtnKill_, mx, my))     { TerminateSelectedRow(false); return 0; }
+        if (HitRect(rcBtnTheme_, mx, my))    { pressedBtnId_ = -1; ToggleTheme(); return 0; }
+        if (HitRect(rcBtnKill_, mx, my))     { pressedBtnId_ = -1; TerminateSelectedRow(false); return 0; }
         if (HitRect(rcBtnSecAction_, mx, my)) {
+            pressedBtnId_ = -1;
             if (activeTab_ == MainTab::Services) ToggleSelectedServiceRunning();
             else if (activeTab_ == MainTab::Startup) ToggleSelectedStartupEnabled();
             return 0;
         }
         if (HitRect(rcBtnOpenLoc_, mx, my)) {
+            pressedBtnId_ = -1;
             if (activeTab_ == MainTab::Startup) OpenSelectedStartupLocation();
             else OpenSelectedFileLocation();
             return 0;
         }
-        if (HitRect(rcBtnRunTask_, mx, my))  { RunNewTaskDialog(); return 0; }
+        if (HitRect(rcBtnRunTask_, mx, my))  { pressedBtnId_ = -1; RunNewTaskDialog(); return 0; }
         if (HitRect(rcBtnUpdateBadge_, mx, my)) {
-            OpenSettingsPage(2, true);
+            OpenSettingsPage(3, true);
             return 0;
         }
         if (settingsOpen_) return 0;
@@ -696,6 +789,16 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     settings_.overlayPosY = oy;
                 }
             }
+            SaveAppSettings(settings_);
+        }
+        if (draggingCornerSlider_) {
+            draggingCornerSlider_ = false;
+            if (msg == WM_LBUTTONUP) ReleaseCapture();
+            SaveAppSettings(settings_);
+        }
+        if (draggingFontScaleSlider_) {
+            draggingFontScaleSlider_ = false;
+            if (msg == WM_LBUTTONUP) ReleaseCapture();
             SaveAppSettings(settings_);
         }
         if (draggingSettingsScrollbar_) {
@@ -1027,14 +1130,17 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
             if ((wParam == VK_APPS || (shift && wParam == VK_F10)) && selectedRow_ >= 0 && selectedRow_ < totalRows) {
+                const float gH = GroupRowH();
+                const float cH = ChildRowH();
+                const float sH = SecRowH();
                 float rowY = rcTableBody_.top - scrollY_;
                 if (activeTab_ == MainTab::Processes) {
                     for (int i = 0; i < selectedRow_; ++i) {
-                        rowY += (flatRows_[i].isGroupHeader || flatRows_[i].isFlatDetail) ? kGroupRowH : kChildRowH;
+                        rowY += (flatRows_[i].isGroupHeader || flatRows_[i].isFlatDetail) ? gH : cH;
                     }
-                    rowY += 16.0f;
+                    rowY += gH * 0.45f;
                 } else {
-                    rowY += static_cast<float>(selectedRow_) * kSecRowH + 16.0f;
+                    rowY += static_cast<float>(selectedRow_) * sH + sH * 0.45f;
                 }
                 float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
                 POINT pt{ static_cast<LONG>((rcTableBody_.left + 140.0f) * scale),
@@ -1082,6 +1188,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         SaveMainWindowPlacement();
         SaveAppSettings(settings_);
         KillTimer(hwnd_, kTimerTooltip);
+        KillTimer(hwnd_, kTimerTrayTip);
+        KillTimer(hwnd_, kTimerTrayRetry);
         UnregisterHotKey(hwnd_, kHotkeyOverlay);
         UnregisterHotKey(hwnd_, kHotkeyUnlock);
         RemoveTrayIcon();

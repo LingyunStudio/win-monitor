@@ -34,7 +34,7 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
         }
 
         outChartRc = D2D1::RectF(rc.left + 14.0f, rc.top + 36.0f, rc.right - 14.0f, rc.bottom - bottomReserve);
-        brush_->SetColor(theme_.isDark ? ColorHex(0x16181C) : ColorHex(0xFAFBFD));
+        brush_->SetColor(theme_.isDark ? theme_.bgInput : theme_.bgElevated);
         rt_->FillRoundedRectangle(D2D1::RoundedRect(outChartRc, 5.0f, 5.0f), brush_.Get());
 
         brush_->SetColor(theme_.borderSubtle);
@@ -477,9 +477,10 @@ void MainWindow::RenderServicesView(float W, float viewTop, float viewBottom) {
         const wchar_t* emptyTxt = I18n::Tr(I18n::S::EmptySvcHint);
         rt_->DrawTextW(emptyTxt, static_cast<UINT32>(std::wcslen(emptyTxt)), fmtNav_.Get(), rcTableBody_, brush_.Get());
     }
+    const float secRowH = SecRowH();
     float curY = rcTableBody_.top - scrollY_;
     for (size_t i = 0; i < filteredServiceIndices_.size(); ++i) {
-        float nextY = curY + kSecRowH;
+        float nextY = curY + secRowH;
         if (nextY < rcTableBody_.top) { curY = nextY; continue; }
         if (curY > rcTableBody_.bottom) break;
 
@@ -600,9 +601,10 @@ void MainWindow::RenderStartupView(float W, float viewTop, float viewBottom) {
         const wchar_t* emptyTxt = I18n::Tr(I18n::S::EmptyStHint);
         rt_->DrawTextW(emptyTxt, static_cast<UINT32>(std::wcslen(emptyTxt)), fmtNav_.Get(), rcTableBody_, brush_.Get());
     }
+    const float secRowH = SecRowH();
     float curY = rcTableBody_.top - scrollY_;
     for (size_t i = 0; i < filteredStartupIndices_.size(); ++i) {
-        float nextY = curY + kSecRowH;
+        float nextY = curY + secRowH;
         if (nextY < rcTableBody_.top) { curY = nextY; continue; }
         if (curY > rcTableBody_.bottom) break;
 

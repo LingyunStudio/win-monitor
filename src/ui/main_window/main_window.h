@@ -116,12 +116,20 @@ private:
     void ShowTrayContextMenu();
     void EnsureTrayIcon();
     void RecreateTrayIconAfterExplorerRestart();
+    void UpdateTrayTooltip(bool force = false);
+    std::wstring FormatTrayTooltip() const;
     void RemoveTrayIcon();
 
     // Settings Drawer Interaction
     bool HandleSettingsMouseDown(float mx, float my);
     void UpdateOpacityFromMouseX(float mx);
     void UpdateWidthScaleFromMouseX(float mx);
+    void UpdateCornerRadiusFromMouseX(float mx);
+    void UpdateFontScaleFromMouseX(float mx);
+
+    float GroupRowH() const noexcept { return settings_.compactTableRows ? 30.0f : 36.0f; }
+    float ChildRowH() const noexcept { return settings_.compactTableRows ? 24.0f : 29.0f; }
+    float SecRowH()   const noexcept { return settings_.compactTableRows ? 28.0f : 34.0f; }
 
     // Native-feel Search Box Text Editing & Selection
     ComPtr<IDWriteTextLayout> CreateSearchTextLayout() const;
@@ -243,18 +251,22 @@ private:
 
     // Native Full-Page Settings View State (WinUI 3 Category Rail + Grouped SettingsCards)
     bool settingsOpen_ = false;
-    int  settingsCategory_ = 0; // 0: 悬浮窗, 1: 显示与格式, 2: 常规
+    int  settingsCategory_ = 0; // 0: 外观与主题, 1: 悬浮窗, 2: 监控与表格, 3: 常规与更新
     float settingsScrollY_ = 0.0f;
     float settingsMaxScrollY_ = 0.0f;
     bool scrollSettingsToBottom_ = false;
     bool draggingOpacitySlider_ = false;
     bool draggingWidthSlider_ = false;
+    bool draggingCornerSlider_ = false;
+    bool draggingFontScaleSlider_ = false;
     bool draggingSettingsScrollbar_ = false;
     float settingsScrollDragStartMouseY_ = 0.0f;
     float settingsScrollDragStartY_ = 0.0f;
     int  hoveredSettingsHitIdx_ = -1;
     bool hoveredOpacitySlider_ = false;
     bool hoveredWidthSlider_ = false;
+    bool hoveredCornerSlider_ = false;
+    bool hoveredFontScaleSlider_ = false;
     ULONGLONG releasesCopiedTick_ = 0;
     ULONGLONG resetConfirmTick_ = 0;
     ULONGLONG clearPinsConfirmTick_ = 0;
@@ -263,9 +275,11 @@ private:
     D2D1_RECT_F rcSettingsReset_{};
     D2D1_RECT_F rcOpacitySlider_{};
     D2D1_RECT_F rcWidthSlider_{};
+    D2D1_RECT_F rcCornerSlider_{};
+    D2D1_RECT_F rcFontScaleSlider_{};
     D2D1_RECT_F rcSettingsScrollTrack_{};
     D2D1_RECT_F rcSettingsScrollThumb_{};
-    std::array<D2D1_RECT_F, 3> rcSettingsCats_{};
+    std::array<D2D1_RECT_F, 4> rcSettingsCats_{};
 
     struct SettingsHitItem {
         int id = 0;
@@ -316,4 +330,8 @@ private:
     NOTIFYICONDATAW nid_{};
     bool trayAdded_ = false;
     bool trayTrimPending_ = false;
+    uint8_t trayRetryCount_ = 0;
+    std::wstring lastTrayTip_;
+    ULONGLONG trayHoverTick_ = 0;
+    ULONGLONG lastSysSampleTick_ = 0;
 };

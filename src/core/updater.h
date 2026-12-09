@@ -3,6 +3,7 @@
 #include "core/common.h"
 #include <atomic>
 #include <functional>
+#include <memory>
 
 enum class UpdatePhase : uint8_t {
     Idle = 0,
@@ -65,15 +66,20 @@ public:
     static int CompareVersions(std::wstring_view remoteTag, std::wstring_view currentVer) noexcept;
 
 private:
-    void CancelAndJoin();
-    void PublishStatus(const UpdateStatus& st);
-    void SetActiveHttpSession(void* hSession) noexcept;
-    bool TakeActiveHttpSession(void* hSession) noexcept;
+    struct SharedState {
+        mutable SRWLOCK lock = SRWLOCK_INIT;
+        UpdateStatus status{};
+        std::function<void()> notifyCb;
+        std::atomic<bool> cancel{ false };
+        void* activeHttpSession = nullptr; // HINTERNET closed on cancel for instant exit!
 
-    mutable SRWLOCK lock_ = SRWLOCK_INIT;
-    UpdateStatus status_{};
-    std::function<void()> notifyCb_;
-    std::atomic<bool> cancel_{ false };
-    void* activeHttpSession_ = nullptr; // HINTERNET closed on cancel for instant exit!
+        void PublishStatus(const UpdateStatus& st);
+        void SetActiveHttpSession(void* hSession) noexcept;
+        bool TakeActiveHttpSession(void* hSession) noexcept;
+    };
+
+    void CancelAndJoin();
+
+    std::shared_ptr<SharedState> state_;
     HANDLE workerThread_ = nullptr;
 };

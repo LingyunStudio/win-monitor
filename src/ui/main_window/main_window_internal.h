@@ -15,6 +15,8 @@ constexpr UINT_PTR kTimerRefresh    = 1;
 constexpr UINT_PTR kTimerCaret      = 2;
 constexpr UINT_PTR kTimerAutoUpdate = 3;
 constexpr UINT_PTR kTimerTooltip    = 4;
+constexpr UINT_PTR kTimerTrayTip    = 5;
+constexpr UINT_PTR kTimerTrayRetry  = 6;
 constexpr UINT     kWmTrayIcon      = WM_APP + 10;
 constexpr UINT     kWmUpdateNotify  = WM_APP + 20;
 constexpr UINT     kWmUpdateExit    = WM_APP + 21;
@@ -107,11 +109,72 @@ enum SettingsCtrlId : int {
     SET_ACT_UPDATE = 25,
     SET_ACT_OPEN_RELEASES = 26,
     SET_ACT_COPY_RELEASES = 27,
-    SET_OV_HIDE_FULLSCREEN = 28
+    SET_OV_HIDE_FULLSCREEN = 28,
+    SET_THEME_PRESET = 29,
+    SET_ACCENT_PRESET = 30,
+    SET_ACCENT_CUSTOM = 31,
+    SET_GEN_COMPACT_ROWS = 32,
+    SET_OV_COLOR_SCHEME = 33,
+    SET_OV_SHOW_BORDER = 34,
+    SET_OV_CUSTOM_BG_TOGGLE = 35,
+    SET_OV_CUSTOM_BG_PICK = 36
 };
 
 inline bool HitRect(const D2D1_RECT_F& r, float x, float y) noexcept {
-    return r.right > r.left && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    return r.right > r.left && r.bottom > r.top && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+inline D2D1_RECT_F IntersectRectF(const D2D1_RECT_F& a, const D2D1_RECT_F& b) noexcept {
+    float l = std::max(a.left, b.left);
+    float t = std::max(a.top, b.top);
+    float r = std::min(a.right, b.right);
+    float bt = std::min(a.bottom, b.bottom);
+    if (r <= l || bt <= t) return D2D1::RectF(0, 0, 0, 0);
+    return D2D1::RectF(l, t, r, bt);
+}
+
+inline bool PickColorDialog(HWND owner, uint32_t& inOutRgb) {
+    struct LocalChooseColorW {
+        DWORD    lStructSize;
+        HWND     hwndOwner;
+        HWND     hInstance;
+        COLORREF rgbResult;
+        COLORREF* lpCustColors;
+        DWORD    Flags;
+        LPARAM   lCustData;
+        void*    lpfnHook;
+        LPCWSTR  lpTemplateName;
+    };
+    using FnChooseColorW = BOOL(WINAPI*)(LocalChooseColorW*);
+    HMODULE hDlg = LoadLibraryW(L"comdlg32.dll");
+    if (!hDlg) return false;
+    auto fn = reinterpret_cast<FnChooseColorW>(GetProcAddress(hDlg, "ChooseColorW"));
+    if (!fn) {
+        FreeLibrary(hDlg);
+        return false;
+    }
+
+    static COLORREF custColors[16] = {
+        RGB(0x25, 0x63, 0xEB), RGB(0x05, 0x96, 0x69), RGB(0x7C, 0x3A, 0xED), RGB(0xD9, 0x77, 0x06),
+        RGB(0xE1, 0x1D, 0x48), RGB(0x08, 0x91, 0xB2), RGB(0x16, 0x1B, 0x26), RGB(0x1F, 0x23, 0x29),
+        RGB(0x60, 0xA5, 0xFA), RGB(0x34, 0xD3, 0x99), RGB(0xA7, 0x8B, 0xFA), RGB(0xFB, 0xBF, 0x24),
+        RGB(0xFB, 0x71, 0x85), RGB(0x22, 0xD3, 0xEE), RGB(0x0F, 0x17, 0x2A), RGB(0xF4, 0xEF, 0xE6)
+    };
+
+    LocalChooseColorW cc{};
+    cc.lStructSize  = sizeof(cc);
+    cc.hwndOwner    = owner;
+    cc.rgbResult    = RGB((inOutRgb >> 16) & 0xFF, (inOutRgb >> 8) & 0xFF, inOutRgb & 0xFF);
+    cc.lpCustColors = custColors;
+    cc.Flags        = 0x00000001u | 0x00000002u; // CC_RGBINIT | CC_FULLOPEN
+    bool ok = (fn(&cc) != FALSE);
+    if (ok) {
+        inOutRgb = (static_cast<uint32_t>(GetRValue(cc.rgbResult)) << 16) |
+                   (static_cast<uint32_t>(GetGValue(cc.rgbResult)) << 8)  |
+                    static_cast<uint32_t>(GetBValue(cc.rgbResult));
+    }
+    FreeLibrary(hDlg);
+    return ok;
 }
 
 
@@ -157,7 +220,11 @@ inline void CopyTextToClipboard(HWND hwnd, const wchar_t* text) {
         if (dst) {
             std::memcpy(dst, text, bytes);
             GlobalUnlock(hMem);
-            SetClipboardData(CF_UNICODETEXT, hMem);
+            if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
+                GlobalFree(hMem);
+            }
+        } else {
+            GlobalFree(hMem);
         }
     }
     CloseClipboard();

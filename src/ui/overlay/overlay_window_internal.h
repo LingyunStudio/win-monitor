@@ -6,17 +6,18 @@
 
 namespace OvInternal {
 constexpr wchar_t kOverlayClassName[] = L"WinMonitor_FloatingOverlayWnd";
-constexpr float kStandardWidthDip     = 312.0f;
-constexpr float kMiniWidthDip         = 156.0f;
-constexpr float kHeaderHeightDip      = 28.0f;
-constexpr float kGaugeRowH            = 38.0f;
-constexpr float kGpuRowH              = 34.0f;
-constexpr float kNetRowH              = 30.0f;
-constexpr float kDiskRowH             = 28.0f;
-constexpr float kWatchHdrHeightDip    = 22.0f;
-constexpr float kRowHeightDip         = 31.0f;
-constexpr float kFooterHeightDip      = 25.0f;
+constexpr float kStandardWidthDip     = 236.0f;
+constexpr float kMiniWidthDip         = 194.0f;
+constexpr float kHeaderHeightDip      = 22.0f;
+constexpr float kGaugeRowH            = 34.0f;
+constexpr float kNetRowH              = 22.0f;
+constexpr float kDiskRowH             = 21.0f;
+constexpr float kWatchHdrHeightDip    = 19.0f;
+constexpr float kRowHeightDip         = 25.0f;
+constexpr float kFooterHeightDip      = 21.0f;
 constexpr float kCompactBarH          = 34.0f;
+constexpr float kMiniTileH            = 42.0f;
+constexpr float kMiniHoverBarH        = 22.0f;
 constexpr int   kMaxVisibleRows       = 8;
 constexpr float kResizeEdgeDip        = 6.0f;
 constexpr UINT_PTR kTimerFullscreenCheck = 0x4F01;
@@ -102,6 +103,53 @@ inline CompactBarSpec BuildCompactBarSpec(const AppSettings& s, bool clickThroug
     float rawW = sp.startX + sp.contentW + sp.rightReserve;
     float minFloor = showPinned ? 204.0f : 86.0f;
     sp.totalW = std::clamp(rawW, minFloor, 840.0f);
+    return sp;
+}
+
+// Horizontal split color-tile specification for the redesigned ultra-compact MiniCard
+struct MiniTileSpec {
+    bool  showNet  = false;
+    bool  showDisk = false;
+    bool  showCpu  = false;
+    bool  showMem  = false;
+    bool  showGpu  = false;
+    float netW     = 0.0f;
+    float diskW    = 0.0f;
+    float cpuW     = 0.0f;
+    float memW     = 0.0f;
+    float gpuW     = 0.0f;
+    float totalW   = 0.0f;
+};
+
+inline MiniTileSpec BuildMiniTileSpec(const AppSettings& s, bool showPinned, uint8_t widthScalePct) noexcept {
+    MiniTileSpec sp{};
+    const float sc = std::clamp(static_cast<float>(widthScalePct) / 100.0f, 0.70f, 1.40f);
+    auto scaled = [&](float minW, float baseW) -> float {
+        if (sc <= 1.0f) {
+            float t = (sc - 0.70f) / 0.30f;
+            return minW + (baseW - minW) * t;
+        }
+        return baseW * sc;
+    };
+
+    sp.showNet  = s.ovShowNet;
+    sp.showDisk = s.ovShowDisk;
+    sp.showCpu  = s.ovShowCpu || (!s.ovShowMem && !s.ovShowGpu && !s.ovShowNet && !s.ovShowDisk);
+    sp.showMem  = s.ovShowMem;
+    sp.showGpu  = s.ovShowGpu;
+
+    if (sp.showNet)  sp.netW  = scaled(78.0f, 92.0f);
+    if (sp.showDisk) sp.diskW = scaled(70.0f, 84.0f);
+    if (sp.showCpu)  sp.cpuW  = scaled(44.0f, 52.0f);
+    if (sp.showMem) {
+        bool wideMem = (s.memDisplayMode == MemDisplayMode::Both);
+        sp.memW = scaled(wideMem ? 60.0f : 44.0f, wideMem ? 72.0f : 52.0f);
+    }
+    if (sp.showGpu)  sp.gpuW  = scaled(44.0f, 52.0f);
+
+    float rawW = sp.netW + sp.diskW + sp.cpuW + sp.memW + sp.gpuW;
+    float minFloor = showPinned ? 186.0f : 96.0f;
+    sp.totalW = std::clamp(std::round(rawW), minFloor, 460.0f);
     return sp;
 }
 

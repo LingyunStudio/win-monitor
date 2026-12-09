@@ -514,8 +514,10 @@ UpdateStatus ParseReleaseFetchResult(bool ok, const HttpFetchResult& res) {
                 scan = afterName;
                 continue;
             }
+            // Bound "size" lookup strictly inside [afterName, afterUrl] so it never bleeds into a later asset
             uint64_t assetSize = 0;
-            ExtractJsonUintField(res.bodyUtf8, "size", afterName, assetSize);
+            std::string_view assetSlice(res.bodyUtf8.data() + afterName, afterUrl - afterName);
+            ExtractJsonUintField(assetSlice, "size", 0, assetSize);
 
             std::wstring wName = ToLowerW(Utf8ToWide(assetName));
             if (wName == L"winmonitor.exe") {
@@ -544,67 +546,81 @@ UpdateStatus ParseReleaseFetchResult(bool ok, const HttpFetchResult& res) {
 
 } // namespace
 
-AppUpdater::AppUpdater() {
-    status_.currentVersion = WINMONITOR_VERSION_STR_W;
+AppUpdater::AppUpdater() : state_(std::make_shared<SharedState>()) {
+    state_->status.currentVersion = WINMONITOR_VERSION_STR_W;
 }
 
 AppUpdater::~AppUpdater() {
     CancelAndJoin();
 }
 
-void AppUpdater::SetActiveHttpSession(void* hSession) noexcept {
-    SrwLockGuard lk(lock_);
-    activeHttpSession_ = hSession;
-    if (cancel_.load() && hSession) {
+void AppUpdater::SharedState::SetActiveHttpSession(void* hSession) noexcept {
+    SrwLockGuard lk(lock);
+    activeHttpSession = hSession;
+    if (cancel.load() && hSession) {
         WinHttpCloseHandle(static_cast<HINTERNET>(hSession));
-        activeHttpSession_ = nullptr;
+        activeHttpSession = nullptr;
     }
 }
 
-bool AppUpdater::TakeActiveHttpSession(void* hSession) noexcept {
-    SrwLockGuard lk(lock_);
-    if (activeHttpSession_ == hSession) {
-        activeHttpSession_ = nullptr;
+bool AppUpdater::SharedState::TakeActiveHttpSession(void* hSession) noexcept {
+    SrwLockGuard lk(lock);
+    if (activeHttpSession == hSession) {
+        activeHttpSession = nullptr;
         return true; // Caller still owns and must close hSession
     }
     return false; // Already closed by CancelAndJoin()
 }
 
-void AppUpdater::CancelAndJoin() {
-    cancel_.store(true);
+void AppUpdater::SharedState::PublishStatus(const UpdateStatus& st) {
+    std::function<void()> cb;
     {
-        SrwLockGuard lk(lock_);
-        if (activeHttpSession_) {
-            WinHttpCloseHandle(static_cast<HINTERNET>(activeHttpSession_));
-            activeHttpSession_ = nullptr;
+        SrwLockGuard lk(lock);
+        if (cancel.load()) return;
+        status = st;
+        cb = notifyCb;
+    }
+    if (cb) cb();
+}
+
+void AppUpdater::CancelAndJoin() {
+    if (state_) {
+        state_->cancel.store(true);
+        {
+            SrwLockGuard lk(state_->lock);
+            state_->notifyCb = nullptr;
+            if (state_->activeHttpSession) {
+                WinHttpCloseHandle(static_cast<HINTERNET>(state_->activeHttpSession));
+                state_->activeHttpSession = nullptr;
+            }
         }
     }
     if (workerThread_) {
-        WaitForSingleObject(workerThread_, 3000);
+        DWORD wr = WaitForSingleObject(workerThread_, 3000);
         CloseHandle(workerThread_);
         workerThread_ = nullptr;
+        if (wr == WAIT_TIMEOUT && state_) {
+            // Detached thread still owns old shared_ptr<SharedState>; allocate fresh state for future calls
+            auto fresh = std::make_shared<SharedState>();
+            {
+                SrwLockGuard lk(state_->lock);
+                fresh->status = state_->status;
+            }
+            state_ = std::move(fresh);
+            return;
+        }
     }
-    cancel_.store(false);
+    if (state_) state_->cancel.store(false);
 }
 
 void AppUpdater::SetNotifyCallback(std::function<void()> cb) {
-    SrwLockGuard lk(lock_);
-    notifyCb_ = std::move(cb);
+    SrwLockGuard lk(state_->lock);
+    state_->notifyCb = std::move(cb);
 }
 
 UpdateStatus AppUpdater::GetStatus() const {
-    SrwLockGuard lk(lock_);
-    return status_;
-}
-
-void AppUpdater::PublishStatus(const UpdateStatus& st) {
-    std::function<void()> cb;
-    {
-        SrwLockGuard lk(lock_);
-        status_ = st;
-        cb = notifyCb_;
-    }
-    if (cb) cb();
+    SrwLockGuard lk(state_->lock);
+    return state_->status;
 }
 
 int AppUpdater::CompareVersions(std::wstring_view remoteTag, std::wstring_view currentVer) noexcept {
@@ -641,24 +657,33 @@ UpdateStatus AppUpdater::CheckForUpdatesSync() {
 }
 
 void AppUpdater::CheckForUpdatesAsync(bool silent) {
+    std::function<void()> savedCb;
+    {
+        SrwLockGuard lk(state_->lock);
+        savedCb = state_->notifyCb;
+    }
     CancelAndJoin();
+    {
+        SrwLockGuard lk(state_->lock);
+        state_->notifyCb = std::move(savedCb);
+    }
 
     UpdateStatus initSt{};
     initSt.currentVersion = WINMONITOR_VERSION_STR_W;
     initSt.phase = UpdatePhase::Checking;
     if (!silent) {
-        PublishStatus(initSt);
+        state_->PublishStatus(initSt);
     }
 
     struct CheckCtx {
-        AppUpdater* self;
+        std::shared_ptr<SharedState> st;
         bool silent;
     };
-    auto* ctx = new CheckCtx{ this, silent };
+    auto* ctx = new CheckCtx{ state_, silent };
     workerThread_ = CreateThread(nullptr, 0, [](LPVOID param) -> DWORD {
-        CheckCtx local = *static_cast<CheckCtx*>(param);
-        delete static_cast<CheckCtx*>(param);
-        AppUpdater* self = local.self;
+        std::unique_ptr<CheckCtx> guard(static_cast<CheckCtx*>(param));
+        auto st = std::move(guard->st);
+        const bool silentMode = guard->silent;
 
         const std::wstring apiUrl =
             std::wstring(L"https://api.github.com/repos/") +
@@ -666,22 +691,22 @@ void AppUpdater::CheckForUpdatesAsync(bool silent) {
 
         HttpFetchResult fetchRes{};
         bool ok = FetchWithSystemProxyFallback(
-            apiUrl, true, L"", &self->cancel_,
-            [self](void* h) { self->SetActiveHttpSession(h); },
-            [self](void* h) -> bool { return self->TakeActiveHttpSession(h); },
+            apiUrl, true, L"", &st->cancel,
+            [&st](void* h) { st->SetActiveHttpSession(h); },
+            [&st](void* h) -> bool { return st->TakeActiveHttpSession(h); },
             nullptr, fetchRes);
-        if (self->cancel_.load()) return 0;
+        if (st->cancel.load()) return 0;
 
         UpdateStatus res = ParseReleaseFetchResult(ok, fetchRes);
-        if (self->cancel_.load()) return 0;
-        if (local.silent && res.phase != UpdatePhase::Available) {
+        if (st->cancel.load()) return 0;
+        if (silentMode && res.phase != UpdatePhase::Available) {
             if (res.phase == UpdatePhase::UpToDate) {
-                SrwLockGuard lk(self->lock_);
-                self->status_ = res;
+                SrwLockGuard lk(st->lock);
+                st->status = res;
             }
             return 0;
         }
-        self->PublishStatus(res);
+        st->PublishStatus(res);
         return 0;
     }, ctx, 0, nullptr);
     if (!workerThread_) {
@@ -693,33 +718,41 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
     UpdateStatus cur = GetStatus();
     if (cur.phase != UpdatePhase::Available || cur.downloadUrl.empty()) return;
 
+    std::function<void()> savedCb;
+    {
+        SrwLockGuard lk(state_->lock);
+        savedCb = state_->notifyCb;
+    }
     CancelAndJoin();
+    {
+        SrwLockGuard lk(state_->lock);
+        state_->notifyCb = std::move(savedCb);
+    }
 
     struct DlCtx {
-        AppUpdater* self;
+        std::shared_ptr<SharedState> st;
         UpdateStatus cur;
         std::function<void()> onExit;
     };
-    auto* ctx = new DlCtx{ this, std::move(cur), std::move(onReadyToExitApp) };
+    auto* ctx = new DlCtx{ state_, std::move(cur), std::move(onReadyToExitApp) };
     workerThread_ = CreateThread(nullptr, 0, [](LPVOID param) -> DWORD {
-        DlCtx* c = static_cast<DlCtx*>(param);
-        AppUpdater* self = c->self;
-        UpdateStatus cur = std::move(c->cur);
-        std::function<void()> onExit = std::move(c->onExit);
-        delete c;
+        std::unique_ptr<DlCtx> guard(static_cast<DlCtx*>(param));
+        auto st = std::move(guard->st);
+        UpdateStatus cur = std::move(guard->cur);
+        std::function<void()> onExit = std::move(guard->onExit);
 
         cur.phase = UpdatePhase::Downloading;
         cur.error = UpdateError::None;
         cur.downloadedBytes = 0;
         cur.progressPercent = 0;
-        self->PublishStatus(cur);
+        st->PublishStatus(cur);
 
         wchar_t exeBuf[MAX_PATH]{};
         DWORD exeLen = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
         if (exeLen == 0 || exeLen >= MAX_PATH) {
             cur.phase = UpdatePhase::Failed;
             cur.error = UpdateError::WriteFailed;
-            self->PublishStatus(cur);
+            st->PublishStatus(cur);
             return 0;
         }
         const std::wstring curExePath(exeBuf, exeLen);
@@ -744,7 +777,7 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
             if (tLen == 0 || tLen >= MAX_PATH) {
                 cur.phase = UpdatePhase::Failed;
                 cur.error = UpdateError::WriteFailed;
-                self->PublishStatus(cur);
+                st->PublishStatus(cur);
                 return 0;
             }
             downloadTarget = std::wstring(tmpDir, tLen) + L"WinMonitor_update.exe";
@@ -753,9 +786,9 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
         int lastReportedPct = -1;
         HttpFetchResult dlRes{};
         bool ok = FetchWithSystemProxyFallback(
-            cur.downloadUrl, false, downloadTarget, &self->cancel_,
-            [self](void* h) { self->SetActiveHttpSession(h); },
-            [self](void* h) -> bool { return self->TakeActiveHttpSession(h); },
+            cur.downloadUrl, false, downloadTarget, &st->cancel,
+            [&st](void* h) { st->SetActiveHttpSession(h); },
+            [&st](void* h) -> bool { return st->TakeActiveHttpSession(h); },
             [&](uint64_t got, uint64_t total) {
                 uint64_t denom = (total > 0) ? total : cur.assetSizeBytes;
                 int pct = (denom > 0) ? static_cast<int>(std::min<uint64_t>(100, (got * 100ULL) / denom)) : 0;
@@ -764,12 +797,12 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
                     cur.downloadedBytes = got;
                     if (denom > 0) cur.assetSizeBytes = denom;
                     cur.progressPercent = pct;
-                    self->PublishStatus(cur);
+                    st->PublishStatus(cur);
                 }
             },
             dlRes);
 
-        if (self->cancel_.load()) {
+        if (st->cancel.load()) {
             DeleteFileW(downloadTarget.c_str());
             return 0;
         }
@@ -779,7 +812,7 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
             DeleteFileW(downloadTarget.c_str());
             cur.phase = UpdatePhase::Failed;
             cur.error = UpdateError::NetworkFailed;
-            self->PublishStatus(cur);
+            st->PublishStatus(cur);
             return 0;
         }
 
@@ -787,7 +820,7 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
             DeleteFileW(downloadTarget.c_str());
             cur.phase = UpdatePhase::Failed;
             cur.error = UpdateError::InvalidPayload;
-            self->PublishStatus(cur);
+            st->PublishStatus(cur);
             return 0;
         }
 
@@ -799,7 +832,7 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
                 DeleteFileW(downloadTarget.c_str());
                 cur.phase = UpdatePhase::Failed;
                 cur.error = UpdateError::WriteFailed;
-                self->PublishStatus(cur);
+                st->PublishStatus(cur);
                 return 0;
             }
             if (!MoveFileExW(downloadTarget.c_str(), curExePath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -807,7 +840,7 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
                 DeleteFileW(downloadTarget.c_str());
                 cur.phase = UpdatePhase::Failed;
                 cur.error = UpdateError::WriteFailed;
-                self->PublishStatus(cur);
+                st->PublishStatus(cur);
                 return 0;
             }
 
@@ -820,13 +853,13 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
                 CloseHandle(pi.hProcess);
                 cur.phase = UpdatePhase::ReadyToRestart;
                 cur.progressPercent = 100;
-                self->PublishStatus(cur);
-                if (onExit) onExit();
+                st->PublishStatus(cur);
+                if (onExit && !st->cancel.load()) onExit();
                 return 0;
             }
             cur.phase = UpdatePhase::Failed;
             cur.error = UpdateError::WriteFailed;
-            self->PublishStatus(cur);
+            st->PublishStatus(cur);
             return 0;
         }
 
@@ -849,13 +882,13 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
         if (reinterpret_cast<intptr_t>(hExec) > 32) {
             cur.phase = UpdatePhase::ReadyToRestart;
             cur.progressPercent = 100;
-            self->PublishStatus(cur);
-            if (onExit) onExit();
+            st->PublishStatus(cur);
+            if (onExit && !st->cancel.load()) onExit();
         } else {
             DeleteFileW(downloadTarget.c_str());
             cur.phase = UpdatePhase::Failed;
             cur.error = UpdateError::WriteFailed;
-            self->PublishStatus(cur);
+            st->PublishStatus(cur);
         }
         return 0;
     }, ctx, 0, nullptr);

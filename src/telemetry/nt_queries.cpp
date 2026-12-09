@@ -133,16 +133,16 @@ void NtTelemetryCollector::TrimTransientMemory(bool releaseProcessCaches) {
         return;
     }
 
-    if (spiBuffer_.capacity() > 384 * 1024) {
+    if (spiBuffer_.capacity() > 320 * 1024) {
         std::vector<uint8_t>(256 * 1024).swap(spiBuffer_);
     }
-    servicePidMap_.clear();
+    std::unordered_map<uint32_t, std::wstring>().swap(servicePidMap_);
     lastServiceRefreshMs_ = 0;
-    nextProcMapScratch_.clear();
-    curNicScratch_.clear();
-    subTickProcsScratch_.clear();
-    if (exeDescCache_.size() > 160) exeDescCache_.clear();
-    if (comGuidCache_.size() > 64) comGuidCache_.clear();
+    std::unordered_map<ProcInstanceKey, PrevProcCounters, ProcInstanceKeyHash>().swap(nextProcMapScratch_);
+    std::unordered_map<uint64_t, NicCounters>().swap(curNicScratch_);
+    std::vector<CycleFallbackRef>().swap(subTickProcsScratch_);
+    if (exeDescCache_.size() > 140) std::unordered_map<std::wstring, std::wstring>().swap(exeDescCache_);
+    if (comGuidCache_.size() > 48) std::unordered_map<std::wstring, std::wstring>().swap(comGuidCache_);
 }
 
 uint64_t NtTelemetryCollector::QuerySelfPrivateWorkingSet() noexcept {

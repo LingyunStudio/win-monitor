@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(WinMonitor VERSION 1.3.0 LANGUAGES CXX)
+project(WinMonitor VERSION 1.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,15 +40,20 @@ target_compile_definitions(WinMonitor PRIVATE
 
 if(MSVC)
     string(REPLACE "/O2" "/O1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+    string(REPLACE "/Ob2" "/Ob1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+    string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
     set_property(TARGET WinMonitor PROPERTY
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    )
+    target_compile_definitions(WinMonitor PRIVATE
+        $<$<CONFIG:Release>:_HAS_EXCEPTIONS=0>
     )
     target_compile_options(WinMonitor PRIVATE
         /utf-8
         /W4
-        /EHsc
         /GR-
-        $<$<CONFIG:Release>:/GL /Gy /Gw /GF /Zc:inline>
+        $<$<CONFIG:Debug>:/EHsc>
+        $<$<CONFIG:Release>:/EHs-c- /GL /Gy /Gw /GF /Zc:inline>
     )
     target_link_options(WinMonitor PRIVATE
         /MANIFEST:EMBED
@@ -56,7 +61,11 @@ if(MSVC)
         /DELAYLOAD:shell32.dll
         /DELAYLOAD:version.dll
         /DELAYLOAD:winhttp.dll
-        $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF=5 /INCREMENTAL:NO>
+        /DELAYLOAD:iphlpapi.dll
+        $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF=10 /INCREMENTAL:NO /DEBUG:NONE /FILEALIGN:512 /NOCOFFGRPINFO /NODEFAULTLIB:libucrt.lib>
+    )
+    target_link_libraries(WinMonitor PRIVATE
+        $<$<CONFIG:Release>:ucrt>
     )
 endif()
 

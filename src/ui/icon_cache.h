@@ -20,6 +20,7 @@ public:
 private:
     struct CachedIcon {
         ComPtr<ID2D1Bitmap> bitmap;
+        uint32_t lastUse = 0;
         bool attempted = false;
     };
     std::unordered_map<std::wstring, CachedIcon> cache_;
@@ -27,4 +28,5 @@ private:
     std::vector<uint32_t> scratchPixels_;
     ID2D1RenderTarget* boundRt_ = nullptr;
     size_t maxEntries_ = 72;
+    uint32_t useCounter_ = 0;
 };
