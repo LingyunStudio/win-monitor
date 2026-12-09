@@ -133,6 +133,8 @@ const wchar_t* Tr(S id) noexcept {
         { L"窗口宽度", L"視窗寬度", L"Overlay Width", L"ウィンドウ幅" },
         { L"支持直接拖动悬浮窗左右边缘调节", L"支援直接拖曳懸浮窗左右邊緣調整", L"Drag left or right overlay edge to resize", L"左右端のドラッグでも調整可能" },
         { L"自动隐藏标题栏", L"自動隱藏標題列", L"Auto-hide Title Bar", L"タイトルバーを自動非表示" },
+        { L"其它程序全屏时隐藏", L"其他程式全螢幕時隱藏", L"Hide When Another App Is Fullscreen", L"他アプリの全画面時に非表示" },
+        { L"游戏、视频等全屏时自动让路，退出全屏后恢复", L"遊戲、影片等全螢幕時自動讓位，離開後恢復", L"Steps aside for fullscreen games & videos, returns after", L"全画面のゲームや動画中は隠れ、終了後に復帰" },
         { L"鼠标点击穿透", L"滑鼠點擊穿透", L"Mouse Click-Through", L"クリック透過モード" },
         { L"Ctrl+Alt+U 解锁", L"Ctrl+Alt+U 解鎖", L"Press Ctrl+Alt+U to unlock", L"Ctrl+Alt+U で解除" },
         { L"显示内容", L"顯示內容", L"Visible Metrics", L"表示項目" },

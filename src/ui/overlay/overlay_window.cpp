@@ -76,6 +76,8 @@ bool OverlayWindow::Create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFac
 void OverlayWindow::Destroy() {
     DiscardDeviceResources();
     if (hwnd_) {
+        if (fullscreenTimerOn_) KillTimer(hwnd_, kTimerFullscreenCheck);
+        fullscreenTimerOn_ = false;
         DestroyWindow(hwnd_);
         hwnd_ = nullptr;
     }
@@ -100,17 +102,31 @@ void OverlayWindow::ClampPositionToMonitor(int& x, int& y, int w, int h) const n
 
 void OverlayWindow::Show() {
     if (!hwnd_) return;
+    userVisible_ = true;
+    fullscreenSuppressed_ = false;
+    // An explicit Show while another app is fullscreen means the user wants it on top of
+    // that app: honor it until that window leaves fullscreen.
+    fullscreenOverrideWnd_ = settings_.overlayHideOnFullscreen ? FindForeignFullscreenWindow() : nullptr;
+    ShowPhysically();
+    UpdateFullscreenWatch();
+    if (onStateChanged) onStateChanged();
+}
+
+void OverlayWindow::ShowPhysically() {
     UpdateWindowSizeToFit();
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     Render();
-    if (onStateChanged) onStateChanged();
 }
 
 void OverlayWindow::Hide() {
     if (!hwnd_) return;
+    userVisible_ = false;
+    fullscreenSuppressed_ = false;
+    fullscreenOverrideWnd_ = nullptr;
     ShowWindow(hwnd_, SW_HIDE);
     DiscardDeviceResources();
+    UpdateFullscreenWatch();
     if (onStateChanged) onStateChanged();
 }
 
@@ -120,7 +136,93 @@ void OverlayWindow::Toggle() {
 }
 
 bool OverlayWindow::IsVisible() const noexcept {
-    return hwnd_ && IsWindowVisible(hwnd_);
+    // A fullscreen-suppressed overlay still counts as "shown" from the user's point of view.
+    return hwnd_ && (IsWindowVisible(hwnd_) || fullscreenSuppressed_);
+}
+
+void OverlayWindow::UpdateFullscreenWatch() {
+    if (!hwnd_) return;
+    const bool want = userVisible_ && settings_.overlayHideOnFullscreen;
+    if (want && !fullscreenTimerOn_) {
+        fullscreenTimerOn_ = SetTimer(hwnd_, kTimerFullscreenCheck, kFullscreenCheckMs, nullptr) != 0;
+    } else if (!want && fullscreenTimerOn_) {
+        KillTimer(hwnd_, kTimerFullscreenCheck);
+        fullscreenTimerOn_ = false;
+    }
+    if (!want) {
+        fullscreenOverrideWnd_ = nullptr;
+        if (fullscreenSuppressed_) {
+            // Option was switched off while hidden: bring the overlay back right away.
+            fullscreenSuppressed_ = false;
+            if (userVisible_) ShowPhysically();
+        }
+    } else {
+        CheckFullscreenState();
+    }
+}
+
+void OverlayWindow::CheckFullscreenState() {
+    if (!hwnd_ || !userVisible_ || !settings_.overlayHideOnFullscreen) return;
+
+    // While one of our own windows (main window / overlay) has focus, keep the current state.
+    if (HWND fg = GetForegroundWindow()) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        if (pid == GetCurrentProcessId()) return;
+    }
+
+    HWND fs = FindForeignFullscreenWindow();
+    if (fullscreenOverrideWnd_ && fs != fullscreenOverrideWnd_) {
+        fullscreenOverrideWnd_ = nullptr; // That fullscreen session is over
+    }
+    const bool shouldHide = (fs != nullptr && fs != fullscreenOverrideWnd_);
+    if (shouldHide && !fullscreenSuppressed_) {
+        fullscreenSuppressed_ = true;
+        ShowWindow(hwnd_, SW_HIDE);
+        DiscardDeviceResources();
+    } else if (!shouldHide && fullscreenSuppressed_) {
+        fullscreenSuppressed_ = false;
+        ShowPhysically();
+    }
+}
+
+HWND OverlayWindow::FindForeignFullscreenWindow() const noexcept {
+    if (!hwnd_) return nullptr;
+    HWND fg = GetForegroundWindow();
+    if (!fg) return nullptr;
+    if (HWND root = GetAncestor(fg, GA_ROOT)) fg = root;
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    if (pid == GetCurrentProcessId()) return nullptr;
+    if (!IsWindowVisible(fg) || IsIconic(fg)) return nullptr;
+
+    // Desktop and taskbar cover the monitor too, but are never "fullscreen apps".
+    wchar_t cls[64]{};
+    GetClassNameW(fg, cls, static_cast<int>(std::size(cls)));
+    if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 ||
+        wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0) {
+        return nullptr;
+    }
+
+    // A regular maximized window (with caption) is not fullscreen, even with an auto-hide taskbar.
+    const LONG_PTR style = GetWindowLongPtrW(fg, GWL_STYLE);
+    if (IsZoomed(fg) && (style & WS_CAPTION) == WS_CAPTION) return nullptr;
+
+    // Only react to fullscreen on the monitor the overlay lives on.
+    HMONITOR fgMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONULL);
+    HMONITOR ovMon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    if (!fgMon || fgMon != ovMon) return nullptr;
+
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    RECT wr{};
+    if (!GetMonitorInfoW(fgMon, &mi) || !GetWindowRect(fg, &wr)) return nullptr;
+    const RECT& m = mi.rcMonitor;
+    if (wr.left <= m.left && wr.top <= m.top && wr.right >= m.right && wr.bottom >= m.bottom) {
+        return fg;
+    }
+    return nullptr;
 }
 
 void OverlayWindow::SetClickThrough(bool enable) {
@@ -161,6 +263,7 @@ void OverlayWindow::ApplySettings(const AppSettings& settings) {
         UpdateWindowSizeToFit();
         Render();
     }
+    UpdateFullscreenWatch();
 }
 
 bool OverlayWindow::GetCurrentWindowPos(int& outX, int& outY) const noexcept {
@@ -482,6 +585,13 @@ LRESULT CALLBACK OverlayWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
 LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+    case WM_TIMER:
+        if (wParam == kTimerFullscreenCheck) {
+            CheckFullscreenState();
+            return 0;
+        }
+        break;
+
     case WM_ERASEBKGND:
         return 1;
 

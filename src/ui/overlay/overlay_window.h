@@ -47,6 +47,13 @@ private:
     void Render();
     void ShowContextMenu(int screenX, int screenY);
 
+    // Fullscreen auto-hide: physically hides the window while another app is fullscreen
+    // on the same monitor, without changing the user-facing visible state.
+    void UpdateFullscreenWatch();
+    void CheckFullscreenState();
+    HWND FindForeignFullscreenWindow() const noexcept;
+    void ShowPhysically();
+
     struct OverlayColors {
         bool isDarkGlass = true;
         bool useNestedCards = false; // False on translucent styles to avoid muddy box-in-box banding!
@@ -116,6 +123,10 @@ private:
     std::vector<WatchedAppItem> items_;
 
     bool clickThrough_ = false;
+    bool userVisible_ = false;          // What the user asked for (Show/Hide/Toggle)
+    bool fullscreenSuppressed_ = false; // Temporarily hidden because another app went fullscreen
+    bool fullscreenTimerOn_ = false;
+    HWND fullscreenOverrideWnd_ = nullptr; // User re-showed the overlay over this fullscreen window
     bool mouseInside_ = false;
     int scrollOffset_ = 0;
     int hoverBtn_ = -1;

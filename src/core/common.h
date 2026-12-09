@@ -140,6 +140,7 @@ struct AppSettings {
     uint8_t       overlayOpacity       = 72;  // 35..100 (% background opacity; 72% gives >8:1 AAA contrast on white!)
     uint8_t       overlayWidthScale    = 100; // 70..140 (% width scale across all overlay layouts)
     bool          overlayAutoHideHeader = false;
+    bool          overlayHideOnFullscreen = true; // Get out of the way while another app runs fullscreen (games, videos)
     int32_t       overlayPosX          = INT32_MIN; // INT32_MIN = auto top-right
     int32_t       overlayPosY          = INT32_MIN;
 
@@ -202,6 +203,7 @@ inline void LoadAppSettings(AppSettings& s) {
     s.overlayOpacity        = static_cast<uint8_t>(std::clamp(getInt(L"Overlay", L"Opacity", 72), 35, 100));
     s.overlayWidthScale     = static_cast<uint8_t>(std::clamp(getInt(L"Overlay", L"WidthScale", 100), 70, 140));
     s.overlayAutoHideHeader = getInt(L"Overlay", L"AutoHideHeader", 0) != 0;
+    s.overlayHideOnFullscreen = getInt(L"Overlay", L"HideOnFullscreen", 1) != 0;
     s.overlayPosX           = getInt(L"Overlay", L"PosX", INT32_MIN);
     s.overlayPosY           = getInt(L"Overlay", L"PosY", INT32_MIN);
     s.ovShowCpu             = getInt(L"Overlay", L"ShowCpu", 1) != 0;
@@ -252,6 +254,7 @@ inline void SaveAppSettings(const AppSettings& s) {
     setInt(L"Overlay", L"Opacity", static_cast<int>(s.overlayOpacity));
     setInt(L"Overlay", L"WidthScale", static_cast<int>(s.overlayWidthScale));
     setInt(L"Overlay", L"AutoHideHeader", s.overlayAutoHideHeader ? 1 : 0);
+    setInt(L"Overlay", L"HideOnFullscreen", s.overlayHideOnFullscreen ? 1 : 0);
     if (s.overlayPosX != INT32_MIN && s.overlayPosY != INT32_MIN) {
         setInt(L"Overlay", L"PosX", s.overlayPosX);
         setInt(L"Overlay", L"PosY", s.overlayPosY);

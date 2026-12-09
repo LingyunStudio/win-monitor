@@ -101,7 +101,8 @@ enum SettingsCtrlId : int {
     SET_ACT_CLEAR_PINS = 19,
     SET_ACT_UPDATE = 25,
     SET_ACT_OPEN_RELEASES = 26,
-    SET_ACT_COPY_RELEASES = 27
+    SET_ACT_COPY_RELEASES = 27,
+    SET_OV_HIDE_FULLSCREEN = 28
 };
 
 inline bool HitRect(const D2D1_RECT_F& r, float x, float y) noexcept {

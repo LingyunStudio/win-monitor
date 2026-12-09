@@ -120,7 +120,7 @@ void OverlayWindow::DrawCrispText(
 }
 
 void OverlayWindow::Render() {
-    if (!hwnd_ || !IsVisible()) return;
+    if (!hwnd_ || !IsWindowVisible(hwnd_)) return; // Also skips while fullscreen-suppressed
 
     UINT dpi = GetDpiForWindow(hwnd_);
     float scale = static_cast<float>(dpi) / 96.0f;

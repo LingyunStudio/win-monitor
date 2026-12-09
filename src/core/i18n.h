@@ -163,6 +163,8 @@ enum class S : uint16_t {
     SetOvWidth,
     SetOvWidthSub,
     SetOvAutoHide,
+    SetOvHideFullscreen,
+    SetOvHideFullscreenSub,
     SetOvClickThrough,
     SetOvClickThroughSub,
     SetGrpOvContent,

@@ -360,11 +360,11 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcStage, 8.0f, 8.0f), brush_.Get(), 1.0f);
         y += stageH + 10.0f;
 
-        // Card 1: 外观与布局 (6 rows)
+        // Card 1: 外观与布局 (7 rows)
         drawGroupLabel(I18n::Tr(I18n::S::SetGrpOvAppear));
         const float rH = 41.0f;
         float cTop = y;
-        drawCardBg(cTop, cTop + rH * 6.0f);
+        drawCardBg(cTop, cTop + rH * 7.0f);
 
         drawRowSegment(y, rH, I18n::Tr(I18n::S::SetOvStyle), nullptr, SET_OV_STYLE, static_cast<int>(settings_.overlayStyle), 312.0f,
                        { I18n::Tr(I18n::S::StyleDarkGlass), I18n::Tr(I18n::S::StyleUltraClear),
@@ -386,6 +386,10 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         y += rH; drawRowSep(y);
 
         drawRowToggle(xL, xR, y, rH, I18n::Tr(I18n::S::SetOvAutoHide), nullptr, SET_OV_AUTOHIDE, settings_.overlayAutoHideHeader);
+        y += rH; drawRowSep(y);
+
+        drawRowToggle(xL, xR, y, rH, I18n::Tr(I18n::S::SetOvHideFullscreen), I18n::Tr(I18n::S::SetOvHideFullscreenSub),
+                      SET_OV_HIDE_FULLSCREEN, settings_.overlayHideOnFullscreen);
         y += rH; drawRowSep(y);
 
         drawRowToggle(xL, xR, y, rH, I18n::Tr(I18n::S::SetOvClickThrough), I18n::Tr(I18n::S::SetOvClickThroughSub), SET_OV_CLICKTHROUGH, overlay_.IsClickThrough());
@@ -838,6 +842,7 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
         case SET_OV_STYLE:        settings_.overlayStyle = static_cast<OverlayStyle>(item.value); break;
         case SET_OV_LAYOUT:       settings_.overlayLayout = static_cast<OverlayLayout>(item.value); break;
         case SET_OV_AUTOHIDE:     settings_.overlayAutoHideHeader = (item.value != 0); break;
+        case SET_OV_HIDE_FULLSCREEN: settings_.overlayHideOnFullscreen = (item.value != 0); break;
         case SET_OV_CLICKTHROUGH: overlay_.SetClickThrough(item.value != 0); InvalidateRect(hwnd_, nullptr, FALSE); return true;
         case SET_OV_SHOW_CPU:     settings_.ovShowCpu = (item.value != 0); break;
         case SET_OV_SHOW_MEM:     settings_.ovShowMem = (item.value != 0); break;

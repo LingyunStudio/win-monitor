@@ -19,6 +19,8 @@ constexpr float kFooterHeightDip      = 25.0f;
 constexpr float kCompactBarH          = 34.0f;
 constexpr int   kMaxVisibleRows       = 8;
 constexpr float kResizeEdgeDip        = 6.0f;
+constexpr UINT_PTR kTimerFullscreenCheck = 0x4F01;
+constexpr UINT     kFullscreenCheckMs    = 700;
 
 struct CompactBarSpec {
     float dotX = 13.0f;
