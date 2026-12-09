@@ -10,6 +10,7 @@ OverlayWindow::~OverlayWindow() {
 }
 
 bool OverlayWindow::Create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFactory* dwriteFactory) {
+    hInst_ = hInst;
     d2dFactory_ = d2dFactory;
     dwriteFactory_ = dwriteFactory;
     roundStroke_ = UiDraw::CreateRoundStrokeStyle(d2dFactory_);
@@ -23,32 +24,15 @@ bool OverlayWindow::Create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFac
     wc.lpszClassName = kOverlayClassName;
     RegisterClassExW(&wc);
 
-    if (dwriteFactory_) {
-        auto makeFmt = [&](const wchar_t* font, DWRITE_FONT_WEIGHT weight, float sz, ComPtr<IDWriteTextFormat>& out) {
-            dwriteFactory_->CreateTextFormat(
-                font, nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                sz, L"zh-CN", out.GetAddressOf());
-            if (!out) {
-                dwriteFactory_->CreateTextFormat(
-                    L"Microsoft YaHei UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                    sz, L"zh-CN", out.GetAddressOf());
-            }
-            if (out) {
-                out->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-                DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-                ComPtr<IDWriteInlineObject> ellipsis;
-                dwriteFactory_->CreateEllipsisTrimmingSign(out.Get(), ellipsis.GetAddressOf());
-                out->SetTrimming(&trim, ellipsis.Get());
-            }
-        };
+    WNDCLASSEXW twc{};
+    twc.cbSize        = sizeof(twc);
+    twc.style         = CS_HREDRAW | CS_VREDRAW;
+    twc.lpfnWndProc   = OverlayWindow::TooltipWndProc;
+    twc.hInstance     = hInst;
+    twc.lpszClassName = kOvTooltipClassName;
+    RegisterClassExW(&twc);
 
-        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.4f, fmtHeader_);
-        makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      14.6f, fmtBigVal_);
-        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.9f, fmtNetVal_);
-        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.9f, fmtRowName_);
-        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.7f, fmtRowMetric_);
-        makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    10.8f, fmtCaption_);
-    }
+    CreateTextFormats();
 
     RECT workArea{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
@@ -65,7 +49,7 @@ bool OverlayWindow::Create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFac
     hwnd_ = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
         kOverlayClassName,
-        L"WinMonitor 桌面悬浮窗",
+        I18n::Tr(I18n::S::OvWindowTitle),
         WS_POPUP,
         initX, initY, initW, initH,
         nullptr, nullptr, hInst, this);
@@ -73,9 +57,47 @@ bool OverlayWindow::Create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFac
     return hwnd_ != nullptr;
 }
 
+void OverlayWindow::CreateTextFormats() {
+    if (!dwriteFactory_) return;
+    const wchar_t* locale = I18n::GetLocaleName();
+    activeFontLangIdx_ = I18n::ActiveLangIndex();
+
+    auto makeFmt = [&](const wchar_t* font, DWRITE_FONT_WEIGHT weight, float sz, ComPtr<IDWriteTextFormat>& out) {
+        out.Reset();
+        dwriteFactory_->CreateTextFormat(
+            font, nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            sz, locale, out.GetAddressOf());
+        if (!out) {
+            dwriteFactory_->CreateTextFormat(
+                L"Microsoft YaHei UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                sz, locale, out.GetAddressOf());
+        }
+        if (out) {
+            out->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+            ComPtr<IDWriteInlineObject> ellipsis;
+            dwriteFactory_->CreateEllipsisTrimmingSign(out.Get(), ellipsis.GetAddressOf());
+            out->SetTrimming(&trim, ellipsis.Get());
+        }
+    };
+
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.4f, fmtHeader_);
+    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      14.6f, fmtBigVal_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.9f, fmtNetVal_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.9f, fmtRowName_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.7f, fmtRowMetric_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    10.8f, fmtCaption_);
+}
+
 void OverlayWindow::Destroy() {
+    HideOverlayTooltip();
+    if (tipHwnd_) {
+        DestroyWindow(tipHwnd_);
+        tipHwnd_ = nullptr;
+    }
     DiscardDeviceResources();
     if (hwnd_) {
+        KillTimer(hwnd_, kTimerOvTooltip);
         if (fullscreenTimerOn_) KillTimer(hwnd_, kTimerFullscreenCheck);
         fullscreenTimerOn_ = false;
         DestroyWindow(hwnd_);
@@ -121,6 +143,7 @@ void OverlayWindow::ShowPhysically() {
 
 void OverlayWindow::Hide() {
     if (!hwnd_) return;
+    HideOverlayTooltip();
     userVisible_ = false;
     fullscreenSuppressed_ = false;
     fullscreenOverrideWnd_ = nullptr;
@@ -247,6 +270,10 @@ void OverlayWindow::SetTheme(const ThemePalette& palette) {
 void OverlayWindow::ApplySettings(const AppSettings& settings) {
     const bool firstPosRestore = (settings_.overlayPosX == INT32_MIN && settings.overlayPosX != INT32_MIN);
     settings_ = settings;
+    if (I18n::ActiveLangIndex() != activeFontLangIdx_) {
+        CreateTextFormats();
+        if (hwnd_) SetWindowTextW(hwnd_, I18n::Tr(I18n::S::OvWindowTitle));
+    }
     if (hwnd_ && firstPosRestore && settings_.overlayPosX != INT32_MIN && settings_.overlayPosY != INT32_MIN) {
         UINT dpi = GetDpiForWindow(hwnd_);
         float scale = static_cast<float>(dpi) / 96.0f;
@@ -317,7 +344,8 @@ void OverlayWindow::ComputeDesiredDipSize(float& outW, float& outH) const noexce
 
         const bool showCpu = settings_.ovShowCpu ||
             (!settings_.ovShowMem && !settings_.ovShowGpu && !settings_.ovShowNet && !settings_.ovShowDisk);
-        float h = 14.0f; // top 7 + bottom 7
+        const bool showMiniBar = (!clickThrough_ && mouseInside_);
+        float h = showMiniBar ? 37.0f : 14.0f; // Reserve 23px non-overlapping top strip on hover + top/bottom padding
         bool hasPrev = false;
         if (showCpu) {
             h += 26.0f;
@@ -583,6 +611,115 @@ LRESULT CALLBACK OverlayWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     return self ? self->HandleMessage(msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+LRESULT CALLBACK OverlayWindow::TooltipWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* self = reinterpret_cast<OverlayWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_NCCREATE) {
+        const auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        self = static_cast<OverlayWindow*>(cs->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    if (msg == WM_PAINT && self) {
+        PAINTSTRUCT ps{};
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        UINT dpi = GetDpiForWindow(hwnd);
+        int fontH = -MulDiv(9, static_cast<int>(dpi), 72);
+        HFONT hFont = CreateFontW(fontH, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
+                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                  CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        HGDIOBJ oldFont = hFont ? SelectObject(hdc, hFont) : nullptr;
+        COLORREF bgCol  = self->tipDark_ ? RGB(28, 32, 40) : RGB(248, 250, 252);
+        COLORREF brdCol = self->tipDark_ ? RGB(72, 80, 96) : RGB(196, 202, 212);
+        COLORREF txtCol = self->tipDark_ ? RGB(244, 246, 250) : RGB(24, 24, 27);
+        HBRUSH hBr = CreateSolidBrush(bgCol);
+        HPEN hPen = CreatePen(PS_SOLID, 1, brdCol);
+        HGDIOBJ oldBr = SelectObject(hdc, hBr);
+        HGDIOBJ oldPen = SelectObject(hdc, hPen);
+        Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, txtCol);
+        DrawTextW(hdc, self->tipText_.c_str(), static_cast<int>(self->tipText_.size()),
+                  &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(hdc, oldBr);
+        SelectObject(hdc, oldPen);
+        DeleteObject(hBr);
+        DeleteObject(hPen);
+        if (oldFont) SelectObject(hdc, oldFont);
+        if (hFont) DeleteObject(hFont);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void OverlayWindow::ShowOverlayTooltip(int btnId) {
+    if (!hwnd_ || clickThrough_ || !IsWindowVisible(hwnd_)) return;
+    const wchar_t* text = nullptr;
+    D2D1_RECT_F btnRc{};
+    if (btnId == 0) { text = I18n::Tr(I18n::S::TipOvStyle); btnRc = rcBtnStyle_; }
+    else if (btnId == 1) { text = I18n::Tr(I18n::S::TipOvSettings); btnRc = rcBtnSettings_; }
+    else if (btnId == 2) { text = I18n::Tr(I18n::S::TipOvLock); btnRc = rcBtnLock_; }
+    else if (btnId == 3) { text = I18n::Tr(I18n::S::TipOvMain); btnRc = rcBtnMain_; }
+    else if (btnId == 4) { text = I18n::Tr(I18n::S::TipOvClose); btnRc = rcBtnClose_; }
+    if (!text || btnRc.right <= btnRc.left) return;
+
+    tipText_ = text;
+    tipDark_ = ResolveColors().isDarkGlass;
+    if (!tipHwnd_) {
+        tipHwnd_ = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            kOvTooltipClassName, L"", WS_POPUP,
+            0, 0, 10, 10, hwnd_, nullptr, hInst_, this);
+        if (!tipHwnd_) return;
+    }
+
+    UINT dpi = GetDpiForWindow(hwnd_);
+    float scale = static_cast<float>(dpi) / 96.0f;
+    HDC hdc = GetDC(tipHwnd_);
+    int fontH = -MulDiv(9, static_cast<int>(dpi), 72);
+    HFONT hFont = CreateFontW(fontH, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
+                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                              CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    HGDIOBJ oldFont = hFont ? SelectObject(hdc, hFont) : nullptr;
+    SIZE sz{};
+    GetTextExtentPoint32W(hdc, tipText_.c_str(), static_cast<int>(tipText_.size()), &sz);
+    if (oldFont) SelectObject(hdc, oldFont);
+    if (hFont) DeleteObject(hFont);
+    ReleaseDC(tipHwnd_, hdc);
+
+    int padX = static_cast<int>(10.0f * scale + 0.5f);
+    int padY = static_cast<int>(5.0f * scale + 0.5f);
+    int w = sz.cx + padX * 2;
+    int h = sz.cy + padY * 2;
+
+    RECT wndRc{};
+    GetWindowRect(hwnd_, &wndRc);
+    int cx = wndRc.left + static_cast<int>(((btnRc.left + btnRc.right) * 0.5f) * scale);
+    int x = cx - w / 2;
+    int y = wndRc.bottom + static_cast<int>(6.0f * scale);
+
+    HMONITOR hMon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (hMon && GetMonitorInfoW(hMon, &mi)) {
+        if (y + h > mi.rcWork.bottom) y = wndRc.top - h - static_cast<int>(6.0f * scale);
+        x = std::clamp<int>(x, mi.rcWork.left + 4, std::max<int>(mi.rcWork.left + 4, mi.rcWork.right - w - 4));
+        y = std::clamp<int>(y, mi.rcWork.top + 4, std::max<int>(mi.rcWork.top + 4, mi.rcWork.bottom - h - 4));
+    }
+
+    SetWindowPos(tipHwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    InvalidateRect(tipHwnd_, nullptr, TRUE);
+}
+
+void OverlayWindow::HideOverlayTooltip() {
+    tipPendingBtn_ = -1;
+    if (hwnd_) KillTimer(hwnd_, kTimerOvTooltip);
+    if (tipHwnd_ && IsWindowVisible(tipHwnd_)) {
+        ShowWindow(tipHwnd_, SW_HIDE);
+    }
+}
+
 LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_TIMER:
@@ -590,7 +727,21 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             CheckFullscreenState();
             return 0;
         }
+        if (wParam == kTimerOvTooltip) {
+            KillTimer(hwnd_, kTimerOvTooltip);
+            if (hoverBtn_ != -1 && hoverBtn_ == tipPendingBtn_) {
+                ShowOverlayTooltip(hoverBtn_);
+            }
+            return 0;
+        }
         break;
+
+    case WM_DISPLAYCHANGE:
+        if (IsWindowVisible(hwnd_)) {
+            UpdateWindowSizeToFit();
+            Render();
+        }
+        return 0;
 
     case WM_ERASEBKGND:
         return 1;
@@ -713,12 +864,21 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         const bool enterChanged = !mouseInside_;
-        if (enterChanged || newHoverBtn != hoverBtn_ || newHoverRm != hoverRemoveRow_) {
+        const bool btnChanged = (newHoverBtn != hoverBtn_);
+        if (enterChanged || btnChanged || newHoverRm != hoverRemoveRow_) {
             mouseInside_ = true;
             hoverBtn_ = newHoverBtn;
             hoverRemoveRow_ = newHoverRm;
-            if (enterChanged && settings_.overlayAutoHideHeader &&
-                settings_.overlayLayout == OverlayLayout::StandardCard) {
+            if (btnChanged) {
+                HideOverlayTooltip();
+                if (hoverBtn_ != -1 && !clickThrough_) {
+                    tipPendingBtn_ = hoverBtn_;
+                    SetTimer(hwnd_, kTimerOvTooltip, 450, nullptr);
+                }
+            }
+            if (enterChanged &&
+                ((settings_.overlayAutoHideHeader && settings_.overlayLayout == OverlayLayout::StandardCard) ||
+                 (!clickThrough_ && settings_.overlayLayout == OverlayLayout::MiniCard))) {
                 UpdateWindowSizeToFit();
             }
             Render();
@@ -727,12 +887,13 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     case WM_MOUSELEAVE:
+        HideOverlayTooltip();
         if (mouseInside_ || hoverBtn_ != -1 || hoverRemoveRow_ != -1) {
             mouseInside_ = false;
             hoverBtn_ = -1;
             hoverRemoveRow_ = -1;
-            if (settings_.overlayAutoHideHeader &&
-                settings_.overlayLayout == OverlayLayout::StandardCard) {
+            if ((settings_.overlayAutoHideHeader && settings_.overlayLayout == OverlayLayout::StandardCard) ||
+                (!clickThrough_ && settings_.overlayLayout == OverlayLayout::MiniCard)) {
                 UpdateWindowSizeToFit();
             }
             Render();
@@ -740,6 +901,7 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_RBUTTONUP: {
+        HideOverlayTooltip();
         POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         ClientToScreen(hwnd_, &pt);
         ShowContextMenu(pt.x, pt.y);
@@ -747,6 +909,7 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     case WM_LBUTTONDOWN: {
+        HideOverlayTooltip();
         float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
         float mx = static_cast<float>(GET_X_LPARAM(lParam)) / scale;
         float my = static_cast<float>(GET_Y_LPARAM(lParam)) / scale;

@@ -48,15 +48,18 @@ bool MainWindow::InitDirect2D() {
 
 bool MainWindow::CreateTextFormats() {
     if (!dwriteFactory_) return false;
+    const wchar_t* locale = I18n::GetLocaleName();
+    activeFontLangIdx_ = I18n::ActiveLangIndex();
 
     auto makeFmt = [&](const wchar_t* font, DWRITE_FONT_WEIGHT weight, float sizeDip, ComPtr<IDWriteTextFormat>& out) {
+        out.Reset();
         dwriteFactory_->CreateTextFormat(
             font, nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-            sizeDip, L"zh-CN", out.GetAddressOf());
+            sizeDip, locale, out.GetAddressOf());
         if (!out) {
             dwriteFactory_->CreateTextFormat(
                 L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                sizeDip, L"zh-CN", out.GetAddressOf());
+                sizeDip, locale, out.GetAddressOf());
         }
         if (out) {
             out->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -83,6 +86,8 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
     hInst_ = hInst;
     LoadAppSettings(settings_);
     I18n::SetLanguage(settings_.language);
+    sortCol_  = static_cast<SortColumn>(std::clamp<uint8_t>(settings_.defaultSortCol, 0, 7));
+    sortDesc_ = settings_.defaultSortDesc;
     metricEditMask_ = 0;
     for (MetricKind mk : settings_.dashboardMetrics) {
         metricEditMask_ |= static_cast<uint8_t>(1u << static_cast<uint8_t>(mk));
@@ -104,13 +109,28 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
 
     UINT dpi = GetDpiForSystem();
     float scale = static_cast<float>(dpi) / 96.0f;
-    int winW = static_cast<int>(1120.0f * scale);
-    int winH = static_cast<int>(730.0f * scale);
+    int minW = static_cast<int>(880.0f * scale);
+    int minH = static_cast<int>(540.0f * scale);
+    int winW = (settings_.mainWinW >= minW) ? settings_.mainWinW : static_cast<int>(1120.0f * scale);
+    int winH = (settings_.mainWinH >= minH) ? settings_.mainWinH : static_cast<int>(730.0f * scale);
 
     RECT workArea{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
     int winX = workArea.left + std::max<int>(20, ((workArea.right - workArea.left) - winW) / 2);
     int winY = workArea.top + std::max<int>(20, ((workArea.bottom - workArea.top) - winH) / 2);
+
+    if (settings_.mainWinX != INT32_MIN && settings_.mainWinY != INT32_MIN) {
+        POINT center{ settings_.mainWinX + winW / 2, settings_.mainWinY + winH / 2 };
+        HMONITOR hMon = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        RECT area = workArea;
+        if (hMon && GetMonitorInfoW(hMon, &mi)) area = mi.rcWork;
+        winW = std::clamp<int>(winW, minW, std::max<int>(minW, area.right - area.left));
+        winH = std::clamp<int>(winH, minH, std::max<int>(minH, area.bottom - area.top));
+        winX = std::clamp<int>(settings_.mainWinX, area.left, std::max<int>(area.left, area.right - winW));
+        winY = std::clamp<int>(settings_.mainWinY, area.top,  std::max<int>(area.top,  area.bottom - winH));
+    }
 
     hwnd_ = CreateWindowExW(
         0,
@@ -216,6 +236,9 @@ void MainWindow::ApplyWindowChromeAndTopmost() {
 
 void MainWindow::ApplySettingsToAll(bool persist) {
     I18n::SetLanguage(settings_.language);
+    if (I18n::ActiveLangIndex() != activeFontLangIdx_) {
+        CreateTextFormats();
+    }
     theme_ = settings_.isDarkTheme ? ThemePalette::Dark() : ThemePalette::Light();
     ApplyWindowChromeAndTopmost();
     overlay_.SetTheme(theme_);
@@ -410,6 +433,7 @@ void MainWindow::RefreshServicesData() {
             filteredServiceIndices_.push_back(i);
         }
     }
+    SortFilteredServices();
     ClampScrollOffset();
 }
 
@@ -424,7 +448,61 @@ void MainWindow::RefreshStartupData() {
             filteredStartupIndices_.push_back(i);
         }
     }
+    SortFilteredStartupApps();
     ClampScrollOffset();
+}
+
+void MainWindow::SortFilteredServices() {
+    std::sort(filteredServiceIndices_.begin(), filteredServiceIndices_.end(), [&](size_t ia, size_t ib) {
+        const auto& a = services_[ia];
+        const auto& b = services_[ib];
+        int cmp = 0;
+        switch (svcSortCol_) {
+        case ServiceSortColumn::Name:
+            cmp = _wcsicmp(a.serviceName.c_str(), b.serviceName.c_str());
+            break;
+        case ServiceSortColumn::Description:
+            cmp = _wcsicmp(a.displayName.c_str(), b.displayName.c_str());
+            break;
+        case ServiceSortColumn::Pid:
+            cmp = (a.pid < b.pid) ? -1 : (a.pid > b.pid ? 1 : 0);
+            break;
+        case ServiceSortColumn::Status: {
+            int sa = (a.currentState == SERVICE_RUNNING) ? 1 : 0;
+            int sb = (b.currentState == SERVICE_RUNNING) ? 1 : 0;
+            cmp = (sa < sb) ? -1 : (sa > sb ? 1 : 0);
+            break;
+        }
+        }
+        if (cmp == 0) cmp = _wcsicmp(a.serviceName.c_str(), b.serviceName.c_str());
+        return svcSortDesc_ ? (cmp > 0) : (cmp < 0);
+    });
+}
+
+void MainWindow::SortFilteredStartupApps() {
+    std::sort(filteredStartupIndices_.begin(), filteredStartupIndices_.end(), [&](size_t ia, size_t ib) {
+        const auto& a = startupApps_[ia];
+        const auto& b = startupApps_[ib];
+        int cmp = 0;
+        switch (stSortCol_) {
+        case StartupSortColumn::Name:
+            cmp = _wcsicmp(a.name.c_str(), b.name.c_str());
+            break;
+        case StartupSortColumn::Command:
+            cmp = _wcsicmp(a.command.c_str(), b.command.c_str());
+            break;
+        case StartupSortColumn::Scope:
+            cmp = (static_cast<int>(a.isMachineScope) < static_cast<int>(b.isMachineScope)) ? -1 :
+                  (static_cast<int>(a.isMachineScope) > static_cast<int>(b.isMachineScope) ? 1 : 0);
+            break;
+        case StartupSortColumn::Status:
+            cmp = (static_cast<int>(a.isEnabled) < static_cast<int>(b.isEnabled)) ? -1 :
+                  (static_cast<int>(a.isEnabled) > static_cast<int>(b.isEnabled) ? 1 : 0);
+            break;
+        }
+        if (cmp == 0) cmp = _wcsicmp(a.name.c_str(), b.name.c_str());
+        return stSortDesc_ ? (cmp > 0) : (cmp < 0);
+    });
 }
 
 void MainWindow::SwitchTab(MainTab tab) {
@@ -479,6 +557,13 @@ void MainWindow::RefreshTelemetry() {
     if (needProcessEnum) {
         collector_.Collect(rawProcs_, sysSnap_);
         grouper_.UpdateFullTree(rawProcs_, collector_);
+        if (!ecoPids_.empty() || !suspendedPids_.empty()) {
+            std::unordered_set<uint32_t> alive;
+            alive.reserve(rawProcs_.size());
+            for (const auto& p : rawProcs_) alive.insert(p.pid);
+            std::erase_if(ecoPids_, [&](uint32_t pid) { return !alive.contains(pid); });
+            std::erase_if(suspendedPids_, [&](uint32_t pid) { return !alive.contains(pid); });
+        }
     } else {
         // Ultra-low-RAM & ultra-low-CPU background path when minimized to tray with overlay!
         collector_.CollectSystemOnly(sysSnap_);
@@ -542,6 +627,8 @@ void MainWindow::RebuildRowsOnly() {
                 filteredServiceIndices_.push_back(i);
             }
         }
+        SortFilteredServices();
+        if (selectedRow_ >= static_cast<int>(filteredServiceIndices_.size())) selectedRow_ = -1;
         ClampScrollOffset();
         return;
     }
@@ -555,6 +642,8 @@ void MainWindow::RebuildRowsOnly() {
                 filteredStartupIndices_.push_back(i);
             }
         }
+        SortFilteredStartupApps();
+        if (selectedRow_ >= static_cast<int>(filteredStartupIndices_.size())) selectedRow_ = -1;
         ClampScrollOffset();
         return;
     }
@@ -599,6 +688,133 @@ void MainWindow::ClampScrollOffset() {
     float viewH = std::max(0.0f, rcTableBody_.bottom - rcTableBody_.top);
     maxScrollY_ = std::max(0.0f, contentH - viewH);
     scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
+}
+
+void MainWindow::EnsureSelectedRowVisible() {
+    if (selectedRow_ < 0) return;
+    float viewH = std::max(0.0f, rcTableBody_.bottom - rcTableBody_.top);
+    if (viewH <= 0.0f) return;
+
+    float rowTop = 0.0f;
+    float rowH = kSecRowH;
+    if (activeTab_ == MainTab::Processes) {
+        if (static_cast<size_t>(selectedRow_) >= flatRows_.size()) return;
+        for (int i = 0; i < selectedRow_; ++i) {
+            rowTop += (flatRows_[i].isGroupHeader || flatRows_[i].isFlatDetail) ? kGroupRowH : kChildRowH;
+        }
+        rowH = (flatRows_[selectedRow_].isGroupHeader || flatRows_[selectedRow_].isFlatDetail) ? kGroupRowH : kChildRowH;
+    } else if (activeTab_ == MainTab::Services) {
+        if (static_cast<size_t>(selectedRow_) >= filteredServiceIndices_.size()) return;
+        rowTop = static_cast<float>(selectedRow_) * kSecRowH;
+    } else if (activeTab_ == MainTab::Startup) {
+        if (static_cast<size_t>(selectedRow_) >= filteredStartupIndices_.size()) return;
+        rowTop = static_cast<float>(selectedRow_) * kSecRowH;
+    } else {
+        return;
+    }
+
+    if (rowTop < scrollY_) {
+        scrollY_ = rowTop;
+    } else if (rowTop + rowH > scrollY_ + viewH) {
+        scrollY_ = (rowTop + rowH) - viewH;
+    }
+    ClampScrollOffset();
+}
+
+void MainWindow::SaveMainWindowPlacement() {
+    if (!hwnd_) return;
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(hwnd_, &wp)) return;
+    const RECT& rc = wp.rcNormalPosition;
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w >= 400 && h >= 300) {
+        settings_.mainWinX = rc.left;
+        settings_.mainWinY = rc.top;
+        settings_.mainWinW = w;
+        settings_.mainWinH = h;
+    }
+    settings_.defaultSortCol  = static_cast<uint8_t>(sortCol_);
+    settings_.defaultSortDesc = sortDesc_;
+}
+
+void MainWindow::InvalidateSearchBox() {
+    if (!hwnd_) return;
+    if (rcSearchBox_.right <= rcSearchBox_.left) {
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+    float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
+    RECT pxRc{
+        static_cast<LONG>(std::floor((rcSearchBox_.left - 2.0f) * scale)),
+        static_cast<LONG>(std::floor((rcSearchBox_.top  - 2.0f) * scale)),
+        static_cast<LONG>(std::ceil((rcSearchBox_.right + 2.0f) * scale)),
+        static_cast<LONG>(std::ceil((rcSearchBox_.bottom + 2.0f) * scale))
+    };
+    InvalidateRect(hwnd_, &pxRc, FALSE);
+}
+
+float MainWindow::MeasureTextWidthDip(std::wstring_view text, IDWriteTextFormat* fmt, float maxW) const {
+    if (!dwriteFactory_ || !fmt || text.empty() || maxW <= 0.0f) return 0.0f;
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(dwriteFactory_->CreateTextLayout(
+            text.data(), static_cast<UINT32>(text.size()), fmt, maxW, 32.0f, layout.GetAddressOf()))) {
+        return static_cast<float>(text.size()) * 7.5f;
+    }
+    DWRITE_TEXT_METRICS tm{};
+    layout->GetMetrics(&tm);
+    return tm.widthIncludingTrailingWhitespace;
+}
+
+void MainWindow::UpdateHoverTooltipState(float mx, float my) {
+    std::wstring nextTip;
+    if (hoveredBtnId_ == 10) nextTip = I18n::Tr(I18n::S::TipSettings);
+    else if (hoveredBtnId_ == 7) nextTip = I18n::Tr(theme_.isDark ? I18n::S::TipThemeToLight : I18n::S::TipThemeToDark);
+    else if (hoveredBtnId_ == 6) nextTip = I18n::Tr(I18n::S::TipRefreshRate);
+    else if (hoveredBtnId_ == 4) nextTip = I18n::Tr(I18n::S::TipOverlayBtn);
+    else if (hoveredBtnId_ == 3) nextTip = I18n::Tr(I18n::S::TipPinnedOnly);
+
+    if (nextTip != tooltipPendingText_) {
+        tooltipPendingText_ = std::move(nextTip);
+        tooltipAnchorDip_ = D2D1::Point2F(mx, my);
+        if (tooltipVisible_) {
+            tooltipVisible_ = false;
+            tooltipVisibleText_.clear();
+            if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        if (hwnd_) {
+            KillTimer(hwnd_, kTimerTooltip);
+            if (!tooltipPendingText_.empty()) {
+                SetTimer(hwnd_, kTimerTooltip, 450, nullptr);
+            }
+        }
+    } else if (!tooltipPendingText_.empty() && !tooltipVisible_) {
+        tooltipAnchorDip_ = D2D1::Point2F(mx, my);
+    }
+}
+
+void MainWindow::RenderTooltip(float W, float H) {
+    if (!tooltipVisible_ || tooltipVisibleText_.empty() || !fmtBadge_) return;
+    float tw = MeasureTextWidthDip(tooltipVisibleText_, fmtBadge_.Get(), 300.0f);
+    float boxW = std::min(316.0f, tw + 18.0f);
+    float boxH = 24.0f;
+    float bx = std::clamp(tooltipAnchorDip_.x - boxW * 0.5f, 8.0f, std::max(8.0f, W - boxW - 8.0f));
+    float by = tooltipAnchorDip_.y + 20.0f;
+    if (by + boxH > H - 8.0f) by = std::max(8.0f, tooltipAnchorDip_.y - boxH - 10.0f);
+    D2D1_RECT_F rc = D2D1::RectF(bx, by, bx + boxW, by + boxH);
+
+    brush_->SetColor(ColorHex(0x000000, theme_.isDark ? 0.36f : 0.12f));
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rc.left, rc.top + 2.0f, rc.right, rc.bottom + 2.5f), 6.0f, 6.0f), brush_.Get());
+    brush_->SetColor(theme_.isDark ? ColorHex(0x2B303A) : ColorHex(0x1F2329));
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6.0f, 6.0f), brush_.Get());
+    brush_->SetColor(theme_.isDark ? theme_.borderStrong : ColorHex(0xFFFFFF, 0.12f));
+    rt_->DrawRoundedRectangle(D2D1::RoundedRect(rc, 6.0f, 6.0f), brush_.Get(), 1.0f);
+
+    fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    brush_->SetColor(ColorHex(0xF8FAFC));
+    rt_->DrawTextW(tooltipVisibleText_.c_str(), static_cast<UINT32>(tooltipVisibleText_.size()), fmtBadge_.Get(), rc, brush_.Get());
 }
 
 void MainWindow::DrawSparkline(
@@ -667,7 +883,7 @@ void MainWindow::DrawSparkline(
     rt_->DrawGeometry(linePath.Get(), brush_.Get(), 1.5f, roundStroke_.Get());
 }
 
-void MainWindow::DrawDualSparkline(
+float MainWindow::DrawDualSparkline(
     const D2D1_RECT_F& rc,
     const std::array<float, 60>& histA,
     const std::array<float, 60>& histB,
@@ -680,6 +896,7 @@ void MainWindow::DrawDualSparkline(
     peak *= 1.18f;
     DrawSparkline(rc, histA, headIdx, peak, colA, 0.18f);
     DrawSparkline(rc, histB, headIdx, peak, colB, 0.12f);
+    return peak;
 }
 
 void MainWindow::DrawAllToCurrentTarget() {
@@ -715,6 +932,7 @@ void MainWindow::DrawAllToCurrentTarget() {
     }
 
     RenderStatusBar(W, H - statusH, H);
+    RenderTooltip(W, H);
 }
 
 void MainWindow::Render() {

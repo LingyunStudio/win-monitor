@@ -156,6 +156,14 @@ struct AppSettings {
     NetUnitMode    netUnitMode    = NetUnitMode::AutoBytes;
     MemDisplayMode memDisplayMode = MemDisplayMode::Percent;
     bool           showDecimals   = true;
+
+    // Main Window Geometry & Sort Persistence
+    int32_t        mainWinX       = INT32_MIN;
+    int32_t        mainWinY       = INT32_MIN;
+    int32_t        mainWinW       = 0;
+    int32_t        mainWinH       = 0;
+    uint8_t        defaultSortCol = 3; // SortColumn::Memory
+    bool           defaultSortDesc = true;
 };
 
 inline std::wstring GetSettingsIniPath(bool ensureDir = false) {
@@ -217,6 +225,13 @@ inline void LoadAppSettings(AppSettings& s) {
     s.memDisplayMode        = static_cast<MemDisplayMode>(std::clamp(getInt(L"Format", L"MemMode", 0), 0, 2));
     s.showDecimals          = getInt(L"Format", L"ShowDecimals", 1) != 0;
 
+    s.mainWinX              = getInt(L"Window", L"PosX", INT32_MIN);
+    s.mainWinY              = getInt(L"Window", L"PosY", INT32_MIN);
+    s.mainWinW              = std::clamp(getInt(L"Window", L"Width", 0), 0, 7680);
+    s.mainWinH              = std::clamp(getInt(L"Window", L"Height", 0), 0, 4320);
+    s.defaultSortCol        = static_cast<uint8_t>(std::clamp(getInt(L"Window", L"SortCol", 3), 0, 7));
+    s.defaultSortDesc       = getInt(L"Window", L"SortDesc", 1) != 0;
+
     {
         std::array<MetricKind, 4> loaded{};
         bool seen[5]{};
@@ -269,6 +284,15 @@ inline void SaveAppSettings(const AppSettings& s) {
     setInt(L"Format", L"NetUnit", static_cast<int>(s.netUnitMode));
     setInt(L"Format", L"MemMode", static_cast<int>(s.memDisplayMode));
     setInt(L"Format", L"ShowDecimals", s.showDecimals ? 1 : 0);
+
+    if (s.mainWinX != INT32_MIN && s.mainWinY != INT32_MIN && s.mainWinW >= 400 && s.mainWinH >= 300) {
+        setInt(L"Window", L"PosX", s.mainWinX);
+        setInt(L"Window", L"PosY", s.mainWinY);
+        setInt(L"Window", L"Width", s.mainWinW);
+        setInt(L"Window", L"Height", s.mainWinH);
+    }
+    setInt(L"Window", L"SortCol", static_cast<int>(s.defaultSortCol));
+    setInt(L"Window", L"SortDesc", s.defaultSortDesc ? 1 : 0);
 
     const wchar_t* slotKeys[4] = { L"Slot0", L"Slot1", L"Slot2", L"Slot3" };
     for (int i = 0; i < 4; ++i) {

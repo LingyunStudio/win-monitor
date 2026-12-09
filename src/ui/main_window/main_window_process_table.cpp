@@ -27,12 +27,17 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
     ClampScrollOffset();
     DrawTableCardShell(rcContainer, hdrH, true);
 
-    auto drawColHdr = [&](float x0, float x1, const wchar_t* title, SortColumn col, bool sortable, DWRITE_TEXT_ALIGNMENT align) {
+    auto drawColHdr = [&](int hdrIdx, float x0, float x1, const wchar_t* title, SortColumn col, bool sortable, DWRITE_TEXT_ALIGNMENT align) {
         if (!fmtColHeader_) return;
         bool isSorted = sortable && (sortCol_ == col);
+        bool isHov = sortable && (hoveredColHdr_ == hdrIdx);
+        if (isHov) {
+            brush_->SetColor(theme_.isDark ? ColorHex(0xFFFFFF, 0.045f) : ColorHex(0x000000, 0.035f));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0 + 2.0f, tableTop + 4.0f, x1 - 2.0f, tableTop + hdrH - 4.0f), 4.5f, 4.5f), brush_.Get());
+        }
         fmtColHeader_->SetTextAlignment(align);
         fmtColHeader_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        brush_->SetColor(isSorted ? theme_.accent : theme_.textSecondary);
+        brush_->SetColor(isSorted ? theme_.accent : (isHov ? theme_.textPrimary : theme_.textSecondary));
 
         float textLeft = x0 + 6.0f;
         float textRight = x1 - (isSorted && align == DWRITE_TEXT_ALIGNMENT_TRAILING ? 18.0f : 8.0f);
@@ -40,13 +45,17 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
                        D2D1::RectF(textLeft, tableTop, textRight, tableTop + hdrH), brush_.Get());
 
         if (isSorted) {
-            float arrowX = (align == DWRITE_TEXT_ALIGNMENT_TRAILING) ? (x1 - 10.0f) : (x0 + 100.0f);
+            float arrowX = x1 - 10.0f;
+            if (align != DWRITE_TEXT_ALIGNMENT_TRAILING) {
+                float tw = MeasureTextWidthDip(title, fmtColHeader_.Get(), std::max(20.0f, textRight - textLeft - 14.0f));
+                arrowX = std::min(textRight - 6.0f, textLeft + tw + 9.0f);
+            }
             UiDraw::DrawIconArrowVertical(rt_, brush_.Get(), roundStroke_.Get(),
                                           arrowX, tableTop + hdrH * 0.5f, 4.0f, sortDesc_, theme_.accent);
         }
     };
 
-    drawColHdr(cols_.watchLeft, cols_.watchRight, I18n::Tr(I18n::S::ColPin), SortColumn::Name, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+    drawColHdr(-1, cols_.watchLeft, cols_.watchRight, I18n::Tr(I18n::S::ColPin), SortColumn::Name, false, DWRITE_TEXT_ALIGNMENT_CENTER);
 
     float inlineRight = cols_.nameRight - 6.0f;
     // Inline [展开全部 / 折叠全部] button (only in grouped mode)
@@ -88,20 +97,20 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
         }
     }
 
-    drawColHdr(cols_.nameLeft, inlineRight,
+    drawColHdr(0, cols_.nameLeft, inlineRight,
                I18n::Tr(settings_.flatProcessView ? I18n::S::ColProcRole : I18n::S::ColGroupRole),
                SortColumn::Name, true, DWRITE_TEXT_ALIGNMENT_LEADING);
 
-    drawColHdr(cols_.pidLeft,  cols_.pidRight,  L"PID", SortColumn::Pid, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
-    drawColHdr(cols_.cpuLeft,  cols_.cpuRight,  L"CPU", SortColumn::Cpu, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
-    drawColHdr(cols_.memLeft,  cols_.memRight,  I18n::Tr(I18n::S::ColPrivWs), SortColumn::Memory, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
-    drawColHdr(cols_.diskLeft, cols_.diskRight, I18n::Tr(I18n::S::ColDiskIo), SortColumn::DiskIo, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    drawColHdr(1, cols_.pidLeft,  cols_.pidRight,  L"PID", SortColumn::Pid, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    drawColHdr(2, cols_.cpuLeft,  cols_.cpuRight,  L"CPU", SortColumn::Cpu, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    drawColHdr(3, cols_.memLeft,  cols_.memRight,  I18n::Tr(I18n::S::ColPrivWs), SortColumn::Memory, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    drawColHdr(4, cols_.diskLeft, cols_.diskRight, I18n::Tr(I18n::S::ColDiskIo), SortColumn::DiskIo, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
     SortColumn extraSort = (settings_.extraColumn == ExtraColumnMode::Handles) ? SortColumn::Handles :
                            (settings_.extraColumn == ExtraColumnMode::Commit ? SortColumn::Commit : SortColumn::Threads);
     const wchar_t* extraTitle = (settings_.extraColumn == ExtraColumnMode::Handles) ? I18n::Tr(I18n::S::ColHandles) :
                                 (settings_.extraColumn == ExtraColumnMode::Commit ? I18n::Tr(I18n::S::ColCommit) : I18n::Tr(I18n::S::ColThreads));
-    drawColHdr(cols_.extraLeft, cols_.extraRight, extraTitle, extraSort, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    drawColHdr(5, cols_.extraLeft, cols_.extraRight, extraTitle, extraSort, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
     // Virtualized Table Body
     rt_->PushAxisAlignedClip(rcTableBody_, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -236,6 +245,17 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
                 pillX = drawPill(pillX, midY, cntBuf, theme_.textSecondary, theme_.bgInput, nameMaxRight);
             }
 
+            if (!suspendedPids_.empty() || !ecoPids_.empty()) {
+                bool anySusp = false, anyEco = false;
+                for (const auto& gm : grp.members) {
+                    if (suspendedPids_.contains(gm.pid)) anySusp = true;
+                    if (ecoPids_.contains(gm.pid)) anyEco = true;
+                    if (anySusp && anyEco) break;
+                }
+                if (anySusp) pillX = drawPill(pillX, midY, I18n::Tr(I18n::S::BadgeSuspended), theme_.amber, theme_.amberSoft, nameMaxRight);
+                if (anyEco)  pillX = drawPill(pillX, midY, I18n::Tr(I18n::S::BadgeEco), theme_.green, theme_.greenSoft, nameMaxRight);
+            }
+
             if (!grp.subtitle.empty() && fmtCardSub_ && pillX + 45.0f < nameMaxRight) {
                 fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -350,6 +370,12 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
                     rFg = theme_.accent; rBg = theme_.accentSoft;
                 }
                 pillX = drawPill(pillX, midY, locRole, rFg, rBg, nameMaxRight);
+            }
+            if (suspendedPids_.contains(m.pid)) {
+                pillX = drawPill(pillX, midY, I18n::Tr(I18n::S::BadgeSuspended), theme_.amber, theme_.amberSoft, nameMaxRight);
+            }
+            if (ecoPids_.contains(m.pid)) {
+                pillX = drawPill(pillX, midY, I18n::Tr(I18n::S::BadgeEco), theme_.green, theme_.greenSoft, nameMaxRight);
             }
 
             if (row.isFlatDetail && !m.FriendlyName().empty() && fmtCardSub_ && pillX + 40.0f < nameMaxRight) {

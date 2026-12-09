@@ -143,20 +143,21 @@ void MainWindow::CopySelectedRowInfo() {
 
     std::wstring info;
     if (row.isGroupHeader) {
-        info = L"分组名称: " + grp.displayName +
-               L"\r\n进程数量: " + std::to_wstring(grp.totalProcessCount) +
-               L"\r\n全组 CPU: " + FormatPercent(grp.totalCpuPercent) +
-               L"\r\n全组私有工作集: " + FormatBytesMemory(grp.totalPrivateWorkingSet) +
-               L"\r\n路径: " + grp.iconExePath +
-               L"\r\n包标识: " + grp.packageFamilyName;
+        info = std::wstring(I18n::Tr(I18n::S::CopyGroupName)) + grp.displayName +
+               L"\r\n" + I18n::Tr(I18n::S::CopyProcCount) + std::to_wstring(grp.totalProcessCount) +
+               L"\r\n" + I18n::Tr(I18n::S::CopyGroupCpu) + FormatPercent(grp.totalCpuPercent) +
+               L"\r\n" + I18n::Tr(I18n::S::CopyGroupMem) + FormatBytesMemory(grp.totalPrivateWorkingSet) +
+               L"\r\n" + I18n::Tr(I18n::S::CopyPath) + grp.iconExePath +
+               L"\r\n" + I18n::Tr(I18n::S::CopyPkgId) + grp.packageFamilyName;
     } else if (row.memberIndex < grp.members.size()) {
         const auto& m = grp.members[row.memberIndex];
-        info = L"进程: " + m.imageName + L" (PID " + std::to_wstring(m.pid) + L")" +
-               L"\r\n角色: " + std::wstring(m.RoleLabel()) +
+        std::wstring roleStr = I18n::LocalizeRole(m.RoleLabel());
+        info = std::wstring(I18n::Tr(I18n::S::CopyProcess)) + m.imageName + L" (PID " + std::to_wstring(m.pid) + L")" +
+               L"\r\n" + I18n::Tr(I18n::S::CopyRole) + roleStr +
                L"\r\nCPU: " + FormatPercent(m.cpuPercent) +
-               L"\r\n私有工作集: " + FormatBytesMemory(m.privateWorkingSet) +
-               L"\r\n路径: " + std::wstring(m.FullPath()) +
-               L"\r\n命令行: " + std::wstring(m.CommandLine());
+               L"\r\n" + I18n::Tr(I18n::S::CopyPrivWs) + FormatBytesMemory(m.privateWorkingSet) +
+               L"\r\n" + I18n::Tr(I18n::S::CopyPath) + std::wstring(m.FullPath()) +
+               L"\r\n" + I18n::Tr(I18n::S::CopyCmdLine) + std::wstring(m.CommandLine());
     } else {
         return;
     }
@@ -215,12 +216,14 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hPrio), I18n::Tr(I18n::S::MenuSetPrio));
 
     // Task Manager Efficiency Mode (EcoQoS) & Suspend/Resume
+    bool isEcoNow  = ecoPids_.contains(targetPid) || NtTelemetryCollector::GetProcessEcoModeSafe(targetPid);
+    bool isSuspNow = suspendedPids_.contains(targetPid);
     HMENU hPower = CreatePopupMenu();
-    AppendMenuW(hPower, MF_STRING, CMD_ECO_ENABLE, I18n::Tr(I18n::S::MenuEcoOn));
-    AppendMenuW(hPower, MF_STRING, CMD_ECO_DISABLE, I18n::Tr(I18n::S::MenuEcoOff));
+    AppendMenuW(hPower, MF_STRING | (isEcoNow ? MF_CHECKED : 0), CMD_ECO_ENABLE, I18n::Tr(I18n::S::MenuEcoOn));
+    AppendMenuW(hPower, MF_STRING | (!isEcoNow ? MF_CHECKED : 0), CMD_ECO_DISABLE, I18n::Tr(I18n::S::MenuEcoOff));
     AppendMenuW(hPower, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hPower, MF_STRING, CMD_SUSPEND_PROC, I18n::Tr(I18n::S::MenuSuspend));
-    AppendMenuW(hPower, MF_STRING, CMD_RESUME_PROC, I18n::Tr(I18n::S::MenuResume));
+    AppendMenuW(hPower, MF_STRING | (isSuspNow ? MF_CHECKED : 0), CMD_SUSPEND_PROC, I18n::Tr(I18n::S::MenuSuspend));
+    AppendMenuW(hPower, MF_STRING | (!isSuspNow ? MF_CHECKED : 0), CMD_RESUME_PROC, I18n::Tr(I18n::S::MenuResume));
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hPower), I18n::Tr(I18n::S::MenuProcCtrl));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
@@ -239,13 +242,29 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
     UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenX, screenY, 0, hwnd_, nullptr);
     DestroyMenu(hMenu);
 
-    auto applyToTargetOrGroupSafe = [&](auto fn, bool blockCritical) {
+    auto applyToTargetOrGroupSafe = [&](auto fn, bool blockCritical, auto onPidSuccess) {
+        int attempted = 0;
+        int succeeded = 0;
         for (const auto& [pid, name] : actionTargets) {
             if (!blockCritical || !NtTelemetryCollector::IsCriticalSystemProcess(name, pid)) {
-                fn(pid);
+                ++attempted;
+                if (fn(pid)) {
+                    ++succeeded;
+                    onPidSuccess(pid);
+                }
             }
         }
+        if (attempted == 0 && blockCritical) {
+            MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgProtectedBody),
+                        I18n::Tr(I18n::S::MsgProtectedTitle), MB_ICONINFORMATION);
+        } else if (succeeded == 0) {
+            MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgProcCtrlFail),
+                        I18n::Tr(I18n::S::MsgProcCtrlTitle), MB_ICONINFORMATION);
+        } else {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
     };
+    auto noopPid = [](uint32_t) {};
 
     switch (cmd) {
     case CMD_TOGGLE_WATCH:
@@ -268,27 +287,30 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
         InvalidateRect(hwnd_, nullptr, FALSE);
         break;
     case CMD_CLEAR_WATCH:
-        grouper_.ClearWatchedGroups();
-        grouper_.CollectWatchedSnapshots(watchedSnapshots_);
-        overlay_.UpdateData(sysSnap_, watchedSnapshots_);
-        RebuildRowsOnly();
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        if (MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgClearPinsBody),
+                        I18n::Tr(I18n::S::MsgClearPinsTitle), MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES) {
+            grouper_.ClearWatchedGroups();
+            grouper_.CollectWatchedSnapshots(watchedSnapshots_);
+            overlay_.UpdateData(sysSnap_, watchedSnapshots_);
+            RebuildRowsOnly();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
         break;
     case CMD_TOGGLE_EXPAND:
         grouper_.ToggleExpandGroup(groupKey);
         RebuildRowsOnly();
         InvalidateRect(hwnd_, nullptr, FALSE);
         break;
-    case CMD_PRIO_REALTIME: applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SetProcessPriorityClassSafe(p, REALTIME_PRIORITY_CLASS); }, false); break;
-    case CMD_PRIO_HIGH:     applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SetProcessPriorityClassSafe(p, HIGH_PRIORITY_CLASS); }, false); break;
-    case CMD_PRIO_ABOVE:    applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SetProcessPriorityClassSafe(p, ABOVE_NORMAL_PRIORITY_CLASS); }, false); break;
-    case CMD_PRIO_NORMAL:   applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SetProcessPriorityClassSafe(p, NORMAL_PRIORITY_CLASS); }, false); break;
-    case CMD_PRIO_BELOW:    applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SetProcessPriorityClassSafe(p, BELOW_NORMAL_PRIORITY_CLASS); }, false); break;
-    case CMD_PRIO_IDLE:     applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SetProcessPriorityClassSafe(p, IDLE_PRIORITY_CLASS); }, false); break;
-    case CMD_ECO_ENABLE:    applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SetProcessEcoModeSafe(p, true); }, true); break;
-    case CMD_ECO_DISABLE:   applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SetProcessEcoModeSafe(p, false); }, false); break;
-    case CMD_SUSPEND_PROC:  applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SuspendOrResumeProcessSafe(p, true); }, true); break;
-    case CMD_RESUME_PROC:   applyToTargetOrGroupSafe([](uint32_t p) { NtTelemetryCollector::SuspendOrResumeProcessSafe(p, false); }, false); break;
+    case CMD_PRIO_REALTIME: applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SetProcessPriorityClassSafe(p, REALTIME_PRIORITY_CLASS); }, false, noopPid); break;
+    case CMD_PRIO_HIGH:     applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SetProcessPriorityClassSafe(p, HIGH_PRIORITY_CLASS); }, false, noopPid); break;
+    case CMD_PRIO_ABOVE:    applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SetProcessPriorityClassSafe(p, ABOVE_NORMAL_PRIORITY_CLASS); }, false, noopPid); break;
+    case CMD_PRIO_NORMAL:   applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SetProcessPriorityClassSafe(p, NORMAL_PRIORITY_CLASS); }, false, noopPid); break;
+    case CMD_PRIO_BELOW:    applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SetProcessPriorityClassSafe(p, BELOW_NORMAL_PRIORITY_CLASS); }, false, noopPid); break;
+    case CMD_PRIO_IDLE:     applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SetProcessPriorityClassSafe(p, IDLE_PRIORITY_CLASS); }, false, noopPid); break;
+    case CMD_ECO_ENABLE:    applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SetProcessEcoModeSafe(p, true); }, true, [&](uint32_t p) { ecoPids_.insert(p); }); break;
+    case CMD_ECO_DISABLE:   applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SetProcessEcoModeSafe(p, false); }, false, [&](uint32_t p) { ecoPids_.erase(p); }); break;
+    case CMD_SUSPEND_PROC:  applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SuspendOrResumeProcessSafe(p, true); }, true, [&](uint32_t p) { suspendedPids_.insert(p); }); break;
+    case CMD_RESUME_PROC:   applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SuspendOrResumeProcessSafe(p, false); }, false, [&](uint32_t p) { suspendedPids_.erase(p); }); break;
     case CMD_OPEN_LOCATION: OpenSelectedFileLocation(); break;
     case CMD_FILE_PROPERTIES: OpenSelectedFileProperties(); break;
     case CMD_COPY_INFO:     CopySelectedRowInfo(); break;
@@ -379,6 +401,40 @@ void MainWindow::ShowStartupContextMenu(int screenX, int screenY, int appIdx) {
     }
 }
 
+void MainWindow::ToggleSelectedServiceRunning() {
+    if (selectedRow_ < 0 || static_cast<size_t>(selectedRow_) >= filteredServiceIndices_.size()) return;
+    const std::wstring svcName = services_[filteredServiceIndices_[selectedRow_]].serviceName;
+    const bool running = (services_[filteredServiceIndices_[selectedRow_]].currentState == SERVICE_RUNNING);
+    if (!NtTelemetryCollector::ControlWindowsService(svcName, !running, false)) {
+        MessageBoxW(hwnd_, I18n::Tr(running ? I18n::S::MsgSvcStopFail : I18n::S::MsgSvcStartFail),
+                    I18n::Tr(I18n::S::MsgSvcTitle), MB_ICONINFORMATION);
+    }
+    RefreshServicesData();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::ToggleSelectedStartupEnabled() {
+    if (selectedRow_ < 0 || static_cast<size_t>(selectedRow_) >= filteredStartupIndices_.size()) return;
+    auto& app = startupApps_[filteredStartupIndices_[selectedRow_]];
+    if (NtTelemetryCollector::SetStartupAppEnabled(app, !app.isEnabled)) {
+        app.isEnabled = !app.isEnabled;
+        SortFilteredStartupApps();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    } else {
+        MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgStAdminNeed),
+                    I18n::Tr(I18n::S::MsgStTitle), MB_ICONINFORMATION);
+    }
+}
+
+void MainWindow::OpenSelectedStartupLocation() {
+    if (selectedRow_ < 0 || static_cast<size_t>(selectedRow_) >= filteredStartupIndices_.size()) return;
+    const auto& app = startupApps_[filteredStartupIndices_[selectedRow_]];
+    if (IsSafeExistingFilePath(app.exePath)) {
+        std::wstring param = L"/select,\"" + app.exePath + L"\"";
+        ShellExecuteW(hwnd_, L"open", L"explorer.exe", param.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+}
+
 void MainWindow::ShowTrayContextMenu() {
     POINT pt{};
     GetCursorPos(&pt);
@@ -400,8 +456,19 @@ void MainWindow::ShowTrayContextMenu() {
                 CMD_TRAY_STYLE_LIGHT_GLASS, I18n::Tr(I18n::S::StyleLightGlass));
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hStyle), I18n::Tr(I18n::S::OvMenuStyle));
 
+    HMENU hLayout = CreatePopupMenu();
+    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::StandardCard ? MF_CHECKED : 0),
+                CMD_TRAY_LAYOUT_STANDARD, I18n::Tr(I18n::S::LayoutStandard));
+    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::CompactBar ? MF_CHECKED : 0),
+                CMD_TRAY_LAYOUT_COMPACT_BAR, I18n::Tr(I18n::S::LayoutCompactBar));
+    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::MiniCard ? MF_CHECKED : 0),
+                CMD_TRAY_LAYOUT_MINI_CARD, I18n::Tr(I18n::S::LayoutMiniCard));
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hLayout), I18n::Tr(I18n::S::OvMenuLayout));
+
     if (overlay_.IsClickThrough()) {
         AppendMenuW(hMenu, MF_STRING, CMD_TRAY_UNLOCK_OVERLAY, I18n::Tr(I18n::S::TrayUnlockOv));
+    } else if (overlay_.IsVisible()) {
+        AppendMenuW(hMenu, MF_STRING, CMD_TRAY_LOCK_OVERLAY, I18n::Tr(I18n::S::TrayLockOv));
     }
     AppendMenuW(hMenu, MF_STRING, CMD_TRAY_SETTINGS, I18n::Tr(I18n::S::TraySettings));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
@@ -415,10 +482,14 @@ void MainWindow::ShowTrayContextMenu() {
     case CMD_TRAY_SHOW_MAIN:          RestoreFromTray(); break;
     case CMD_TRAY_TOGGLE_OVERLAY:     overlay_.Toggle(); break;
     case CMD_TRAY_UNLOCK_OVERLAY:     overlay_.SetClickThrough(false); break;
+    case CMD_TRAY_LOCK_OVERLAY:       overlay_.SetClickThrough(true); break;
     case CMD_TRAY_STYLE_DARK_GLASS:   settings_.overlayStyle = OverlayStyle::DarkTranslucent;  ApplySettingsToAll(true); break;
     case CMD_TRAY_STYLE_ULTRA_CLEAR:  settings_.overlayStyle = OverlayStyle::UltraClearDark;   ApplySettingsToAll(true); break;
     case CMD_TRAY_STYLE_FOLLOW_THEME: settings_.overlayStyle = OverlayStyle::FollowTheme;      ApplySettingsToAll(true); break;
     case CMD_TRAY_STYLE_LIGHT_GLASS:  settings_.overlayStyle = OverlayStyle::LightTranslucent; ApplySettingsToAll(true); break;
+    case CMD_TRAY_LAYOUT_STANDARD:    settings_.overlayLayout = OverlayLayout::StandardCard;   ApplySettingsToAll(true); break;
+    case CMD_TRAY_LAYOUT_COMPACT_BAR: settings_.overlayLayout = OverlayLayout::CompactBar;     ApplySettingsToAll(true); break;
+    case CMD_TRAY_LAYOUT_MINI_CARD:   settings_.overlayLayout = OverlayLayout::MiniCard;       ApplySettingsToAll(true); break;
     case CMD_TRAY_SETTINGS:
         RestoreFromTray();
         OpenSettingsPage(-1, false);

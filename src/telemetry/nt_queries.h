@@ -175,6 +175,7 @@ public:
 
     static DWORD GetProcessPriorityClassSafe(uint32_t pid) noexcept;
     static bool  SetProcessPriorityClassSafe(uint32_t pid, DWORD priorityClass) noexcept;
+    static bool  GetProcessEcoModeSafe(uint32_t pid) noexcept;
     static bool  SetProcessEcoModeSafe(uint32_t pid, bool enable) noexcept;
     static bool  SuspendOrResumeProcessSafe(uint32_t pid, bool suspend) noexcept;
     static bool  IsCriticalSystemProcess(std::wstring_view imageName, uint32_t pid) noexcept;

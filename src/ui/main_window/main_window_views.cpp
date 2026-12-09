@@ -187,17 +187,19 @@ void MainWindow::RenderNavToolbar(float W, float barY, float barH) {
 
     auto drawPillBtn = [&](int id, const D2D1_RECT_F& rc, const wchar_t* text, bool active, bool amberTone = false) {
         if (rc.right <= rc.left) return;
+        bool pressed = (pressedBtnId_ == id);
         D2D1_COLOR_F bg = active ? (amberTone ? theme_.amberSoft : theme_.accentSoft) :
-                          (hoveredBtnId_ == id ? theme_.bgRowHover : theme_.bgSurface);
+                          (pressed ? theme_.bgRowSelected : (hoveredBtnId_ == id ? theme_.bgRowHover : theme_.bgSurface));
         brush_->SetColor(bg);
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6.5f, 6.5f), brush_.Get());
-        brush_->SetColor(active ? (amberTone ? ColorHex(0xB45309, 0.35f) : theme_.accentBorder) : theme_.borderSubtle);
+        brush_->SetColor(active ? (amberTone ? ColorHex(0xB45309, 0.35f) : theme_.accentBorder) :
+                         (pressed ? theme_.borderStrong : theme_.borderSubtle));
         rt_->DrawRoundedRectangle(D2D1::RoundedRect(rc, 6.5f, 6.5f), brush_.Get(), 1.0f);
 
         if (fmtNav_) {
             fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(active ? (amberTone ? theme_.amber : theme_.accent) : theme_.textSecondary);
+            brush_->SetColor(active ? (amberTone ? theme_.amber : theme_.accent) : (pressed ? theme_.textPrimary : theme_.textSecondary));
             rt_->DrawTextW(text, static_cast<UINT32>(std::wcslen(text)), fmtNav_.Get(), rc, brush_.Get());
         }
     };
@@ -205,10 +207,11 @@ void MainWindow::RenderNavToolbar(float W, float barY, float barH) {
     // Draw Overlay Button
     {
         bool ovActive = overlay_.IsVisible();
+        bool pressed = (pressedBtnId_ == 4);
         brush_->SetColor(ovActive ? theme_.accentSoft :
-                         (hoveredBtnId_ == 4 ? theme_.bgRowHover : theme_.bgSurface));
+                         (pressed ? theme_.bgRowSelected : (hoveredBtnId_ == 4 ? theme_.bgRowHover : theme_.bgSurface)));
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnOverlay_, 6.5f, 6.5f), brush_.Get());
-        brush_->SetColor(ovActive ? theme_.accentBorder : theme_.borderSubtle);
+        brush_->SetColor(ovActive ? theme_.accentBorder : (pressed ? theme_.borderStrong : theme_.borderSubtle));
         rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnOverlay_, 6.5f, 6.5f), brush_.Get(), 1.0f);
 
         D2D1_COLOR_F fg = ovActive ? theme_.accent : theme_.textPrimary;
@@ -237,9 +240,10 @@ void MainWindow::RenderNavToolbar(float W, float barY, float barH) {
     // Settings Gear Vector Button
     {
         bool active = settingsOpen_;
-        brush_->SetColor(active ? theme_.accentSoft : (hoveredBtnId_ == 10 ? theme_.bgRowHover : theme_.bgSurface));
+        bool pressed = (pressedBtnId_ == 10);
+        brush_->SetColor(active ? theme_.accentSoft : (pressed ? theme_.bgRowSelected : (hoveredBtnId_ == 10 ? theme_.bgRowHover : theme_.bgSurface)));
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnSettings_, 6.5f, 6.5f), brush_.Get());
-        brush_->SetColor(active ? theme_.accentBorder : theme_.borderSubtle);
+        brush_->SetColor(active ? theme_.accentBorder : (pressed ? theme_.borderStrong : theme_.borderSubtle));
         rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnSettings_, 6.5f, 6.5f), brush_.Get(), 1.0f);
         UiDraw::DrawIconSettings(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(),
                                  (rcBtnSettings_.left + rcBtnSettings_.right) * 0.5f,
@@ -251,13 +255,16 @@ void MainWindow::RenderNavToolbar(float W, float barY, float barH) {
     }
 
     // Theme Vector Button
-    brush_->SetColor(hoveredBtnId_ == 7 ? theme_.bgRowHover : theme_.bgSurface);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnTheme_, 6.5f, 6.5f), brush_.Get());
-    brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnTheme_, 6.5f, 6.5f), brush_.Get(), 1.0f);
-    UiDraw::DrawIconTheme(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(),
-                          (rcBtnTheme_.left + rcBtnTheme_.right) * 0.5f,
-                          (y0 + y1) * 0.5f, theme_.isDark, theme_.textSecondary);
+    {
+        bool pressed = (pressedBtnId_ == 7);
+        brush_->SetColor(pressed ? theme_.bgRowSelected : (hoveredBtnId_ == 7 ? theme_.bgRowHover : theme_.bgSurface));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnTheme_, 6.5f, 6.5f), brush_.Get());
+        brush_->SetColor(pressed ? theme_.borderStrong : theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnTheme_, 6.5f, 6.5f), brush_.Get(), 1.0f);
+        UiDraw::DrawIconTheme(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(),
+                              (rcBtnTheme_.left + rcBtnTheme_.right) * 0.5f,
+                              (y0 + y1) * 0.5f, theme_.isDark, theme_.textSecondary);
+    }
 }
 
 void MainWindow::RenderTopCards(float W, float topY, float cardH) {
@@ -323,8 +330,7 @@ void MainWindow::RenderTopCards(float W, float topY, float cardH) {
                           FormatCompactRate(sysSnap_.netSendBytesPerSec, settings_.netUnitMode).c_str());
             return { I18n::Tr(I18n::S::MetricNet),
                      FormatCompactRate(sysSnap_.netRecvBytesPerSec + sysSnap_.netSendBytesPerSec, settings_.netUnitMode),
-                     buf, theme_.amber, &histNetTotal_, 0.0f,
-                     activeTab_ == MainTab::Performance };
+                     buf, theme_.amber, &histNetTotal_, 0.0f, false };
 
         case MetricKind::Gpu: {
             std::wstring val = sysSnap_.gpuAvailable
@@ -340,8 +346,7 @@ void MainWindow::RenderTopCards(float W, float topY, float cardH) {
                 wcsncpy_s(buf, I18n::Tr(I18n::S::GpuNoHardware), _TRUNCATE);
             }
             return { I18n::Tr(I18n::S::MetricGpu), val, buf,
-                     theme_.cyan, &histGpu_, 100.0f,
-                     activeTab_ == MainTab::Performance };
+                     theme_.cyan, &histGpu_, 100.0f, false };
         }
         }
         return { I18n::Tr(I18n::S::MetricCpu), L"0%", L"", theme_.chartBlue, &histCpu_, 100.0f, false };
@@ -420,15 +425,25 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
     const float midY = (barTop + H) * 0.5f;
 
     std::wstring leftText;
-    if (activeTab_ == MainTab::Processes && hoveredRow_ >= 0 && static_cast<size_t>(hoveredRow_) < flatRows_.size()) {
-        const auto& r = flatRows_[hoveredRow_];
-        const auto& groups = grouper_.GetFullGroups();
-        if (r.groupIndex < groups.size()) {
-            const auto& g = groups[r.groupIndex];
-            if (!r.isGroupHeader && r.memberIndex < g.members.size() && !g.members[r.memberIndex].FullPath().empty()) {
-                leftText = std::wstring(I18n::Tr(I18n::S::StatusPathPrefix)) + std::wstring(g.members[r.memberIndex].FullPath());
-            } else if (!g.iconExePath.empty()) {
-                leftText = std::wstring(I18n::Tr(I18n::S::StatusPathPrefix)) + g.iconExePath;
+    if (!settingsOpen_ && hoveredRow_ >= 0) {
+        if (activeTab_ == MainTab::Processes && static_cast<size_t>(hoveredRow_) < flatRows_.size()) {
+            const auto& r = flatRows_[hoveredRow_];
+            const auto& groups = grouper_.GetFullGroups();
+            if (r.groupIndex < groups.size()) {
+                const auto& g = groups[r.groupIndex];
+                if (!r.isGroupHeader && r.memberIndex < g.members.size() && !g.members[r.memberIndex].FullPath().empty()) {
+                    leftText = std::wstring(I18n::Tr(I18n::S::StatusPathPrefix)) + std::wstring(g.members[r.memberIndex].FullPath());
+                } else if (!g.iconExePath.empty()) {
+                    leftText = std::wstring(I18n::Tr(I18n::S::StatusPathPrefix)) + g.iconExePath;
+                }
+            }
+        } else if (activeTab_ == MainTab::Services && static_cast<size_t>(hoveredRow_) < filteredServiceIndices_.size()) {
+            const auto& svc = services_[filteredServiceIndices_[hoveredRow_]];
+            leftText = svc.serviceName + L"  ·  " + svc.displayName;
+        } else if (activeTab_ == MainTab::Startup && static_cast<size_t>(hoveredRow_) < filteredStartupIndices_.size()) {
+            const auto& app = startupApps_[filteredStartupIndices_[hoveredRow_]];
+            if (!app.command.empty()) {
+                leftText = std::wstring(I18n::Tr(I18n::S::StatusPathPrefix)) + app.command;
             }
         }
     }
@@ -470,24 +485,28 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
 
     float actionRight = selfLeft - 10.0f;
 
-    // Contextual [结束任务] & [打开位置] pills when a row is selected
+    // Contextual row action pills when a row is selected in Processes / Services / Startup
+    rcBtnKill_      = D2D1::RectF(0, 0, 0, 0);
+    rcBtnOpenLoc_   = D2D1::RectF(0, 0, 0, 0);
+    rcBtnSecAction_ = D2D1::RectF(0, 0, 0, 0);
+
     if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Processes) {
         const wchar_t* killTxt = I18n::Tr(I18n::S::BtnKillTask);
         rcBtnKill_ = D2D1::RectF(actionRight - 72.0f, midY - 10.5f, actionRight, midY + 10.5f);
         actionRight = rcBtnKill_.left - 6.0f;
-        brush_->SetColor(hoveredBtnId_ == 8 ? theme_.red : theme_.redSoft);
+        brush_->SetColor((hoveredBtnId_ == 8 || pressedBtnId_ == 8) ? theme_.red : theme_.redSoft);
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnKill_, 5.0f, 5.0f), brush_.Get());
         if (fmtBadge_) {
             fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(hoveredBtnId_ == 8 ? ColorHex(0xFFFFFF) : theme_.red);
+            brush_->SetColor((hoveredBtnId_ == 8 || pressedBtnId_ == 8) ? ColorHex(0xFFFFFF) : theme_.red);
             rt_->DrawTextW(killTxt, static_cast<UINT32>(std::wcslen(killTxt)), fmtBadge_.Get(), rcBtnKill_, brush_.Get());
         }
 
         const wchar_t* locTxt = I18n::Tr(I18n::S::BtnOpenLoc);
         rcBtnOpenLoc_ = D2D1::RectF(actionRight - 70.0f, midY - 10.5f, actionRight, midY + 10.5f);
         actionRight = rcBtnOpenLoc_.left - 6.0f;
-        brush_->SetColor(hoveredBtnId_ == 14 ? theme_.bgRowHover : theme_.bgSurface);
+        brush_->SetColor(pressedBtnId_ == 14 ? theme_.bgRowSelected : (hoveredBtnId_ == 14 ? theme_.bgRowHover : theme_.bgSurface));
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnOpenLoc_, 5.0f, 5.0f), brush_.Get());
         brush_->SetColor(theme_.borderSubtle);
         rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnOpenLoc_, 5.0f, 5.0f), brush_.Get(), 1.0f);
@@ -497,9 +516,52 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
             brush_->SetColor(theme_.textSecondary);
             rt_->DrawTextW(locTxt, static_cast<UINT32>(std::wcslen(locTxt)), fmtBadge_.Get(), rcBtnOpenLoc_, brush_.Get());
         }
-    } else {
-        rcBtnKill_    = D2D1::RectF(0, 0, 0, 0);
-        rcBtnOpenLoc_ = D2D1::RectF(0, 0, 0, 0);
+    } else if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Services &&
+               static_cast<size_t>(selectedRow_) < filteredServiceIndices_.size()) {
+        const auto& svc = services_[filteredServiceIndices_[selectedRow_]];
+        bool running = (svc.currentState == SERVICE_RUNNING);
+        const wchar_t* actTxt = I18n::Tr(running ? I18n::S::BtnSvcStop : I18n::S::BtnSvcStart);
+        rcBtnSecAction_ = D2D1::RectF(actionRight - 72.0f, midY - 10.5f, actionRight, midY + 10.5f);
+        actionRight = rcBtnSecAction_.left - 6.0f;
+        bool activeHov = (hoveredBtnId_ == 18 || pressedBtnId_ == 18);
+        brush_->SetColor(running ? (activeHov ? theme_.red : theme_.redSoft) : (activeHov ? theme_.green : theme_.greenSoft));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnSecAction_, 5.0f, 5.0f), brush_.Get());
+        if (fmtBadge_) {
+            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(activeHov ? ColorHex(0xFFFFFF) : (running ? theme_.red : theme_.green));
+            rt_->DrawTextW(actTxt, static_cast<UINT32>(std::wcslen(actTxt)), fmtBadge_.Get(), rcBtnSecAction_, brush_.Get());
+        }
+    } else if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Startup &&
+               static_cast<size_t>(selectedRow_) < filteredStartupIndices_.size()) {
+        const auto& app = startupApps_[filteredStartupIndices_[selectedRow_]];
+        const wchar_t* actTxt = I18n::Tr(app.isEnabled ? I18n::S::BtnStDisable : I18n::S::BtnStEnable);
+        rcBtnSecAction_ = D2D1::RectF(actionRight - 64.0f, midY - 10.5f, actionRight, midY + 10.5f);
+        actionRight = rcBtnSecAction_.left - 6.0f;
+        bool activeHov = (hoveredBtnId_ == 18 || pressedBtnId_ == 18);
+        brush_->SetColor(app.isEnabled ? (activeHov ? theme_.amber : theme_.amberSoft) : (activeHov ? theme_.green : theme_.greenSoft));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnSecAction_, 5.0f, 5.0f), brush_.Get());
+        if (fmtBadge_) {
+            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(activeHov ? ColorHex(0xFFFFFF) : (app.isEnabled ? theme_.amber : theme_.green));
+            rt_->DrawTextW(actTxt, static_cast<UINT32>(std::wcslen(actTxt)), fmtBadge_.Get(), rcBtnSecAction_, brush_.Get());
+        }
+        if (!app.exePath.empty()) {
+            const wchar_t* locTxt = I18n::Tr(I18n::S::BtnOpenLoc);
+            rcBtnOpenLoc_ = D2D1::RectF(actionRight - 70.0f, midY - 10.5f, actionRight, midY + 10.5f);
+            actionRight = rcBtnOpenLoc_.left - 6.0f;
+            brush_->SetColor(pressedBtnId_ == 14 ? theme_.bgRowSelected : (hoveredBtnId_ == 14 ? theme_.bgRowHover : theme_.bgSurface));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnOpenLoc_, 5.0f, 5.0f), brush_.Get());
+            brush_->SetColor(theme_.borderSubtle);
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnOpenLoc_, 5.0f, 5.0f), brush_.Get(), 1.0f);
+            if (fmtBadge_) {
+                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textSecondary);
+                rt_->DrawTextW(locTxt, static_cast<UINT32>(std::wcslen(locTxt)), fmtBadge_.Get(), rcBtnOpenLoc_, brush_.Get());
+            }
+        }
     }
 
     // [运行新任务] Task Manager button in footer

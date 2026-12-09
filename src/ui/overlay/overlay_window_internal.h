@@ -21,6 +21,8 @@ constexpr int   kMaxVisibleRows       = 8;
 constexpr float kResizeEdgeDip        = 6.0f;
 constexpr UINT_PTR kTimerFullscreenCheck = 0x4F01;
 constexpr UINT     kFullscreenCheckMs    = 700;
+constexpr UINT_PTR kTimerOvTooltip       = 0x4F02;
+constexpr wchar_t  kOvTooltipClassName[] = L"WinMonitor_OvTooltipWnd";
 
 struct CompactBarSpec {
     float dotX = 13.0f;

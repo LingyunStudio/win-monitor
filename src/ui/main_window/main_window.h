@@ -15,6 +15,20 @@ enum class MainTab : uint8_t {
     Startup = 3
 };
 
+enum class ServiceSortColumn : uint8_t {
+    Name = 0,
+    Description = 1,
+    Pid = 2,
+    Status = 3
+};
+
+enum class StartupSortColumn : uint8_t {
+    Name = 0,
+    Command = 1,
+    Scope = 2,
+    Status = 3
+};
+
 class MainWindow {
 public:
     MainWindow();
@@ -43,6 +57,14 @@ private:
     void RefreshStartupData();
     void ReleaseSecondaryTabData();
     void ClampScrollOffset();
+    void EnsureSelectedRowVisible();
+    void SaveMainWindowPlacement();
+    void InvalidateSearchBox();
+    void SortFilteredServices();
+    void SortFilteredStartupApps();
+    float MeasureTextWidthDip(std::wstring_view text, IDWriteTextFormat* fmt, float maxW) const;
+    void UpdateHoverTooltipState(float mx, float my);
+    void RenderTooltip(float W, float H);
 
     // Rendering
     void Render();
@@ -67,7 +89,7 @@ private:
         const D2D1_COLOR_F& color,
         float fillAlpha = 0.20f);
 
-    void DrawDualSparkline(
+    float DrawDualSparkline(
         const D2D1_RECT_F& rc,
         const std::array<float, 60>& histA,
         const std::array<float, 60>& histB,
@@ -88,6 +110,9 @@ private:
     void ShowRowContextMenu(int screenX, int screenY, int rowIdx);
     void ShowServiceContextMenu(int screenX, int screenY, int svcIdx);
     void ShowStartupContextMenu(int screenX, int screenY, int appIdx);
+    void ToggleSelectedServiceRunning();
+    void ToggleSelectedStartupEnabled();
+    void OpenSelectedStartupLocation();
     void ShowTrayContextMenu();
     void EnsureTrayIcon();
     void RecreateTrayIconAfterExplorerRestart();
@@ -171,8 +196,16 @@ private:
     MainTab activeTab_ = MainTab::Processes;
     SortColumn sortCol_ = SortColumn::Memory;
     bool sortDesc_ = true;
+    ServiceSortColumn svcSortCol_ = ServiceSortColumn::Status;
+    bool svcSortDesc_ = true;
+    StartupSortColumn stSortCol_ = StartupSortColumn::Status;
+    bool stSortDesc_ = true;
     bool onlyWatchedFilter_ = false;
     bool allExpanded_ = false;
+    uint8_t activeFontLangIdx_ = 0xFF;
+
+    std::unordered_set<uint32_t> ecoPids_;
+    std::unordered_set<uint32_t> suspendedPids_;
 
     std::wstring searchText_;
     bool   searchFocused_ = false;
@@ -198,6 +231,15 @@ private:
 
     int hoveredCard_ = -1;
     int hoveredBtnId_ = -1;
+    int pressedBtnId_ = -1;
+    int hoveredColHdr_ = -1;
+    bool hoveredStartupPill_ = false;
+
+    // Lightweight delayed D2D tooltip for icon buttons & truncated cells
+    std::wstring tooltipPendingText_;
+    std::wstring tooltipVisibleText_;
+    D2D1_POINT_2F tooltipAnchorDip_{};
+    bool tooltipVisible_ = false;
 
     // Native Full-Page Settings View State (WinUI 3 Category Rail + Grouped SettingsCards)
     bool settingsOpen_ = false;
@@ -207,12 +249,22 @@ private:
     bool scrollSettingsToBottom_ = false;
     bool draggingOpacitySlider_ = false;
     bool draggingWidthSlider_ = false;
+    bool draggingSettingsScrollbar_ = false;
+    float settingsScrollDragStartMouseY_ = 0.0f;
+    float settingsScrollDragStartY_ = 0.0f;
+    int  hoveredSettingsHitIdx_ = -1;
+    bool hoveredOpacitySlider_ = false;
+    bool hoveredWidthSlider_ = false;
     ULONGLONG releasesCopiedTick_ = 0;
+    ULONGLONG resetConfirmTick_ = 0;
+    ULONGLONG clearPinsConfirmTick_ = 0;
     D2D1_RECT_F rcSettingsPanel_{};
     D2D1_RECT_F rcSettingsClose_{};
     D2D1_RECT_F rcSettingsReset_{};
     D2D1_RECT_F rcOpacitySlider_{};
     D2D1_RECT_F rcWidthSlider_{};
+    D2D1_RECT_F rcSettingsScrollTrack_{};
+    D2D1_RECT_F rcSettingsScrollThumb_{};
     std::array<D2D1_RECT_F, 3> rcSettingsCats_{};
 
     struct SettingsHitItem {
@@ -241,6 +293,7 @@ private:
     D2D1_RECT_F rcBtnRunTask_{};
     D2D1_RECT_F rcBtnOpenLoc_{};
     D2D1_RECT_F rcBtnKill_{};
+    D2D1_RECT_F rcBtnSecAction_{};
     D2D1_RECT_F rcBtnUpdateBadge_{};
 
     D2D1_RECT_F rcTableHeader_{};

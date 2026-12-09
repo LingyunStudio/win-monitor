@@ -14,6 +14,7 @@ constexpr wchar_t kMainClassName[] = L"WinMonitor_MainWnd";
 constexpr UINT_PTR kTimerRefresh    = 1;
 constexpr UINT_PTR kTimerCaret      = 2;
 constexpr UINT_PTR kTimerAutoUpdate = 3;
+constexpr UINT_PTR kTimerTooltip    = 4;
 constexpr UINT     kWmTrayIcon      = WM_APP + 10;
 constexpr UINT     kWmUpdateNotify  = WM_APP + 20;
 constexpr UINT     kWmUpdateExit    = WM_APP + 21;
@@ -66,10 +67,14 @@ enum MenuCmd : UINT {
     CMD_TRAY_SHOW_MAIN = 2001,
     CMD_TRAY_TOGGLE_OVERLAY,
     CMD_TRAY_UNLOCK_OVERLAY,
+    CMD_TRAY_LOCK_OVERLAY,
     CMD_TRAY_STYLE_DARK_GLASS,
     CMD_TRAY_STYLE_ULTRA_CLEAR,
     CMD_TRAY_STYLE_FOLLOW_THEME,
     CMD_TRAY_STYLE_LIGHT_GLASS,
+    CMD_TRAY_LAYOUT_STANDARD,
+    CMD_TRAY_LAYOUT_COMPACT_BAR,
+    CMD_TRAY_LAYOUT_MINI_CARD,
     CMD_TRAY_SETTINGS,
     CMD_TRAY_EXIT
 };

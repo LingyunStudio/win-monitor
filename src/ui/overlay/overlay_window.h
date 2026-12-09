@@ -42,10 +42,14 @@ private:
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
     bool EnsureLayeredSurface(uint32_t pxW, uint32_t pxH, float dpi);
+    void CreateTextFormats();
     void DiscardDeviceResources();
     void UpdateWindowSizeToFit();
     void Render();
     void ShowContextMenu(int screenX, int screenY);
+    void ShowOverlayTooltip(int btnId);
+    void HideOverlayTooltip();
+    static LRESULT CALLBACK TooltipWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     // Fullscreen auto-hide: physically hides the window while another app is fullscreen
     // on the same monitor, without changing the user-facing visible state.
@@ -93,6 +97,12 @@ private:
 
 private:
     HWND hwnd_ = nullptr;
+    HWND tipHwnd_ = nullptr;
+    HINSTANCE hInst_ = nullptr;
+    std::wstring tipText_;
+    bool tipDark_ = true;
+    int tipPendingBtn_ = -1;
+    uint8_t activeFontLangIdx_ = 0xFF;
     ID2D1Factory* d2dFactory_ = nullptr;
     IDWriteFactory* dwriteFactory_ = nullptr;
 

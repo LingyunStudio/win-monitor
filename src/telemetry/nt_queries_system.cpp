@@ -217,6 +217,19 @@ bool NtTelemetryCollector::SetProcessPriorityClassSafe(uint32_t pid, DWORD prior
     return ok != FALSE;
 }
 
+bool NtTelemetryCollector::GetProcessEcoModeSafe(uint32_t pid) noexcept {
+    if (pid <= 4) return false;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    PROCESS_POWER_THROTTLING_STATE state{};
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    BOOL ok = GetProcessInformation(h, ProcessPowerThrottling, &state, sizeof(state));
+    CloseHandle(h);
+    return ok != FALSE &&
+           (state.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0 &&
+           (state.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0;
+}
+
 bool NtTelemetryCollector::SetProcessEcoModeSafe(uint32_t pid, bool enable) noexcept {
     if (pid <= 4 || pid == GetCurrentProcessId()) return false;
     HANDLE h = OpenProcess(PROCESS_SET_INFORMATION, FALSE, pid);
