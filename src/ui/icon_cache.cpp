@@ -88,7 +88,30 @@ bool ExtractIconPixelsBGRA(const std::wstring& exePath, uint32_t sz, std::vector
 } // namespace
 
 void IconBitmapCache::ClearRenderTargetBitmaps() {
-    cache_.clear();
+    // Release Direct2D GPU/RT bitmaps while retaining up to 48 most-recent compact BGRA icon pixels (~110 KB)
+    // so reopening from tray skips disk PE icon extraction (PrivateExtractIconsW) and paints instantaneously!
+    constexpr size_t kMaxRetainedPixelIcons = 48;
+    if (cache_.size() > kMaxRetainedPixelIcons) {
+        std::vector<uint32_t> ages;
+        ages.reserve(cache_.size());
+        for (const auto& [k, v] : cache_) {
+            ages.push_back(v.lastUse);
+        }
+        std::nth_element(ages.begin(), ages.end() - kMaxRetainedPixelIcons, ages.end());
+        uint32_t cutoff = *(ages.end() - kMaxRetainedPixelIcons);
+        for (auto it = cache_.begin(); it != cache_.end();) {
+            if (it->second.lastUse < cutoff) {
+                it = cache_.erase(it);
+            } else {
+                it->second.bitmap.Reset();
+                ++it;
+            }
+        }
+    } else {
+        for (auto& [k, v] : cache_) {
+            v.bitmap.Reset();
+        }
+    }
     lookupKeyScratch_.clear();
     lookupKeyScratch_.shrink_to_fit();
     scratchPixels_.clear();
@@ -102,7 +125,9 @@ ID2D1Bitmap* IconBitmapCache::GetOrLoadIcon(
     uint32_t iconPx) {
     if (!rt || fullExePath.empty()) return nullptr;
     if (boundRt_ != rt) {
-        cache_.clear();
+        for (auto& [k, v] : cache_) {
+            v.bitmap.Reset();
+        }
         boundRt_ = rt;
     }
 
@@ -113,7 +138,25 @@ ID2D1Bitmap* IconBitmapCache::GetOrLoadIcon(
     auto it = cache_.find(lookupKeyScratch_);
     if (it != cache_.end()) {
         it->second.lastUse = ++useCounter_;
-        return it->second.bitmap.Get();
+        if (it->second.bitmap) {
+            return it->second.bitmap.Get();
+        }
+        // Recreate D2D bitmap instantaneously from warm in-memory BGRA pixels (zero disk I/O!)
+        if (!it->second.pixels.empty() && it->second.pixelSize == iconPx) {
+            D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                96.0f, 96.0f);
+            rt->CreateBitmap(
+                D2D1::SizeU(iconPx, iconPx),
+                it->second.pixels.data(),
+                iconPx * sizeof(uint32_t),
+                &props,
+                it->second.bitmap.GetAddressOf());
+            return it->second.bitmap.Get();
+        }
+        if (it->second.attempted && it->second.pixelSize == iconPx) {
+            return nullptr;
+        }
     }
 
     // Evict only the oldest ~30% of entries instead of nuking the entire cache (prevents scroll thrashing!)
@@ -136,21 +179,25 @@ ID2D1Bitmap* IconBitmapCache::GetOrLoadIcon(
 
     CachedIcon entry{};
     entry.attempted = true;
+    entry.pixelSize = iconPx;
     entry.lastUse = ++useCounter_;
 
     if (ExtractIconPixelsBGRA(fullExePath, iconPx, scratchPixels_)) {
         D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
             96.0f, 96.0f);
-        rt->CreateBitmap(
-            D2D1::SizeU(iconPx, iconPx),
-            scratchPixels_.data(),
-            iconPx * sizeof(uint32_t),
-            &props,
-            entry.bitmap.GetAddressOf());
+        if (SUCCEEDED(rt->CreateBitmap(
+                D2D1::SizeU(iconPx, iconPx),
+                scratchPixels_.data(),
+                iconPx * sizeof(uint32_t),
+                &props,
+                entry.bitmap.GetAddressOf()))) {
+            entry.pixels = scratchPixels_;
+            entry.pixels.shrink_to_fit();
+        }
     }
 
     ID2D1Bitmap* result = entry.bitmap.Get();
-    cache_.emplace(lookupKeyScratch_, std::move(entry));
+    cache_[lookupKeyScratch_] = std::move(entry);
     return result;
 }

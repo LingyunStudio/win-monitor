@@ -201,9 +201,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         } else {
             HWND existing = FindWindowW(L"WinMonitor_MainWnd", nullptr);
             if (existing) {
-                if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
-                ShowWindow(existing, SW_SHOW);
-                SetForegroundWindow(existing);
+                DWORD pid = 0;
+                GetWindowThreadProcessId(existing, &pid);
+                if (pid != 0) AllowSetForegroundWindow(pid);
+                UINT restoreMsg = RegisterWindowMessageW(L"WinMonitor_RestoreMain");
+                if (restoreMsg != 0) {
+                    PostMessageW(existing, restoreMsg, 0, 0);
+                } else {
+                    if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+                    ShowWindow(existing, SW_SHOW);
+                    SetForegroundWindow(existing);
+                }
             }
             return 0;
         }

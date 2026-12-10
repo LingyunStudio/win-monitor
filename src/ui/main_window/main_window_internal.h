@@ -17,15 +17,24 @@ constexpr UINT_PTR kTimerAutoUpdate = 3;
 constexpr UINT_PTR kTimerTooltip    = 4;
 constexpr UINT_PTR kTimerTrayTip    = 5;
 constexpr UINT_PTR kTimerTrayRetry  = 6;
+constexpr UINT_PTR kTimerRestoreWarmup = 7;
+constexpr UINT_PTR kTimerUiFeedback = 8;
 constexpr UINT     kWmTrayIcon      = WM_APP + 10;
 constexpr UINT     kWmUpdateNotify  = WM_APP + 20;
 constexpr UINT     kWmUpdateExit    = WM_APP + 21;
+constexpr UINT     kWmAsyncRestartDone = WM_APP + 22;
 constexpr int      kHotkeyOverlay  = 0x7001;
 constexpr int      kHotkeyUnlock   = 0x7002;
 
 // Registered message broadcast by Explorer whenever the taskbar is (re)created.
 inline UINT TaskbarCreatedMessage() {
     static const UINT msg = RegisterWindowMessageW(L"TaskbarCreated");
+    return msg;
+}
+
+// Registered message sent by a second WinMonitor instance to restore the existing window cleanly.
+inline UINT RestoreMainMessage() {
+    static const UINT msg = RegisterWindowMessageW(L"WinMonitor_RestoreMain");
     return msg;
 }
 
@@ -52,6 +61,7 @@ enum MenuCmd : UINT {
     CMD_ECO_DISABLE,
     CMD_SUSPEND_PROC,
     CMD_RESUME_PROC,
+    CMD_RESTART_PROC,
     CMD_KILL_SINGLE,
     CMD_KILL_GROUP_TREE,
 

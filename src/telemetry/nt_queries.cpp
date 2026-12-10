@@ -123,11 +123,12 @@ void NtTelemetryCollector::TrimTransientMemory(bool releaseProcessCaches) {
         prevProcMap_.clear();
         std::unordered_map<ProcInstanceKey, PrevProcCounters, ProcInstanceKeyHash>().swap(prevProcMap_);
         std::unordered_map<ProcInstanceKey, PrevProcCounters, ProcInstanceKeyHash>().swap(nextProcMapScratch_);
-        std::unordered_map<ProcInstanceKey, ProcessStaticMeta, ProcInstanceKeyHash>().swap(staticMetaMap_);
-        std::unordered_map<std::wstring, std::wstring>().swap(exeDescCache_);
-        std::unordered_map<std::wstring, std::wstring>().swap(comGuidCache_);
         std::unordered_map<uint32_t, std::wstring>().swap(servicePidMap_);
         std::vector<CycleFallbackRef>().swap(subTickProcsScratch_);
+        std::unordered_map<uint64_t, NicCounters>().swap(curNicScratch_);
+        // Keep lightweight staticMetaMap_, exeDescCache_, and comGuidCache_ (~150 KB total) warm
+        // across tray minimize so reopening the main window avoids 300+ OpenProcess & 150+ disk
+        // GetFileVersionInfoW reads on the UI thread. Exited PIDs are auto-evicted on next Collect().
         hasPrevProcSample_ = false;
         lastServiceRefreshMs_ = 0;
         return;

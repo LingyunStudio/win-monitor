@@ -283,6 +283,14 @@ void NtTelemetryCollector::SampleDiskIo(double dtSec, double fallbackProcIoRate,
             d.bytesWritten = dp.BytesWritten.QuadPart;
             d.idleTime     = dp.IdleTime.QuadPart;
             d.valid        = true;
+        } else {
+            DWORD err = GetLastError();
+            if (err == ERROR_DEVICE_NOT_CONNECTED || err == ERROR_NOT_READY || err == ERROR_FILE_NOT_FOUND) {
+                CloseHandle(d.handle);
+                d.handle = INVALID_HANDLE_VALUE;
+                d.valid = false;
+                continue;
+            }
         }
         outSystem.disks.push_back(std::move(snap));
     }

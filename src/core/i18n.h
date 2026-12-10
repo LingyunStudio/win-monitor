@@ -400,6 +400,13 @@ enum class S : uint16_t {
     DensityStandard,
     DensityCompact,
 
+    // Process Restart (Windows Task Manager parity)
+    MenuRestartProc,
+    MenuRestartSvcFmt,
+    BtnRestartTask,
+    MsgRestartFailTitle,
+    MsgRestartExplorerFail,
+
     Count
 };
 

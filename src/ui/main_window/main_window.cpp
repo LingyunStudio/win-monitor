@@ -145,6 +145,7 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
     // Explorer broadcasts "TaskbarCreated" after it restarts (crash, update, driver reset).
     // Allow it through UIPI in case we run elevated, so the tray icon can be re-registered.
     ChangeWindowMessageFilterEx(hwnd_, TaskbarCreatedMessage(), MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(hwnd_, RestoreMainMessage(), MSGFLT_ALLOW, nullptr);
 
     ApplyWindowChromeAndTopmost();
 
@@ -179,10 +180,16 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
         if (overlay_.IsClickThrough()) {
             EnsureTrayIcon(); // Guarantee user always has a tray unlock path even if Ctrl+Alt+U is taken!
         }
-        if (hwnd_ && !IsWindowVisible(hwnd_) && !overlay_.IsVisible()) {
+        const bool mainOnScreen = (hwnd_ && IsWindowVisible(hwnd_) && !IsIconic(hwnd_));
+        if (hwnd_ && !mainOnScreen && !overlay_.IsPhysicallyVisible()) {
             collector_.TrimTransientMemory(true);
             grouper_.TrimTransientMemory();
             trayTrimPending_ = true;
+        } else if (hwnd_ && !mainOnScreen && overlay_.IsPhysicallyVisible()) {
+            // Overlay just became visible (e.g. exiting fullscreen app) -> push live data immediately
+            if ((GetTickCount64() - lastSysSampleTick_) > 1200) {
+                RefreshTelemetry();
+            }
         }
         if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
     };
@@ -294,20 +301,49 @@ std::wstring MainWindow::FormatTrayTooltip() const {
     return buf;
 }
 
+bool MainWindow::IsCursorOverTrayIcon() const noexcept {
+    if (!hwnd_ || !trayAdded_) return false;
+    POINT pt{};
+    if (!GetCursorPos(&pt)) return false;
+
+    NOTIFYICONIDENTIFIER nii{};
+    nii.cbSize = sizeof(nii);
+    nii.hWnd   = hwnd_;
+    nii.uID    = nid_.uID;
+    RECT rcIcon{};
+    if (SUCCEEDED(Shell_NotifyIconGetRect(&nii, &rcIcon)) &&
+        rcIcon.right > rcIcon.left && rcIcon.bottom > rcIcon.top) {
+        InflateRect(&rcIcon, 6, 6);
+        return PtInRect(&rcIcon, pt) != FALSE;
+    }
+
+    // Fallback when Shell_NotifyIconGetRect is unavailable on custom shells
+    const ULONGLONG now = GetTickCount64();
+    if (hasTrayHoverCursorPos_) {
+        int dx = std::abs(pt.x - trayHoverCursorPos_.x);
+        int dy = std::abs(pt.y - trayHoverCursorPos_.y);
+        if (dx <= 18 && dy <= 18 && (now - trayHoverTick_) <= 30000) {
+            return true;
+        }
+    }
+    return (now - trayHoverTick_) <= 3000;
+}
+
 void MainWindow::UpdateTrayTooltip(bool force) {
     if (!hwnd_ || !trayAdded_) return;
     std::wstring tip = FormatTrayTooltip();
     if (!force && tip == lastTrayTip_) return;
-    lastTrayTip_ = tip;
 
-    wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
     NOTIFYICONDATAW mod{};
     mod.cbSize = sizeof(mod);
     mod.hWnd   = hwnd_;
     mod.uID    = nid_.uID;
     mod.uFlags = NIF_TIP;
     wcsncpy_s(mod.szTip, tip.c_str(), _TRUNCATE);
-    Shell_NotifyIconW(NIM_MODIFY, &mod);
+    if (Shell_NotifyIconW(NIM_MODIFY, &mod) != FALSE) {
+        wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
+        lastTrayTip_ = std::move(tip);
+    }
 }
 
 void MainWindow::EnsureTrayIcon() {
@@ -340,6 +376,15 @@ void MainWindow::RecreateTrayIconAfterExplorerRestart() {
 }
 
 void MainWindow::RemoveTrayIcon() {
+    if (hwnd_) {
+        if (trayTipTimerActive_) {
+            KillTimer(hwnd_, kTimerTrayTip);
+            trayTipTimerActive_ = false;
+        }
+        KillTimer(hwnd_, kTimerTrayRetry);
+    }
+    trayRetryCount_ = 0;
+    hasTrayHoverCursorPos_ = false;
     if (trayAdded_) {
         Shell_NotifyIconW(NIM_DELETE, &nid_);
         trayAdded_ = false;
@@ -349,13 +394,40 @@ void MainWindow::RemoveTrayIcon() {
 void MainWindow::RestoreFromTray() {
     if (!hwnd_) return;
     trayTrimPending_ = false;
+    if (trayTipTimerActive_) {
+        KillTimer(hwnd_, kTimerTrayTip);
+        trayTipTimerActive_ = false;
+    }
+    hasTrayHoverCursorPos_ = false;
+
+    const bool alreadyVisible = (IsWindowVisible(hwnd_) && !IsIconic(hwnd_));
+    if (alreadyVisible) {
+        SetForegroundWindow(hwnd_);
+        if (rawProcs_.empty() || (GetTickCount64() - lastSysSampleTick_) > 400) {
+            RefreshTelemetry(true);
+            if (activeTab_ == MainTab::Services && services_.empty()) RefreshServicesData();
+            else if (activeTab_ == MainTab::Startup && startupApps_.empty()) RefreshStartupData();
+            RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+        }
+        return;
+    }
+
+    // Populate telemetry & active tab data BEFORE ShowWindow so the first visible frame is never blank!
+    const bool hadPrevProc = collector_.HasPrevProcSample();
+    RefreshTelemetry(true);
+    if (activeTab_ == MainTab::Services) RefreshServicesData();
+    else if (activeTab_ == MainTab::Startup) RefreshStartupData();
+
     if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
     ShowWindow(hwnd_, SW_SHOW);
     SetForegroundWindow(hwnd_);
-    RefreshTelemetry();
-    if (activeTab_ == MainTab::Services) RefreshServicesData();
-    else if (activeTab_ == MainTab::Startup) RefreshStartupData();
-    InvalidateRect(hwnd_, nullptr, FALSE);
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+
+    // If waking from tray sleep without a previous process delta, take a fast 260ms warmup tick
+    // so per-process CPU% becomes live right away instead of showing 0.0% until the next 1-2s tick.
+    if (!hadPrevProc && settings_.refreshIntervalMs > 0) {
+        SetTimer(hwnd_, kTimerRestoreWarmup, 260, nullptr);
+    }
 }
 
 void MainWindow::OpenSettingsPage(int category, bool scrollToBottom) {
@@ -371,6 +443,20 @@ void MainWindow::OpenSettingsPage(int category, bool scrollToBottom) {
     }
     grouper_.CollectWatchedSnapshots(watchedSnapshots_);
     overlay_.UpdateData(sysSnap_, watchedSnapshots_);
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::CloseSettingsPage() {
+    if (!settingsOpen_) return;
+    FinalizeDashboardMetricSelection();
+    settingsOpen_ = false;
+    if (activeTab_ == MainTab::Processes && (rawProcs_.empty() || !collector_.HasPrevProcSample())) {
+        const bool hadPrevProc = collector_.HasPrevProcSample();
+        RefreshTelemetry(true);
+        if (!hadPrevProc && hwnd_ && settings_.refreshIntervalMs > 0) {
+            SetTimer(hwnd_, kTimerRestoreWarmup, 260, nullptr);
+        }
+    }
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -422,9 +508,10 @@ void MainWindow::MinimizeToTray() {
     rawProcs_.clear();
     rawProcs_.shrink_to_fit();
     const bool releaseProcCaches = !(overlay_.IsVisible() && settings_.ovShowPinned && grouper_.GetWatchedCount() > 0);
+    KillTimer(hwnd_, kTimerRestoreWarmup);
     collector_.TrimTransientMemory(releaseProcCaches);
     grouper_.TrimTransientMemory();
-    DiscardDeviceResources();
+    DiscardDeviceResources(true);
     trayTrimPending_ = true;
 }
 
@@ -456,13 +543,15 @@ bool MainWindow::EnsureRenderTarget() {
     return static_cast<bool>(brush_);
 }
 
-void MainWindow::DiscardDeviceResources() {
+void MainWindow::DiscardDeviceResources(bool trimWorkingSet) {
     iconCache_.ClearRenderTargetBitmaps();
     brush_.Reset();
     hwndRt_.Reset();
     rt_ = nullptr;
-    OptimizeProcessHeaps();
-    EmptyWorkingSet(GetCurrentProcess());
+    if (trimWorkingSet) {
+        OptimizeProcessHeaps();
+        EmptyWorkingSet(GetCurrentProcess());
+    }
 }
 
 void MainWindow::ReleaseSecondaryTabData() {
@@ -584,18 +673,26 @@ void MainWindow::SwitchTab(MainTab tab) {
     } else if (tab == MainTab::Startup) {
         RefreshStartupData();
     } else if (tab == MainTab::Processes) {
-        if (rawProcs_.empty()) RefreshTelemetry();
-        else RebuildRowsOnly();
+        if (rawProcs_.empty() || !collector_.HasPrevProcSample()) {
+            const bool hadPrevProc = collector_.HasPrevProcSample();
+            RefreshTelemetry(true);
+            if (!hadPrevProc && hwnd_ && settings_.refreshIntervalMs > 0) {
+                SetTimer(hwnd_, kTimerRestoreWarmup, 260, nullptr);
+            }
+        } else {
+            RebuildRowsOnly();
+        }
     }
 
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void MainWindow::RefreshTelemetry() {
-    const bool mainVisible = (hwnd_ && IsWindowVisible(hwnd_) && !IsIconic(hwnd_));
-    const bool overlayVisible = overlay_.IsVisible();
+void MainWindow::RefreshTelemetry(bool forceFull) {
+    const bool windowOnScreen = (hwnd_ && IsWindowVisible(hwnd_) && !IsIconic(hwnd_));
+    const bool mainVisible = forceFull || windowOnScreen;
+    const bool overlayVisible = overlay_.IsPhysicallyVisible();
 
-    // When both main window and overlay are hidden in tray, stay completely asleep (0% CPU, minimal RAM!)
+    // When both main window and overlay are hidden in tray (or overlay is fullscreen-suppressed), stay asleep (0% CPU!)
     if (hwnd_ && !mainVisible && !overlayVisible) {
         if (trayTrimPending_) {
             trayTrimPending_ = false;
@@ -606,7 +703,10 @@ void MainWindow::RefreshTelemetry() {
     }
 
     const bool overlayNeedsProcs = overlayVisible && settings_.ovShowPinned && grouper_.GetWatchedCount() > 0;
-    const bool needProcessEnum = mainVisible || overlayNeedsProcs || !hwnd_;
+    const bool previewNeedsProcs = mainVisible && settingsOpen_ && settingsCategory_ == 1 &&
+                                   settings_.ovShowPinned && grouper_.GetWatchedCount() > 0;
+    const bool procTableVisible  = mainVisible && !settingsOpen_ && activeTab_ == MainTab::Processes;
+    const bool needProcessEnum   = forceFull || procTableVisible || overlayNeedsProcs || previewNeedsProcs || !hwnd_;
 
     if (needProcessEnum) {
         collector_.Collect(rawProcs_, sysSnap_);
@@ -679,7 +779,7 @@ void MainWindow::RefreshTelemetry() {
         }
     }
 
-    if (mainVisible) {
+    if (windowOnScreen) {
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
 }

@@ -453,7 +453,9 @@ bool ParseSemVerTriplet(std::wstring_view s, int& maj, int& min, int& pat) noexc
         if (i >= s.size() || s[i] < L'0' || s[i] > L'9') return false;
         int v = 0;
         while (i < s.size() && s[i] >= L'0' && s[i] <= L'9') {
-            v = v * 10 + static_cast<int>(s[i] - L'0');
+            if (v < 100000) {
+                v = v * 10 + static_cast<int>(s[i] - L'0');
+            }
             ++i;
         }
         dst = v;

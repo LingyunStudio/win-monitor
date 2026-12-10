@@ -57,6 +57,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         RecreateTrayIconAfterExplorerRestart();
         return 0;
     }
+    if (msg == RestoreMainMessage()) {
+        RestoreFromTray();
+        return 0;
+    }
 
     switch (msg) {
     case WM_ERASEBKGND:
@@ -72,7 +76,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_SIZE:
         if (wParam == SIZE_MINIMIZED) {
-            DiscardDeviceResources();
+            DiscardDeviceResources(true);
             return 0;
         }
         if (hwndRt_) {
@@ -82,11 +86,15 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             hwndRt_->Resize(pxSize);
             hwndRt_->SetDpi(effDpiX, effDpiY);
         }
+        if ((wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED) &&
+            IsWindowVisible(hwnd_) && rawProcs_.empty() && activeTab_ == MainTab::Processes) {
+            RefreshTelemetry(true);
+        }
         InvalidateRect(hwnd_, nullptr, FALSE);
         return 0;
 
     case WM_DPICHANGED: {
-        DiscardDeviceResources();
+        DiscardDeviceResources(false);
         const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
         if (suggested) {
             SetWindowPos(hwnd_, nullptr,
@@ -161,15 +169,40 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         } else if (wParam == kTimerTrayTip) {
             const ULONGLONG now = GetTickCount64();
             const bool activeUi = (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) || overlay_.IsVisible();
-            if (!trayAdded_ || activeUi || (now - trayHoverTick_) > 2500) {
+            if (!trayAdded_ || activeUi || !IsCursorOverTrayIcon()) {
                 KillTimer(hwnd_, kTimerTrayTip);
+                trayTipTimerActive_ = false;
+                hasTrayHoverCursorPos_ = false;
             } else {
                 collector_.CollectSystemOnly(sysSnap_);
                 lastSysSampleTick_ = now;
                 UpdateTrayTooltip();
-                // Switch from fast 280ms initial delta warmup to calm 1s live updates while hovering
+                // Switch from fast 260ms initial delta warmup to calm 1s live updates while cursor remains on tray icon
                 SetTimer(hwnd_, kTimerTrayTip, 1000, nullptr);
             }
+        } else if (wParam == kTimerRestoreWarmup) {
+            KillTimer(hwnd_, kTimerRestoreWarmup);
+            if (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) {
+                RefreshTelemetry();
+            }
+        } else if (wParam == kTimerUiFeedback) {
+            const ULONGLONG now = GetTickCount64();
+            bool anyRemaining = false;
+            bool changed = false;
+            if (releasesCopiedTick_ != 0) {
+                if ((now - releasesCopiedTick_) >= 2200) { releasesCopiedTick_ = 0; changed = true; }
+                else anyRemaining = true;
+            }
+            if (resetConfirmTick_ != 0) {
+                if ((now - resetConfirmTick_) >= 3000) { resetConfirmTick_ = 0; changed = true; }
+                else anyRemaining = true;
+            }
+            if (clearPinsConfirmTick_ != 0) {
+                if ((now - clearPinsConfirmTick_) >= 3000) { clearPinsConfirmTick_ = 0; changed = true; }
+                else anyRemaining = true;
+            }
+            if (!anyRemaining) KillTimer(hwnd_, kTimerUiFeedback);
+            if (changed && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
         } else if (wParam == kTimerTrayRetry) {
             if (!trayAdded_) EnsureTrayIcon();
             if (trayAdded_ || trayRetryCount_ >= 5) {
@@ -197,6 +230,26 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case kWmUpdateExit:
         DestroyWindow(hwnd_);
         return 0;
+
+    case kWmAsyncRestartDone: {
+        const bool ok = (wParam != 0);
+        const int kind = static_cast<int>(lParam); // 1 = Explorer, 2 = Service
+        if (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) {
+            RefreshTelemetry();
+            if (activeTab_ == MainTab::Services) RefreshServicesData();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        if (!ok) {
+            if (kind == 1) {
+                MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgRestartExplorerFail),
+                            I18n::Tr(I18n::S::MsgRestartFailTitle), MB_ICONINFORMATION);
+            } else if (kind == 2) {
+                MessageBoxW(hwnd_, I18n::Tr(I18n::S::MsgSvcRestartFail),
+                            I18n::Tr(I18n::S::MsgSvcTitle), MB_ICONINFORMATION);
+            }
+        }
+        return 0;
+    }
 
     case WM_KILLFOCUS:
         KillTimer(hwnd_, kTimerCaret);
@@ -243,7 +296,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_HOTKEY:
         if (wParam == kHotkeyOverlay) {
-            overlay_.Toggle();
+            ToggleOverlayWithFreshData();
         } else if (wParam == kHotkeyUnlock) {
             overlay_.SetClickThrough(false);
         }
@@ -252,18 +305,24 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case kWmTrayIcon:
         if (lParam == WM_MOUSEMOVE) {
             const ULONGLONG now = GetTickCount64();
+            trayHoverTick_ = now;
+            if (GetCursorPos(&trayHoverCursorPos_)) {
+                hasTrayHoverCursorPos_ = true;
+            }
             const bool activeUi = (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) || overlay_.IsVisible();
-            if (trayAdded_ && !activeUi) {
-                const bool wasIdle = (now - trayHoverTick_) > 2500;
-                trayHoverTick_ = now;
+            if (trayAdded_ && !activeUi && !trayTipTimerActive_) {
                 // If completely asleep in tray, take an immediate baseline sample and schedule a fast
-                // 280ms delta sample right before Windows pops the tray tooltip (~400-500ms).
-                if (wasIdle || (now - lastSysSampleTick_) > 1800) {
+                // 260ms delta sample right before Windows pops the tray tooltip (~400-500ms).
+                // Otherwise schedule regular 1s updates immediately so the tooltip always stays live!
+                if ((now - lastSysSampleTick_) > 1500) {
                     collector_.CollectSystemOnly(sysSnap_);
                     lastSysSampleTick_ = now;
                     UpdateTrayTooltip();
-                    SetTimer(hwnd_, kTimerTrayTip, 280, nullptr);
+                    SetTimer(hwnd_, kTimerTrayTip, 260, nullptr);
+                } else {
+                    SetTimer(hwnd_, kTimerTrayTip, 900, nullptr);
                 }
+                trayTipTimerActive_ = true;
             }
         } else if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
             RestoreFromTray();
@@ -424,6 +483,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         else if (HitRect(rcBtnRefreshRate_, mx, my)) newBtn = 6;
         else if (HitRect(rcBtnTheme_, mx, my)) newBtn = 7;
         else if (HitRect(rcBtnSettings_, mx, my)) newBtn = 10;
+        else if (HitRect(rcBtnRestart_, mx, my)) newBtn = 19;
         else if (HitRect(rcBtnKill_, mx, my)) newBtn = 8;
         else if (HitRect(rcBtnSecAction_, mx, my)) newBtn = 18;
         else if (HitRect(rcBtnOpenLoc_, mx, my)) newBtn = 14;
@@ -529,8 +589,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         searchFocused_ = HitRect(rcSearchBox_, mx, my);
         if (searchFocused_) {
             if (settingsOpen_) {
-                FinalizeDashboardMetricSelection();
-                settingsOpen_ = false;
+                CloseSettingsPage();
             }
             if (activeTab_ == MainTab::Performance) {
                 SwitchTab(MainTab::Processes);
@@ -554,14 +613,13 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
 
-        if (HitRect(rcTabProc_, mx, my))    { FinalizeDashboardMetricSelection(); settingsOpen_ = false; SwitchTab(MainTab::Processes); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
-        if (HitRect(rcTabPerf_, mx, my))    { FinalizeDashboardMetricSelection(); settingsOpen_ = false; SwitchTab(MainTab::Performance); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
-        if (HitRect(rcTabSvc_, mx, my))     { FinalizeDashboardMetricSelection(); settingsOpen_ = false; SwitchTab(MainTab::Services); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
-        if (HitRect(rcTabStartup_, mx, my)) { FinalizeDashboardMetricSelection(); settingsOpen_ = false; SwitchTab(MainTab::Startup); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabProc_, mx, my))    { CloseSettingsPage(); SwitchTab(MainTab::Processes); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabPerf_, mx, my))    { CloseSettingsPage(); SwitchTab(MainTab::Performance); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabSvc_, mx, my))     { CloseSettingsPage(); SwitchTab(MainTab::Services); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabStartup_, mx, my)) { CloseSettingsPage(); SwitchTab(MainTab::Startup); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
 
         if (HitRect(rcBtnOnlyWatched_, mx, my)) {
-            FinalizeDashboardMetricSelection();
-            settingsOpen_ = false;
+            CloseSettingsPage();
             onlyWatchedFilter_ = !onlyWatchedFilter_;
             SwitchTab(MainTab::Processes);
             scrollY_ = 0.0f;
@@ -570,12 +628,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (HitRect(rcBtnOverlay_, mx, my)) {
-            overlay_.Toggle();
-            if (overlay_.IsVisible()) {
-                grouper_.CollectWatchedSnapshots(watchedSnapshots_);
-                overlay_.UpdateData(sysSnap_, watchedSnapshots_);
-            }
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            ToggleOverlayWithFreshData();
             return 0;
         }
         if (HitRect(rcBtnUnlockOverlay_, mx, my)) {
@@ -586,15 +639,14 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (HitRect(rcBtnRefreshRate_, mx, my)) { CycleRefreshRate(); return 0; }
         if (HitRect(rcBtnSettings_, mx, my)) {
             if (settingsOpen_) {
-                FinalizeDashboardMetricSelection();
-                settingsOpen_ = false;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                CloseSettingsPage();
             } else {
                 OpenSettingsPage(-1, false);
             }
             return 0;
         }
         if (HitRect(rcBtnTheme_, mx, my))    { pressedBtnId_ = -1; ToggleTheme(); return 0; }
+        if (HitRect(rcBtnRestart_, mx, my))  { pressedBtnId_ = -1; RestartSelectedExplorer(); return 0; }
         if (HitRect(rcBtnKill_, mx, my))     { pressedBtnId_ = -1; TerminateSelectedRow(false); return 0; }
         if (HitRect(rcBtnSecAction_, mx, my)) {
             pressedBtnId_ = -1;
@@ -883,14 +935,11 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         bool ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         if (wParam == VK_ESCAPE && settingsOpen_) {
-            FinalizeDashboardMetricSelection();
-            settingsOpen_ = false;
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            CloseSettingsPage();
             return 0;
         }
         if (ctrl && wParam == 'F') {
-            FinalizeDashboardMetricSelection();
-            settingsOpen_ = false;
+            CloseSettingsPage();
             searchFocused_ = true;
             searchSelAnchor_ = 0;
             searchCaret_ = searchText_.size();
@@ -1189,7 +1238,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         SaveAppSettings(settings_);
         KillTimer(hwnd_, kTimerTooltip);
         KillTimer(hwnd_, kTimerTrayTip);
+        trayTipTimerActive_ = false;
         KillTimer(hwnd_, kTimerTrayRetry);
+        KillTimer(hwnd_, kTimerRestoreWarmup);
+        KillTimer(hwnd_, kTimerUiFeedback);
         UnregisterHotKey(hwnd_, kHotkeyOverlay);
         UnregisterHotKey(hwnd_, kHotkeyUnlock);
         RemoveTrayIcon();

@@ -20,6 +20,8 @@ public:
 private:
     struct CachedIcon {
         ComPtr<ID2D1Bitmap> bitmap;
+        std::vector<uint32_t> pixels; // Compact BGRA pixels retained across RT recreates for instant tray restore
+        uint32_t pixelSize = 0;
         uint32_t lastUse = 0;
         bool attempted = false;
     };

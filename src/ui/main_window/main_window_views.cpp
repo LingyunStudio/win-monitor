@@ -292,12 +292,11 @@ void MainWindow::RenderTopCards(float W, float topY, float cardH) {
                      activeTab_ == MainTab::Processes && sortCol_ == SortColumn::Cpu };
 
         case MetricKind::Memory: {
-            wchar_t memVal[32]{};
-            std::swprintf(memVal, 32, L"%.1f%%", sysSnap_.memUsagePercent);
             std::swprintf(buf, 96, L"%.1f / %.1f GB",
                           static_cast<double>(sysSnap_.memUsedBytes) / (1024.0 * 1024.0 * 1024.0),
                           static_cast<double>(sysSnap_.memTotalBytes) / (1024.0 * 1024.0 * 1024.0));
-            return { I18n::Tr(I18n::S::MetricMem), memVal, buf,
+            return { I18n::Tr(I18n::S::MetricMem),
+                     FormatPercent(sysSnap_.memUsagePercent, settings_.showDecimals), buf,
                      theme_.purple, &histMem_, 100.0f,
                      activeTab_ == MainTab::Processes && sortCol_ == SortColumn::Memory };
         }
@@ -486,21 +485,41 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
     float actionRight = selfLeft - 10.0f;
 
     // Contextual row action pills when a row is selected in Processes / Services / Startup
+    rcBtnRestart_   = D2D1::RectF(0, 0, 0, 0);
     rcBtnKill_      = D2D1::RectF(0, 0, 0, 0);
     rcBtnOpenLoc_   = D2D1::RectF(0, 0, 0, 0);
     rcBtnSecAction_ = D2D1::RectF(0, 0, 0, 0);
 
-    if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Processes) {
-        const wchar_t* killTxt = I18n::Tr(I18n::S::BtnKillTask);
-        rcBtnKill_ = D2D1::RectF(actionRight - 72.0f, midY - 10.5f, actionRight, midY + 10.5f);
-        actionRight = rcBtnKill_.left - 6.0f;
-        brush_->SetColor((hoveredBtnId_ == 8 || pressedBtnId_ == 8) ? theme_.red : theme_.redSoft);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnKill_, 5.0f, 5.0f), brush_.Get());
-        if (fmtBadge_) {
-            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor((hoveredBtnId_ == 8 || pressedBtnId_ == 8) ? ColorHex(0xFFFFFF) : theme_.red);
-            rt_->DrawTextW(killTxt, static_cast<UINT32>(std::wcslen(killTxt)), fmtBadge_.Get(), rcBtnKill_, brush_.Get());
+    if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Processes &&
+        static_cast<size_t>(selectedRow_) < flatRows_.size()) {
+        if (IsSelectedRowExplorer()) {
+            const wchar_t* rstTxt = I18n::Tr(I18n::S::BtnRestartTask);
+            rcBtnRestart_ = D2D1::RectF(actionRight - 72.0f, midY - 10.5f, actionRight, midY + 10.5f);
+            actionRight = rcBtnRestart_.left - 6.0f;
+            bool activeHov = (hoveredBtnId_ == 19 || pressedBtnId_ == 19);
+            brush_->SetColor(activeHov ? theme_.accent : theme_.accentSoft);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnRestart_, 5.0f, 5.0f), brush_.Get());
+            brush_->SetColor(activeHov ? theme_.accent : theme_.accentBorder);
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnRestart_, 5.0f, 5.0f), brush_.Get(), 1.0f);
+            if (fmtBadge_) {
+                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                float lum = 0.299f * theme_.accent.r + 0.587f * theme_.accent.g + 0.114f * theme_.accent.b;
+                brush_->SetColor(activeHov ? ((lum > 0.58f) ? ColorHex(0x111317) : ColorHex(0xFFFFFF)) : theme_.accent);
+                rt_->DrawTextW(rstTxt, static_cast<UINT32>(std::wcslen(rstTxt)), fmtBadge_.Get(), rcBtnRestart_, brush_.Get());
+            }
+        } else {
+            const wchar_t* killTxt = I18n::Tr(I18n::S::BtnKillTask);
+            rcBtnKill_ = D2D1::RectF(actionRight - 72.0f, midY - 10.5f, actionRight, midY + 10.5f);
+            actionRight = rcBtnKill_.left - 6.0f;
+            brush_->SetColor((hoveredBtnId_ == 8 || pressedBtnId_ == 8) ? theme_.red : theme_.redSoft);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnKill_, 5.0f, 5.0f), brush_.Get());
+            if (fmtBadge_) {
+                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor((hoveredBtnId_ == 8 || pressedBtnId_ == 8) ? ColorHex(0xFFFFFF) : theme_.red);
+                rt_->DrawTextW(killTxt, static_cast<UINT32>(std::wcslen(killTxt)), fmtBadge_.Get(), rcBtnKill_, brush_.Get());
+            }
         }
 
         const wchar_t* locTxt = I18n::Tr(I18n::S::BtnOpenLoc);

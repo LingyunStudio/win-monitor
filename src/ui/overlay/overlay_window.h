@@ -17,6 +17,7 @@ public:
     void Hide();
     void Toggle();
     bool IsVisible() const noexcept;
+    bool IsPhysicallyVisible() const noexcept { return hwnd_ && IsWindowVisible(hwnd_); }
 
     bool IsClickThrough() const noexcept { return clickThrough_; }
     void SetClickThrough(bool enable);

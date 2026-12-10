@@ -71,6 +71,47 @@ bool NtTelemetryCollector::QueryWindowsServices(std::vector<WindowsServiceItem>&
     return true;
 }
 
+bool NtTelemetryCollector::QueryRestartableServicesForPids(const std::vector<uint32_t>& pids, std::vector<std::wstring>& outServiceNames) {
+    outServiceNames.clear();
+    if (pids.empty()) return false;
+
+    const uint32_t selfPid = GetCurrentProcessId();
+    auto matchesAnyPid = [&](uint32_t pid) noexcept {
+        if (pid <= 4 || pid == selfPid) return false;
+        return std::find(pids.begin(), pids.end(), pid) != pids.end();
+    };
+
+    SC_HANDLE hScm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE);
+    if (!hScm) return false;
+
+    DWORD bytesNeeded = 0;
+    DWORD servicesReturned = 0;
+    DWORD resumeHandle = 0;
+    EnumServicesStatusExW(hScm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE,
+                          nullptr, 0, &bytesNeeded, &servicesReturned, &resumeHandle, nullptr);
+    if (bytesNeeded > 0 && bytesNeeded <= 2 * 1024 * 1024) {
+        std::vector<uint8_t> buf(bytesNeeded);
+        resumeHandle = 0;
+        if (EnumServicesStatusExW(hScm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE,
+                                  buf.data(), bytesNeeded, &bytesNeeded, &servicesReturned, &resumeHandle, nullptr)) {
+            const auto* entries = reinterpret_cast<const ENUM_SERVICE_STATUS_PROCESSW*>(buf.data());
+            for (DWORD i = 0; i < servicesReturned; ++i) {
+                const auto& st = entries[i].ServiceStatusProcess;
+                if (!matchesAnyPid(st.dwProcessId)) continue;
+                if ((st.dwControlsAccepted & SERVICE_ACCEPT_STOP) == 0) continue;
+                if (entries[i].lpServiceName && entries[i].lpServiceName[0] != L'\0') {
+                    std::wstring name(entries[i].lpServiceName);
+                    if (std::find(outServiceNames.begin(), outServiceNames.end(), name) == outServiceNames.end()) {
+                        outServiceNames.push_back(std::move(name));
+                    }
+                }
+            }
+        }
+    }
+    CloseServiceHandle(hScm);
+    return !outServiceNames.empty();
+}
+
 bool NtTelemetryCollector::ControlWindowsService(const std::wstring& serviceName, bool start, bool restart) {
     if (serviceName.empty()) return false;
     SC_HANDLE hScm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
@@ -86,21 +127,101 @@ bool NtTelemetryCollector::ControlWindowsService(const std::wstring& serviceName
     bool ok = false;
     SERVICE_STATUS st{};
     if (!start || restart) {
-        ok = (ControlService(hSvc, SERVICE_CONTROL_STOP, &st) != FALSE);
-        if (restart) {
-            for (int i = 0; i < 20; ++i) {
-                Sleep(100);
-                if (QueryServiceStatus(hSvc, &st) && st.dwCurrentState == SERVICE_STOPPED) break;
+        BOOL stopped = ControlService(hSvc, SERVICE_CONTROL_STOP, &st);
+        DWORD stopErr = stopped ? ERROR_SUCCESS : GetLastError();
+        ok = (stopped != FALSE) || (stopErr == ERROR_SERVICE_NOT_ACTIVE);
+        if (restart && ok) {
+            if (stopErr != ERROR_SERVICE_NOT_ACTIVE) {
+                for (int i = 0; i < 50; ++i) {
+                    if (QueryServiceStatus(hSvc, &st) && st.dwCurrentState == SERVICE_STOPPED) break;
+                    Sleep(100);
+                }
             }
             ok = (StartServiceW(hSvc, 0, nullptr) != FALSE);
+            if (!ok && GetLastError() == ERROR_SERVICE_ALREADY_RUNNING) {
+                ok = true;
+            }
         }
     } else {
         ok = (StartServiceW(hSvc, 0, nullptr) != FALSE);
+        if (!ok && GetLastError() == ERROR_SERVICE_ALREADY_RUNNING) {
+            ok = true;
+        }
     }
 
     CloseServiceHandle(hSvc);
     CloseServiceHandle(hScm);
     return ok;
+}
+
+bool NtTelemetryCollector::RestartExplorerProcessSafe(const std::vector<uint32_t>& targetPids) {
+    if (targetPids.empty()) return false;
+
+    std::vector<HANDLE> waitHandles;
+    waitHandles.reserve(targetPids.size());
+    bool anyTerminated = false;
+
+    for (uint32_t pid : targetPids) {
+        if (pid <= 4 || pid == GetCurrentProcessId()) continue;
+        HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+        if (!h) {
+            h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+        }
+        if (!h) continue;
+        // Exit code 1 signals abnormal exit so winlogon.exe auto-restarts explorer.exe at normal user integrity
+        // (preserving standard non-elevated shell token even if WinMonitor is running elevated).
+        if (TerminateProcess(h, 1)) {
+            anyTerminated = true;
+            waitHandles.push_back(h);
+        } else {
+            CloseHandle(h);
+        }
+    }
+
+    if (!waitHandles.empty()) {
+        WaitForMultipleObjects(
+            static_cast<DWORD>(std::min<size_t>(waitHandles.size(), MAXIMUM_WAIT_OBJECTS)),
+            waitHandles.data(), TRUE, 2500);
+        for (HANDLE h : waitHandles) CloseHandle(h);
+    }
+    if (!anyTerminated) return false;
+
+    // Wait briefly for Winlogon's AutoRestartShell to respawn Shell_TrayWnd cleanly.
+    bool shellReady = false;
+    for (int i = 0; i < 20; ++i) {
+        HWND hTray = FindWindowW(L"Shell_TrayWnd", nullptr);
+        if (hTray) {
+            DWORD trayPid = 0;
+            GetWindowThreadProcessId(hTray, &trayPid);
+            if (trayPid != 0 &&
+                std::find(targetPids.begin(), targetPids.end(), static_cast<uint32_t>(trayPid)) == targetPids.end()) {
+                shellReady = true;
+                break;
+            }
+        }
+        Sleep(60);
+    }
+
+    // Fallback when AutoRestartShell=0 or shell didn't auto-respawn: launch %SystemRoot%\explorer.exe directly.
+    if (!shellReady) {
+        wchar_t winDir[MAX_PATH]{};
+        UINT len = GetWindowsDirectoryW(winDir, MAX_PATH);
+        std::wstring exePath = (len > 0 && len < MAX_PATH - 16)
+            ? (std::wstring(winDir, len) + L"\\explorer.exe")
+            : L"explorer.exe";
+        std::wstring cmdLine = L"\"" + exePath + L"\"";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(exePath.c_str(), cmdLine.data(), nullptr, nullptr, FALSE,
+                           CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            shellReady = true;
+        }
+    }
+
+    return shellReady;
 }
 
 static bool ReadStartupApprovedState(HKEY root, const wchar_t* approvedSubKey, const std::wstring& valueName) {

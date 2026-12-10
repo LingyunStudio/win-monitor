@@ -438,12 +438,18 @@ void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, 
         meta.friendlyAppName = LookupExeDescription(meta.fullPath);
     }
 
-    if (EqualsIgnoreCase(proc.imageName, L"svchost.exe") || EqualsIgnoreCase(proc.imageName, L"services.exe")) {
-        RefreshServicePidMapIfNeeded(GetTickCount64());
+    if (proc.pid > 4) {
+        if (servicePidMap_.empty() ||
+            EqualsIgnoreCase(proc.imageName, L"svchost.exe") ||
+            EqualsIgnoreCase(proc.imageName, L"services.exe")) {
+            RefreshServicePidMapIfNeeded(GetTickCount64());
+        }
         auto svcIt = servicePidMap_.find(proc.pid);
         if (svcIt != servicePidMap_.end() && !svcIt->second.empty()) {
             meta.serviceNames = svcIt->second;
-            meta.roleLabel = L"服务: " + svcIt->second;
+            if (meta.roleLabel.empty() || EqualsIgnoreCase(proc.imageName, L"svchost.exe")) {
+                meta.roleLabel = L"服务: " + svcIt->second;
+            }
         }
     }
 

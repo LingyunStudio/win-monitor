@@ -45,12 +45,12 @@ private:
     bool InitDirect2D();
     bool CreateTextFormats();
     bool EnsureRenderTarget();
-    void DiscardDeviceResources();
+    void DiscardDeviceResources(bool trimWorkingSet = false);
     void ApplyWindowChromeAndTopmost();
     void ApplySettingsToAll(bool persist = true);
     static void OptimizeProcessHeaps() noexcept;
 
-    void RefreshTelemetry();
+    void RefreshTelemetry(bool forceFull = false);
     void RebuildRowsOnly();
     void SwitchTab(MainTab tab);
     void RefreshServicesData();
@@ -80,6 +80,7 @@ private:
     void DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, bool drawShadow = false);
     void DrawVerticalScrollbar();
     void OpenSettingsPage(int category = -1, bool scrollToBottom = false);
+    void CloseSettingsPage();
 
     void DrawSparkline(
         const D2D1_RECT_F& rc,
@@ -100,10 +101,21 @@ private:
     // Actions
     void ToggleTheme();
     void CycleRefreshRate();
+    void ToggleOverlayWithFreshData();
     void RestoreFromTray();
     void MinimizeToTray();
     void RunNewTaskDialog();
+    void TerminateTargetsWithConfirm(
+        bool entireGroupTree,
+        const std::wstring& displayName,
+        const std::vector<std::pair<uint32_t, std::wstring>>& targets);
     void TerminateSelectedRow(bool entireGroupTree);
+    bool IsSelectedRowExplorer() const noexcept;
+    void RestartSelectedExplorer();
+    void RestartExplorerAsync(std::vector<uint32_t> targetPids);
+    void RestartServicesAsync(std::vector<std::wstring> serviceNames);
+    void OpenFileLocationPath(const std::wstring& path);
+    void OpenFilePropertiesPath(const std::wstring& path);
     void OpenSelectedFileLocation();
     void OpenSelectedFileProperties();
     void CopySelectedRowInfo();
@@ -116,6 +128,7 @@ private:
     void ShowTrayContextMenu();
     void EnsureTrayIcon();
     void RecreateTrayIconAfterExplorerRestart();
+    bool IsCursorOverTrayIcon() const noexcept;
     void UpdateTrayTooltip(bool force = false);
     std::wstring FormatTrayTooltip() const;
     void RemoveTrayIcon();
@@ -306,6 +319,7 @@ private:
     D2D1_RECT_F rcBtnViewMode_{};
     D2D1_RECT_F rcBtnRunTask_{};
     D2D1_RECT_F rcBtnOpenLoc_{};
+    D2D1_RECT_F rcBtnRestart_{};
     D2D1_RECT_F rcBtnKill_{};
     D2D1_RECT_F rcBtnSecAction_{};
     D2D1_RECT_F rcBtnUpdateBadge_{};
@@ -330,6 +344,9 @@ private:
     NOTIFYICONDATAW nid_{};
     bool trayAdded_ = false;
     bool trayTrimPending_ = false;
+    bool trayTipTimerActive_ = false;
+    bool hasTrayHoverCursorPos_ = false;
+    POINT trayHoverCursorPos_{};
     uint8_t trayRetryCount_ = 0;
     std::wstring lastTrayTip_;
     ULONGLONG trayHoverTick_ = 0;

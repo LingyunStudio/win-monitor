@@ -160,6 +160,7 @@ public:
 
     // Release temporary/oversized buffers when main window is hidden (and process caches when not needed)
     void TrimTransientMemory(bool releaseProcessCaches = false);
+    bool HasPrevProcSample() const noexcept { return hasPrevProcSample_; }
 
     // Looks up cached static metadata for (pid, createTime)
     const ProcessStaticMeta* GetStaticMeta(uint32_t pid, int64_t createTime) const noexcept;
@@ -168,7 +169,9 @@ public:
 
     // Task Manager power actions & tabs (on-demand, zero background RAM overhead)
     static bool QueryWindowsServices(std::vector<WindowsServiceItem>& outServices);
+    static bool QueryRestartableServicesForPids(const std::vector<uint32_t>& pids, std::vector<std::wstring>& outServiceNames);
     static bool ControlWindowsService(const std::wstring& serviceName, bool start, bool restart = false);
+    static bool RestartExplorerProcessSafe(const std::vector<uint32_t>& targetPids);
 
     static bool QueryStartupApps(std::vector<StartupAppItem>& outApps);
     static bool SetStartupAppEnabled(const StartupAppItem& item, bool enable);

@@ -1171,9 +1171,7 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
         }
     }
     if (HitRect(rcSettingsClose_, mx, my)) {
-        FinalizeDashboardMetricSelection();
-        settingsOpen_ = false;
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        CloseSettingsPage();
         return true;
     }
     if (HitRect(rcSettingsReset_, mx, my)) {
@@ -1186,6 +1184,7 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
             ApplySettingsToAll(true);
         } else {
             resetConfirmTick_ = now;
+            SetTimer(hwnd_, kTimerUiFeedback, 400, nullptr);
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
         return true;
@@ -1307,6 +1306,7 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
                 RebuildRowsOnly();
             } else {
                 clearPinsConfirmTick_ = now;
+                SetTimer(hwnd_, kTimerUiFeedback, 400, nullptr);
             }
             InvalidateRect(hwnd_, nullptr, FALSE);
             return true;
@@ -1331,6 +1331,7 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
         case SET_ACT_COPY_RELEASES:
             CopyTextToClipboard(hwnd_, WINMONITOR_RELEASES_URL_W);
             releasesCopiedTick_ = GetTickCount64();
+            SetTimer(hwnd_, kTimerUiFeedback, 400, nullptr);
             InvalidateRect(hwnd_, nullptr, FALSE);
             return true;
         }

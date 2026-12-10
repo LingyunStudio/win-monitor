@@ -379,6 +379,15 @@ const wchar_t* Tr(S id) noexcept {
         { L"表格行高密度", L"表格列高密度", L"Table Row Density", L"テーブル行の密度" },
         { L"标准", L"標準", L"Standard", L"標準" },
         { L"紧凑", L"精簡", L"Compact", L"コンパクト" },
+
+        { L"重新启动", L"重新啟動", L"Restart", L"再起動" },
+        { L"重新启动服务 (%s)", L"重新啟動服務 (%s)", L"Restart Service (%s)", L"サービスを再起動 (%s)" },
+        { L"重新启动", L"重新啟動", L"Restart", L"再起動" },
+        { L"重新启动失败", L"重新啟動失敗", L"Restart Failed", L"再起動に失敗" },
+        { L"无法重新启动 Windows 资源管理器，请稍后重试或以管理员身份运行 WinMonitor。",
+          L"無法重新啟動 Windows 檔案總管，請稍後重試或以系統管理員身分執行 WinMonitor。",
+          L"Unable to restart Windows Explorer. Please try again or run WinMonitor as Administrator.",
+          L"エクスプローラーを再起動できませんでした。しばらく待つか管理者権限で再試行してください。" },
     };
 
     size_t idx = static_cast<size_t>(id);

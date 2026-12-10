@@ -220,9 +220,11 @@ void OverlayWindow::CheckFullscreenState() {
         fullscreenSuppressed_ = true;
         ShowWindow(hwnd_, SW_HIDE);
         DiscardDeviceResources();
+        if (onStateChanged) onStateChanged();
     } else if (!shouldHide && fullscreenSuppressed_) {
         fullscreenSuppressed_ = false;
         ShowPhysically();
+        if (onStateChanged) onStateChanged();
     }
 }
 
@@ -268,11 +270,17 @@ HWND OverlayWindow::FindForeignFullscreenWindow() const noexcept {
 void OverlayWindow::SetClickThrough(bool enable) {
     if (!hwnd_ || clickThrough_ == enable) return;
     clickThrough_ = enable;
+    if (enable) {
+        HideOverlayTooltip();
+        mouseInside_ = false;
+        hoverBtn_ = -1;
+        hoverRemoveRow_ = -1;
+    }
     LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
     if (enable) exStyle |= WS_EX_TRANSPARENT;
     else exStyle &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
     SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle);
-    if (IsVisible()) {
+    if (IsPhysicallyVisible()) {
         UpdateWindowSizeToFit();
         Render();
     }
@@ -281,7 +289,7 @@ void OverlayWindow::SetClickThrough(bool enable) {
 
 void OverlayWindow::SetTheme(const ThemePalette& palette) {
     mainTheme_ = palette;
-    if (IsVisible()) Render();
+    if (IsPhysicallyVisible()) Render();
 }
 
 void OverlayWindow::ApplySettings(const AppSettings& settings) {
@@ -304,7 +312,7 @@ void OverlayWindow::ApplySettings(const AppSettings& settings) {
         ClampPositionToMonitor(x, y, w, h);
         SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
     }
-    if (IsVisible()) {
+    if (IsPhysicallyVisible()) {
         UpdateWindowSizeToFit();
         Render();
     }
@@ -483,7 +491,7 @@ void OverlayWindow::UpdateData(const SystemSnapshot& sys, const std::vector<Watc
     int maxScroll = std::max<int>(0, static_cast<int>(items_.size()) - maxVis);
     if (scrollOffset_ > maxScroll) scrollOffset_ = maxScroll;
 
-    if (hwnd_ && IsVisible()) {
+    if (hwnd_ && IsPhysicallyVisible()) {
         if (countChanged) UpdateWindowSizeToFit();
         Render();
     }
@@ -586,6 +594,7 @@ void OverlayWindow::ShowContextMenu(int screenX, int screenY) {
 
     SetForegroundWindow(hwnd_);
     UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenX, screenY, 0, hwnd_, nullptr);
+    PostMessageW(hwnd_, WM_NULL, 0, 0);
     DestroyMenu(hMenu);
 
     bool changed = false;
