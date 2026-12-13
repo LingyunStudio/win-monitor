@@ -142,6 +142,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
     const wchar_t* rawCmd = GetCommandLineW();
     const bool isPostUpdate = (rawCmd && std::wcsstr(rawCmd, L"--updated") != nullptr);
+    // Launched by the "Start with Windows" Run entry: stay in the tray, never pop up the main window
+    const bool isAutostart  = (rawCmd && std::wcsstr(rawCmd, L"--autostart") != nullptr);
     if (rawCmd && (std::wcsstr(rawCmd, L"--verify") != nullptr ||
                    std::wcsstr(rawCmd, L"--preview") != nullptr ||
                    std::wcsstr(rawCmd, L"--check-update") != nullptr)) {
@@ -179,7 +181,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                     w2u8(st.currentVersion).c_str(), w2u8(st.latestTag).c_str(),
                     w2u8(st.downloadUrl).c_str(), static_cast<unsigned long long>(st.assetSizeBytes));
                 if (len > 0) {
-                    WriteUtf8File(outPath, std::string_view(buf, static_cast<size_t>(std::min<int>(len, static_cast<int>(sizeof(buf) - 1)))));
+                    std::string report(buf, static_cast<size_t>(std::min<int>(len, static_cast<int>(sizeof(buf) - 1))));
+                    if (!st.releaseNotes.empty()) {
+                        report += "--- release notes ---\n";
+                        report += w2u8(st.releaseNotes);
+                        report += "\n";
+                    }
+                    WriteUtf8File(outPath, report);
                 }
                 return (st.phase == UpdatePhase::Failed) ? 1 : 0;
             }
@@ -200,6 +208,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             Sleep(100);
         } else {
             HWND existing = FindWindowW(L"WinMonitor_MainWnd", nullptr);
+            if (existing && isAutostart) {
+                return 0; // Already running: an autostart launch must not pop the window up
+            }
             if (existing) {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(existing, &pid);
@@ -220,7 +231,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     int exitCode = 0;
     {
         MainWindow app;
-        if (app.Create(hInstance, nCmdShow)) {
+        if (app.Create(hInstance, nCmdShow, isAutostart)) {
             exitCode = app.RunMessageLoop();
         }
     }

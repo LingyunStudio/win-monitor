@@ -305,8 +305,8 @@ enum class S : uint16_t {
     UpdCurVerFmt,       // "当前版本 v%s"
     UpdChecking,
     UpdUpToDateFmt,     // "已是最新版本 (v%s · %s)"
-    UpdAvailableFmt,    // "发现新版本 %s (%s)"
-    UpdDownloadingFmt,  // "正在下载 %s · %d%%"
+    UpdAvailableFmt,    // "当前 v%s → 发现新版本 %s (%s)"
+    UpdDownloadingFmt,  // "v%s → %s · 正在下载 %d%%"
     UpdRestarting,
     UpdFailNetwork,
     UpdFailInvalid,
@@ -406,6 +406,21 @@ enum class S : uint16_t {
     BtnRestartTask,
     MsgRestartFailTitle,
     MsgRestartExplorerFail,
+
+    // Autostart & Release Notes
+    SetLaunchAtStartupLabel,
+    SetLaunchAtStartupSub,
+    UpdHeaderCurVerFmt,    // "当前版本 v%s"
+    UpdFooterTipFmt,       // "当前 v%s → 新版本 %s · 点击查看更新日志并更新"
+    UpdReleaseNotesHdrFmt, // "更新日志 (%s)"
+    UpdBtnReleaseNotes,
+    UpdDlgTitleFmt,        // "更新日志 · %s"
+    UpdDlgNoNotes,
+    UpdDlgOpenGitHub,
+    UpdDlgClose,
+    TipOverlayBtnSuppressed,
+    BadgeHostFmt,          // "宿主: %s"
+    CopyHostApp,           // "宿主应用: "
 
     Count
 };

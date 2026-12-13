@@ -17,6 +17,7 @@ using namespace MwInternal;
 MainWindow::MainWindow() : iconCache_(72) {}
 
 MainWindow::~MainWindow() {
+    releaseNotesDlg_.Close();
     RemoveTrayIcon();
     overlay_.Destroy();
     DiscardDeviceResources();
@@ -82,9 +83,11 @@ bool MainWindow::CreateTextFormats() {
     return true;
 }
 
-bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
+bool MainWindow::Create(HINSTANCE hInst, int nCmdShow, bool startInTray) {
     hInst_ = hInst;
     LoadAppSettings(settings_);
+    SyncLaunchAtStartupPathIfEnabled();
+    settings_.launchAtStartup = IsLaunchAtStartupEnabled();
     I18n::SetLanguage(settings_.language);
     sortCol_  = static_cast<SortColumn>(std::clamp<uint8_t>(settings_.defaultSortCol, 0, 7));
     sortDesc_ = settings_.defaultSortDesc;
@@ -177,6 +180,11 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
         if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
     };
     overlay_.onStateChanged = [this]() {
+        const bool wantOpen = overlay_.IsVisible();
+        if (settings_.overlayWasOpen != wantOpen) {
+            settings_.overlayWasOpen = wantOpen;
+            SaveAppSettings(settings_);
+        }
         if (overlay_.IsClickThrough()) {
             EnsureTrayIcon(); // Guarantee user always has a tray unlock path even if Ctrl+Alt+U is taken!
         }
@@ -197,11 +205,6 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
     RegisterHotKey(hwnd_, kHotkeyOverlay, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'O');
     RegisterHotKey(hwnd_, kHotkeyUnlock,  MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'U');
 
-    // Warm up two samples so initial CPU/Network deltas are live immediately
-    RefreshTelemetry();
-    Sleep(50);
-    RefreshTelemetry();
-
     if (settings_.refreshIntervalMs > 0) {
         SetTimer(hwnd_, kTimerRefresh, settings_.refreshIntervalMs, nullptr);
     }
@@ -209,12 +212,51 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow) {
     updater_.SetNotifyCallback([this]() {
         if (hwnd_) PostMessageW(hwnd_, kWmUpdateNotify, 0, 0);
     });
+    releaseNotesDlg_.onRequestDownload = [this]() {
+        updater_.DownloadAndApplyAsync([this]() {
+            if (hwnd_) PostMessageW(hwnd_, kWmUpdateExit, 0, 0);
+        });
+    };
+    releaseNotesDlg_.onRequestCheck = [this]() {
+        updater_.CheckForUpdatesAsync(false);
+    };
     if (settings_.autoCheckUpdates) {
         SetTimer(hwnd_, kTimerAutoUpdate, 4500, nullptr);
     }
 
-    ShowWindow(hwnd_, nCmdShow);
-    UpdateWindow(hwnd_);
+    if (startInTray) {
+        // Launched silently at Windows startup: register tray icon, never pop up main window,
+        // and restore remembered overlay open state automatically.
+        collector_.CollectSystemOnly(sysSnap_);
+        lastSysSampleTick_ = GetTickCount64();
+        EnsureTrayIcon();
+        if (settings_.overlayWasOpen) {
+            overlay_.UpdateData(sysSnap_, watchedSnapshots_);
+            overlay_.Show(false);
+            if (overlay_.IsPhysicallyVisible()) {
+                Sleep(50);
+                RefreshTelemetry(false);
+            }
+        } else {
+            trayTrimPending_ = true;
+            OptimizeProcessHeaps();
+            EmptyWorkingSet(GetCurrentProcess());
+        }
+    } else {
+        // Warm up two samples so initial CPU/Network deltas are live immediately
+        RefreshTelemetry(true);
+        Sleep(50);
+        RefreshTelemetry(true);
+
+        if (settings_.overlayWasOpen) {
+            grouper_.CollectWatchedSnapshots(watchedSnapshots_);
+            overlay_.UpdateData(sysSnap_, watchedSnapshots_);
+            overlay_.Show(false);
+        }
+
+        ShowWindow(hwnd_, nCmdShow);
+        UpdateWindow(hwnd_);
+    }
 
     OptimizeProcessHeaps();
     return true;
@@ -254,6 +296,7 @@ void MainWindow::ApplySettingsToAll(bool persist) {
     ApplyWindowChromeAndTopmost();
     overlay_.SetTheme(theme_);
     overlay_.ApplySettings(settings_);
+    releaseNotesDlg_.SetTheme(theme_);
     if (trayAdded_) {
         UpdateTrayTooltip(true);
     }
@@ -347,7 +390,9 @@ void MainWindow::UpdateTrayTooltip(bool force) {
 }
 
 void MainWindow::EnsureTrayIcon() {
-    if (!hwnd_ || trayAdded_) return;
+    if (!hwnd_) return;
+    wantTrayIcon_ = true;
+    if (trayAdded_) return;
     std::wstring tip = FormatTrayTooltip();
     nid_.cbSize           = sizeof(nid_);
     nid_.hWnd             = hwnd_;
@@ -358,24 +403,28 @@ void MainWindow::EnsureTrayIcon() {
     if (!nid_.hIcon) nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
     trayAdded_ = (Shell_NotifyIconW(NIM_ADD, &nid_) == TRUE);
-    if (trayAdded_) lastTrayTip_ = std::move(tip);
-}
-
-void MainWindow::RecreateTrayIconAfterExplorerRestart() {
-    // The old icon was wiped together with the previous Explorer instance.
-    // Only restore it if we had one before; otherwise keep the lazy-add behavior.
-    if (!trayAdded_) return;
-    trayAdded_ = false;
-    trayRetryCount_ = 0;
-    EnsureTrayIcon();
-    if (!trayAdded_ && hwnd_) {
-        // Explorer's notification area may still be initializing; retry up to 5 times
+    if (trayAdded_) {
+        lastTrayTip_ = std::move(tip);
+        KillTimer(hwnd_, kTimerTrayRetry);
+        trayRetryCount_ = 0;
+    } else if (trayRetryCount_ == 0) {
+        // Explorer notification area may still be initializing at Windows boot; retry a few times.
         trayRetryCount_ = 1;
         SetTimer(hwnd_, kTimerTrayRetry, 1200, nullptr);
     }
 }
 
+void MainWindow::RecreateTrayIconAfterExplorerRestart() {
+    // The old icon was wiped together with the previous Explorer instance.
+    // Only restore it if we wanted one; otherwise keep the lazy-add behavior.
+    if (!wantTrayIcon_) return;
+    trayAdded_ = false;
+    trayRetryCount_ = 0;
+    EnsureTrayIcon();
+}
+
 void MainWindow::RemoveTrayIcon() {
+    wantTrayIcon_ = false;
     if (hwnd_) {
         if (trayTipTimerActive_) {
             KillTimer(hwnd_, kTimerTrayTip);
@@ -432,6 +481,7 @@ void MainWindow::RestoreFromTray() {
 
 void MainWindow::OpenSettingsPage(int category, bool scrollToBottom) {
     settingsOpen_ = true;
+    settings_.launchAtStartup = IsLaunchAtStartupEnabled();
     if (category >= 0 && category <= 3) {
         settingsCategory_ = category;
     }
@@ -458,6 +508,10 @@ void MainWindow::CloseSettingsPage() {
         }
     }
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::OpenReleaseNotesDialog() {
+    releaseNotesDlg_.Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, updater_.GetStatus());
 }
 
 void MainWindow::DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, bool drawShadow) {
@@ -498,6 +552,7 @@ void MainWindow::DrawVerticalScrollbar() {
 void MainWindow::MinimizeToTray() {
     if (!hwnd_) return;
     EnsureTrayIcon();
+    releaseNotesDlg_.Close();
     settingsOpen_ = false;
     ShowWindow(hwnd_, SW_HIDE);
 
@@ -946,8 +1001,19 @@ void MainWindow::UpdateHoverTooltipState(float mx, float my) {
     if (hoveredBtnId_ == 10) nextTip = I18n::Tr(I18n::S::TipSettings);
     else if (hoveredBtnId_ == 7) nextTip = I18n::Tr(theme_.isDark ? I18n::S::TipThemeToLight : I18n::S::TipThemeToDark);
     else if (hoveredBtnId_ == 6) nextTip = I18n::Tr(I18n::S::TipRefreshRate);
-    else if (hoveredBtnId_ == 4) nextTip = I18n::Tr(I18n::S::TipOverlayBtn);
+    else if (hoveredBtnId_ == 4) {
+        nextTip = I18n::Tr(overlay_.IsFullscreenSuppressed() ? I18n::S::TipOverlayBtnSuppressed : I18n::S::TipOverlayBtn);
+    }
     else if (hoveredBtnId_ == 3) nextTip = I18n::Tr(I18n::S::TipPinnedOnly);
+    else if (hoveredBtnId_ == 17) {
+        UpdateStatus ust = updater_.GetStatus();
+        if (ust.phase == UpdatePhase::Available && !ust.latestTag.empty()) {
+            wchar_t tipBuf[192]{};
+            std::swprintf(tipBuf, 192, I18n::Tr(I18n::S::UpdFooterTipFmt),
+                          ust.currentVersion.c_str(), ust.latestTag.c_str());
+            nextTip = tipBuf;
+        }
+    }
 
     if (nextTip != tooltipPendingText_) {
         tooltipPendingText_ = std::move(nextTip);
@@ -970,8 +1036,8 @@ void MainWindow::UpdateHoverTooltipState(float mx, float my) {
 
 void MainWindow::RenderTooltip(float W, float H) {
     if (!tooltipVisible_ || tooltipVisibleText_.empty() || !fmtBadge_) return;
-    float tw = MeasureTextWidthDip(tooltipVisibleText_, fmtBadge_.Get(), 300.0f);
-    float boxW = std::min(316.0f, tw + 18.0f);
+    float tw = MeasureTextWidthDip(tooltipVisibleText_, fmtBadge_.Get(), 400.0f);
+    float boxW = std::min(416.0f, tw + 18.0f);
     float boxH = 24.0f;
     float bx = std::clamp(tooltipAnchorDip_.x - boxW * 0.5f, 8.0f, std::max(8.0f, W - boxW - 8.0f));
     float by = tooltipAnchorDip_.y + 20.0f;

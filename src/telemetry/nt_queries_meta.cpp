@@ -200,6 +200,104 @@ void NtTelemetryCollector::RefreshServicePidMapIfNeeded(uint64_t nowTickMs) {
     CloseServiceHandle(hScm);
 }
 
+static bool FileExistsOnDisk(const std::wstring& path) noexcept {
+    if (path.empty()) return false;
+    DWORD attr = GetFileAttributesW(path.c_str());
+    return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) == 0);
+}
+
+static std::wstring LookupRegisteredAppPath(const std::wstring& exeName) {
+    if (exeName.empty() || exeName.find_first_of(L"\\/") != std::wstring::npos) return {};
+    std::wstring subKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exeName;
+    const HKEY roots[2] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    for (HKEY root : roots) {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(root, subKey.c_str(), 0, KEY_READ, &hKey) != ERROR_SUCCESS) continue;
+        wchar_t buf[1024]{};
+        DWORD cb = sizeof(buf) - sizeof(wchar_t);
+        DWORD type = 0;
+        LONG rc = RegQueryValueExW(hKey, nullptr, nullptr, &type, reinterpret_cast<BYTE*>(buf), &cb);
+        RegCloseKey(hKey);
+        if (rc == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) && buf[0] != L'\0') {
+            std::wstring val(buf, wcsnlen(buf, cb / sizeof(wchar_t)));
+            if (type == REG_EXPAND_SZ && val.find(L'%') != std::wstring::npos) {
+                wchar_t expBuf[1024]{};
+                DWORD expLen = ExpandEnvironmentStringsW(val.c_str(), expBuf, 1024);
+                if (expLen > 0 && expLen <= 1024) val.assign(expBuf, expLen - 1);
+            }
+            if (val.size() >= 2 && val.front() == L'"' && val.back() == L'"') {
+                val = val.substr(1, val.size() - 2);
+            }
+            if (FileExistsOnDisk(val)) return val;
+        }
+    }
+    return {};
+}
+
+static std::wstring InferAppFolderFromUserDataDir(std::wstring_view dir) {
+    if (dir.empty()) return {};
+    // Walk path segments from leaf toward root, skipping generic WebView/AppData folder names
+    auto isGeneric = [](std::wstring_view seg) noexcept -> bool {
+        return EqualsIgnoreCase(seg, L"EBWebView") ||
+               EqualsIgnoreCase(seg, L"WebView2") ||
+               EqualsIgnoreCase(seg, L"WebView") ||
+               EqualsIgnoreCase(seg, L"User Data") ||
+               EqualsIgnoreCase(seg, L"UserData") ||
+               EqualsIgnoreCase(seg, L"Default") ||
+               EqualsIgnoreCase(seg, L"Cache") ||
+               EqualsIgnoreCase(seg, L"Temp") ||
+               EqualsIgnoreCase(seg, L"LocalState") ||
+               EqualsIgnoreCase(seg, L"LocalCache") ||
+               EqualsIgnoreCase(seg, L"Local") ||
+               EqualsIgnoreCase(seg, L"Roaming") ||
+               EqualsIgnoreCase(seg, L"LocalLow") ||
+               EqualsIgnoreCase(seg, L"AppData") ||
+               EqualsIgnoreCase(seg, L"Packages") ||
+               EqualsIgnoreCase(seg, L"Microsoft") ||
+               EqualsIgnoreCase(seg, L"Windows") ||
+               EqualsIgnoreCase(seg, L"Users") ||
+               EqualsIgnoreCase(seg, L"ProgramData") ||
+               EqualsIgnoreCase(seg, L"data") ||
+               EqualsIgnoreCase(seg, L"profile") ||
+               EqualsIgnoreCase(seg, L"profiles");
+    };
+    size_t end = dir.size();
+    while (end > 0 && (dir[end - 1] == L'\\' || dir[end - 1] == L'/')) --end;
+    int checked = 0;
+    while (end > 0 && checked < 5) {
+        size_t sep = dir.find_last_of(L"\\/", end - 1);
+        size_t start = (sep == std::wstring_view::npos) ? 0 : (sep + 1);
+        std::wstring_view seg = dir.substr(start, end - start);
+        ++checked;
+        if (seg.size() >= 2 && seg.back() != L':' && !isGeneric(seg)) {
+            // Strip trailing ".exe.WebView2" or ".WebView2" if present
+            if (seg.size() > 13 && EqualsIgnoreCase(seg.substr(seg.size() - 13), L".exe.webview2")) {
+                seg = seg.substr(0, seg.size() - 13);
+            } else if (seg.size() > 9 && EqualsIgnoreCase(seg.substr(seg.size() - 9), L".webview2")) {
+                seg = seg.substr(0, seg.size() - 9);
+            }
+            if (!seg.empty()) return std::wstring(seg);
+        }
+        if (sep == std::wstring_view::npos) break;
+        end = sep;
+    }
+    return {};
+}
+
+static uint32_t ParseMojoHostPid(std::wstring_view cmdLine) noexcept {
+    std::wstring pipe = ExtractCmdFlagValue(cmdLine, L"--mojo-named-platform-channel-pipe=");
+    if (pipe.empty()) return 0;
+    size_t i = 0;
+    uint64_t val = 0;
+    while (i < pipe.size() && pipe[i] >= L'0' && pipe[i] <= L'9') {
+        val = val * 10 + static_cast<uint64_t>(pipe[i] - L'0');
+        if (val > 0xFFFFFFFFULL) return 0;
+        ++i;
+    }
+    if (i == 0 || i >= pipe.size() || pipe[i] != L'.') return 0;
+    return static_cast<uint32_t>(val);
+}
+
 void NtTelemetryCollector::ParseCommandLineAttribution(
     std::wstring_view imageName,
     std::wstring_view cmdLine,
@@ -255,6 +353,8 @@ void NtTelemetryCollector::ParseCommandLineAttribution(
 
     if (EqualsIgnoreCase(imageName, L"msedgewebview2.exe")) {
         meta.attributedHostExe = ExtractCmdFlagValue(cmdLine, L"--webview-exe-name=");
+        meta.attributedHostPid = ParseMojoHostPid(cmdLine);
+
         std::wstring userDataDir = ExtractCmdFlagValue(cmdLine, L"--user-data-dir=");
         if (!userDataDir.empty()) {
             const std::wstring_view needle = L"\\Packages\\";
@@ -270,11 +370,49 @@ void NtTelemetryCollector::ParseCommandLineAttribution(
                     break;
                 }
             }
+
+            // Tier 4a: Standard WebView2 SDK default folder: "<InstallDir>\<Host>.exe.WebView2"
+            std::wstring cleanDir = userDataDir;
+            while (!cleanDir.empty() && (cleanDir.back() == L'\\' || cleanDir.back() == L'/')) cleanDir.pop_back();
+            if (cleanDir.size() > 13 &&
+                EqualsIgnoreCase(std::wstring_view(cleanDir).substr(cleanDir.size() - 13), L".exe.webview2")) {
+                std::wstring candExe = cleanDir.substr(0, cleanDir.size() - 9); // strip ".WebView2"
+                if (FileExistsOnDisk(candExe)) {
+                    meta.attributedHostPath = std::move(candExe);
+                }
+            }
+
+            // Tier 4b: Probe 1-2 parent dirs of userDataDir for --webview-exe-name
+            if (meta.attributedHostPath.empty() && !meta.attributedHostExe.empty()) {
+                std::wstring probeDir = cleanDir;
+                for (int up = 0; up < 3 && !probeDir.empty(); ++up) {
+                    std::wstring candExe = probeDir + L"\\" + meta.attributedHostExe;
+                    if (FileExistsOnDisk(candExe)) {
+                        meta.attributedHostPath = std::move(candExe);
+                        break;
+                    }
+                    size_t slash = probeDir.find_last_of(L"\\/");
+                    if (slash == std::wstring::npos) break;
+                    probeDir.resize(slash);
+                }
+            }
+
             meta.webviewUserDataTag = ToLowerW(userDataDir);
             if (meta.webviewUserDataTag.size() > 140) {
                 meta.webviewUserDataTag = meta.webviewUserDataTag.substr(meta.webviewUserDataTag.size() - 140);
             }
         }
+
+        // Tier 4c: Registry App Paths lookup for --webview-exe-name (e.g. Outlook, Teams, WeChat)
+        if (meta.attributedHostPath.empty() && !meta.attributedHostExe.empty()) {
+            meta.attributedHostPath = LookupRegisteredAppPath(meta.attributedHostExe);
+        }
+
+        // Tier 4d: Infer host friendly name from userDataDir folder if no PE description later
+        if (!userDataDir.empty() && meta.attributedPfn.empty()) {
+            meta.attributedHostName = InferAppFolderFromUserDataDir(userDataDir);
+        }
+
         if (meta.roleLabel.empty()) {
             meta.roleLabel = L"WebView2 主进程";
         }
@@ -437,6 +575,12 @@ void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, 
     if (!meta.fullPath.empty()) {
         meta.friendlyAppName = LookupExeDescription(meta.fullPath);
     }
+    if (!meta.attributedHostPath.empty()) {
+        std::wstring hostDesc = LookupExeDescription(meta.attributedHostPath);
+        if (!hostDesc.empty()) {
+            meta.attributedHostName = std::move(hostDesc);
+        }
+    }
 
     if (proc.pid > 4) {
         if (servicePidMap_.empty() ||
@@ -463,6 +607,8 @@ void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, 
     meta.attributedHostExe.shrink_to_fit();
     meta.attributedPfn.shrink_to_fit();
     meta.webviewUserDataTag.shrink_to_fit();
+    meta.attributedHostPath.shrink_to_fit();
+    meta.attributedHostName.shrink_to_fit();
     meta.serviceNames.shrink_to_fit();
 }
 

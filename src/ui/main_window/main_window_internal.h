@@ -127,7 +127,9 @@ enum SettingsCtrlId : int {
     SET_OV_COLOR_SCHEME = 33,
     SET_OV_SHOW_BORDER = 34,
     SET_OV_CUSTOM_BG_TOGGLE = 35,
-    SET_OV_CUSTOM_BG_PICK = 36
+    SET_OV_CUSTOM_BG_PICK = 36,
+    SET_GEN_AUTOSTART = 37,
+    SET_ACT_VIEW_NOTES = 38
 };
 
 inline bool HitRect(const D2D1_RECT_F& r, float x, float y) noexcept {

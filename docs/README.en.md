@@ -8,13 +8,21 @@
 
 A lightweight, high-performance native Windows system resource monitor built with **C++20 + Win32 + Direct2D / DirectWrite**. Zero third-party frameworks, calm **Porcelain Light + Obsidian Graphite** native aesthetics, ~**15 MB** active Private Working Set, **< 1 MB** when minimized to the system tray, and ~**6 MB** with the desktop overlay open.
 
-![WinMonitor Desktop Overlay Styles & Layouts](https://cdn.jsdelivr.net/gh/LingyunStudio/LingyunImg@master/2026/12/upgit_20261208_1796661468.png)
+![WinMonitor Main Window & 3 Desktop Overlay Layouts](images/winmonitor-showcase.png)
 
 ## Quick Download
 
 - Grab the latest standalone `WinMonitor.exe` (~685 KB) from **[GitHub Releases](https://github.com/LingyunStudio/win-monitor/releases/latest)**.
 - **Zero-Dependency Portable Binary**: Statically linked CRT — no installer, no VC++ Redistributable, and no .NET required. Double-click to run on any 64-bit Windows 10 (1703+) or Windows 11 PC.
-- **Built-in Online Auto-Updater & Releases Link**: Automatically checks GitHub Releases (system proxy first, direct fallback) and updates in-place with one click, plus a direct Releases URL (open or copy) in Settings for manual downloads.
+- **Built-in Online Auto-Updater & Release Notes**: Automatically checks GitHub Releases (system proxy first, direct fallback), displays side-by-side `Current → New` version comparison and formatted Release Notes right inside Settings, and updates in-place with one click.
+
+---
+
+## Screenshots
+
+| 2×2 Performance View (Multi-Drive & GPU) | Midnight Navy Dark Theme |
+| :---: | :---: |
+| ![WinMonitor Performance View](images/main-performance-light.png) | ![WinMonitor Dark Theme](images/main-processes-dark.png) |
 
 ---
 
@@ -35,12 +43,12 @@ A lightweight, high-performance native Windows system resource monitor built wit
 ### 3. Translucent Floating Overlay & Pinned App Monitoring
 - **Per-Pixel Premultiplied Alpha (`UpdateLayeredWindow`)**: Four calibrated styles (**Dark Glass**, **Sheer HUD**, **Theme**, **Light Glass**), three distinct layouts (**Standard Card**, **Compact Bar**, and a sleek headerless vertical **Mini Card** capsule with hover-only quick controls), plus live `35%–100%` opacity preview.
 - **Adjustable Width & Smart Edge Anchoring**: Resize overlay width (`70%–140%`) via the Settings slider or by **dragging the left/right edges** directly on the desktop, with responsive narrow-width typography. Nearest-edge anchoring keeps overlays flush against the right or bottom screen edge when locking click-through or resizing.
-- **Pinned Apps & Subtle Click-Through**: Click the pin icon on any process group to monitor aggregated CPU & Private Working Set across its entire process tree directly inside the overlay, with unobtrusive click-through lock feedback (`Ctrl+Alt+U` to unlock).
+- **Pinned Apps, Multi-Monitor Fullscreen Auto-Hide & State Memory**: Click the pin icon on any process group to monitor aggregated CPU & Private Working Set across its entire process tree directly inside the overlay, with click-through mode (`Ctrl+Alt+U` to unlock), per-monitor fullscreen auto-hide (remains hidden even when moving focus to another monitor), and automatic persistence of the overlay open state across restarts.
 
-### 4. Instant Multi-Language Switching & Ultra-Low Tray Footprint
+### 4. Instant Multi-Language Switching, Silent Autostart & Ultra-Low Tray Footprint
 - **4 Languages Built-In**: **Auto (System) / 简体中文 / 繁體中文 / English / 日本語** — hot-switches every UI surface, role badge, overlay, and context menu without restarting.
-- **Minimize to Tray on Close**: Closing the window minimizes to the system tray by default (configurable in Settings), releasing Direct2D surfaces, process caches, and transient buffers down to **< 1 MB** Private Working Set. Settings persist automatically to `%LOCALAPPDATA%\WinMonitor\settings.ini`.
-- **GitHub Online Auto-Update (System Proxy First + Direct Fallback + Releases URL)**: Uses delay-loaded WinHTTP (zero idle RAM, instant cancellation on exit) to check GitHub Releases automatically or on demand. Prefers Windows system proxy (manual proxy or PAC/WPAD) with automatic direct fallback; enforces HTTPS + GitHub host allowlist, x64 PE validation, atomic self-replace & relaunch, and includes a direct copy/open Releases link in Settings.
+- **Optional Start with Windows & Minimize to Tray**: Enable **Start with Windows** in **Settings → General** to launch silently in the system tray at login without popping up the main window (automatically restoring the overlay if it was open). Closing the window minimizes to tray by default, freeing Direct2D surfaces and transient buffers down to **< 1 MB** Private Working Set. Settings persist to `%LOCALAPPDATA%\WinMonitor\settings.ini`.
+- **GitHub Online Auto-Update (Version Comparison + Release Notes + Proxy First)**: Uses delay-loaded WinHTTP (zero idle RAM, instant cancellation on exit) to check GitHub Releases automatically or on demand. Prefers Windows system proxy (manual proxy or PAC/WPAD) with automatic direct fallback; displays current vs. target version comparison and formatted Release Notes inline, enforces HTTPS + GitHub host allowlist, x64 PE validation, atomic self-replace & relaunch, and provides a direct copy/open Releases link.
 
 ---
 

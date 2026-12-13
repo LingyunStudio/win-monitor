@@ -31,6 +31,7 @@ struct UpdateStatus {
     std::wstring latestTag;
     std::wstring downloadUrl;
     std::wstring releaseHtmlUrl;
+    std::wstring releaseNotes;   // Raw Markdown body of the latest GitHub release (may be empty)
     uint64_t     assetSizeBytes = 0;
     uint64_t     downloadedBytes = 0;
     int          progressPercent = 0; // 0..100
@@ -55,6 +56,9 @@ public:
 
     // Thread-safe snapshot for UI rendering
     UpdateStatus GetStatus() const;
+
+    // Used only by offline --preview renderer to visually inspect the update + release notes UI
+    void SetPreviewStatus(const UpdateStatus& st);
 
     // Synchronous probe used by CLI --check-update verification
     static UpdateStatus CheckForUpdatesSync();

@@ -275,7 +275,7 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         UiDraw::DrawToggleSwitch(rt_, brush_.Get(), swRc, isOn, theme_);
     };
 
-    auto drawRowActionBtn = [&](float rowTop, float rowH, const wchar_t* label, const wchar_t* sub, const wchar_t* btnTxt, int ctrlId, bool dangerConfirm = false) {
+    auto drawRowActionBtn = [&](float rowTop, float rowH, const wchar_t* label, const wchar_t* sub, const wchar_t* btnTxt, int ctrlId, bool dangerConfirm = false, bool primaryAccent = false) {
         float midY = rowTop + rowH * 0.5f;
         float btnW = dangerConfirm ? 112.0f : 92.0f;
         if (fmtNav_) {
@@ -289,7 +289,7 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         if (sub && fmtCardSub_) {
             fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(theme_.textMuted);
+            brush_->SetColor(primaryAccent ? theme_.accent : theme_.textMuted);
             rt_->DrawTextW(sub, static_cast<UINT32>(std::wcslen(sub)), fmtCardSub_.Get(),
                            D2D1::RectF(xL + 16.0f, rowTop + 24.0f, xR - btnW - 28.0f, rowTop + rowH - 5.0f), brush_.Get());
         }
@@ -298,16 +298,21 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         bool hov = (hoveredSettingsHitIdx_ == hitIdx);
         if (dangerConfirm) {
             brush_->SetColor(hov ? theme_.red : theme_.redSoft);
+        } else if (primaryAccent) {
+            D2D1_COLOR_F ac = theme_.accent;
+            ac.a = hov ? 0.88f : 1.0f;
+            brush_->SetColor(ac);
         } else {
             brush_->SetColor(hov ? theme_.bgRowHover : theme_.bgElevated);
         }
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtn, 5.5f, 5.5f), brush_.Get());
-        brush_->SetColor(dangerConfirm ? theme_.red : (hov ? theme_.accentBorder : theme_.borderStrong));
+        brush_->SetColor(dangerConfirm ? theme_.red : (primaryAccent ? theme_.accent : (hov ? theme_.accentBorder : theme_.borderStrong)));
         rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtn, 5.5f, 5.5f), brush_.Get(), 1.0f);
         if (fmtBadge_) {
             fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(dangerConfirm ? (hov ? ColorHex(0xFFFFFF) : theme_.red) : theme_.textPrimary);
+            brush_->SetColor(dangerConfirm ? (hov ? ColorHex(0xFFFFFF) : theme_.red)
+                             : (primaryAccent ? AccentContrastFg(theme_.accent) : theme_.textPrimary));
             rt_->DrawTextW(btnTxt, static_cast<UINT32>(std::wcslen(btnTxt)), fmtBadge_.Get(), rcBtn, brush_.Get());
         }
     };
@@ -365,6 +370,8 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         brush_->SetColor(theme_.accent);
         rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midS), innerR, innerR), brush_.Get());
     };
+
+    float updateCardRelTopY = -1.0f;
 
     if (settingsCategory_ == 0) {
         // ==================== Category 0: 外观与主题 ====================
@@ -880,7 +887,11 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         const float rSubH = 48.0f;
 
         drawGroupLabel(I18n::Tr(I18n::S::SetGrpWindowTray));
-        beginCard({ rH, rH });
+        beginCard({ rSubH, rH, rH });
+
+        drawRowToggle(xL, xR, y, rSubH, I18n::Tr(I18n::S::SetLaunchAtStartupLabel), I18n::Tr(I18n::S::SetLaunchAtStartupSub),
+                      SET_GEN_AUTOSTART, settings_.launchAtStartup);
+        y += rSubH; drawRowSep(y);
 
         drawRowSegment(y, rH, I18n::Tr(I18n::S::SetCloseAction), nullptr, SET_GEN_CLOSE_TRAY,
                        settings_.closeToTray ? 0 : 1, isWideLang ? 268.0f : 236.0f,
@@ -903,7 +914,24 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
                          SET_ACT_CLEAR_PINS, clearPinsPending);
         y += rSubH + 14.0f;
 
-        drawGroupLabel(I18n::Tr(I18n::S::SetGrpUpdate));
+        // Software Update Section (compact card: always shows current version + Release Notes popup button)
+        updateCardRelTopY = (y - startY);
+        UpdateStatus ust = updater_.GetStatus();
+        {
+            const float lblTop = y;
+            drawGroupLabel(I18n::Tr(I18n::S::SetGrpUpdate));
+            if (fmtCardSub_) {
+                wchar_t curVerHdr[64]{};
+                std::swprintf(curVerHdr, 64, I18n::Tr(I18n::S::UpdHeaderCurVerFmt),
+                              ust.currentVersion.empty() ? WINMONITOR_VERSION_STR_W : ust.currentVersion.c_str());
+                fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textMuted);
+                rt_->DrawTextW(curVerHdr, static_cast<UINT32>(std::wcslen(curVerHdr)), fmtCardSub_.Get(),
+                               D2D1::RectF(xL + 140.0f, lblTop, xR - 2.0f, lblTop + 20.0f), brush_.Get());
+            }
+        }
+
         beginCard({ rSubH, rSubH, rSubH });
 
         drawRowToggle(xL, xR, y, rSubH, I18n::Tr(I18n::S::SetAutoUpdateLabel), I18n::Tr(I18n::S::SetAutoUpdateSub),
@@ -911,14 +939,15 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         y += rSubH; drawRowSep(y);
 
         {
-            UpdateStatus ust = updater_.GetStatus();
-            wchar_t subBuf[192]{};
+            wchar_t subBuf[256]{};
             const wchar_t* btnTxt = I18n::Tr(I18n::S::UpdBtnCheck);
             const wchar_t* viaTxt = I18n::Tr(ust.usedSystemProxy ? I18n::S::UpdViaProxy : I18n::S::UpdViaDirect);
+            const wchar_t* curVer = ust.currentVersion.empty() ? WINMONITOR_VERSION_STR_W : ust.currentVersion.c_str();
+            bool primaryAction = false;
 
             switch (ust.phase) {
             case UpdatePhase::Idle:
-                std::swprintf(subBuf, 192, I18n::Tr(I18n::S::UpdCurVerFmt), ust.currentVersion.c_str());
+                std::swprintf(subBuf, 256, I18n::Tr(I18n::S::UpdCurVerFmt), curVer);
                 btnTxt = I18n::Tr(I18n::S::UpdBtnCheck);
                 break;
             case UpdatePhase::Checking:
@@ -926,17 +955,18 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
                 btnTxt = I18n::Tr(I18n::S::UpdBtnChecking);
                 break;
             case UpdatePhase::UpToDate:
-                std::swprintf(subBuf, 192, I18n::Tr(I18n::S::UpdUpToDateFmt), ust.currentVersion.c_str(), viaTxt);
+                std::swprintf(subBuf, 256, I18n::Tr(I18n::S::UpdUpToDateFmt), curVer, viaTxt);
                 btnTxt = I18n::Tr(I18n::S::UpdBtnCheck);
                 break;
             case UpdatePhase::Available: {
                 std::wstring szStr = ust.assetSizeBytes > 0 ? FormatBytesMemory(ust.assetSizeBytes) : viaTxt;
-                std::swprintf(subBuf, 192, I18n::Tr(I18n::S::UpdAvailableFmt), ust.latestTag.c_str(), szStr.c_str());
+                std::swprintf(subBuf, 256, I18n::Tr(I18n::S::UpdAvailableFmt), curVer, ust.latestTag.c_str(), szStr.c_str());
                 btnTxt = I18n::Tr(I18n::S::UpdBtnDownload);
+                primaryAction = true;
                 break;
             }
             case UpdatePhase::Downloading:
-                std::swprintf(subBuf, 192, I18n::Tr(I18n::S::UpdDownloadingFmt), ust.latestTag.c_str(), ust.progressPercent);
+                std::swprintf(subBuf, 256, I18n::Tr(I18n::S::UpdDownloadingFmt), curVer, ust.latestTag.c_str(), ust.progressPercent);
                 btnTxt = I18n::Tr(I18n::S::UpdBtnChecking);
                 break;
             case UpdatePhase::ReadyToRestart:
@@ -951,11 +981,72 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
                 break;
             }
 
-            drawRowActionBtn(y, rSubH, I18n::Tr(I18n::S::SetUpdateCheckLabel), subBuf, btnTxt, SET_ACT_UPDATE);
+            const bool showNotesBtn = !ust.releaseNotes.empty() &&
+                                      (ust.phase == UpdatePhase::Available ||
+                                       ust.phase == UpdatePhase::Downloading ||
+                                       ust.phase == UpdatePhase::ReadyToRestart ||
+                                       ust.phase == UpdatePhase::UpToDate);
+            const float midY = y + rSubH * 0.5f;
+            const float mainBtnW = 92.0f;
+            const float notesBtnW = showNotesBtn ? (isWideLang ? 94.0f : 78.0f) : 0.0f;
+            const float btnsLeft = xR - 16.0f - mainBtnW - (showNotesBtn ? (notesBtnW + 8.0f) : 0.0f);
+
+            if (fmtNav_) {
+                fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textPrimary);
+                const wchar_t* chkLbl = I18n::Tr(I18n::S::SetUpdateCheckLabel);
+                rt_->DrawTextW(chkLbl, static_cast<UINT32>(std::wcslen(chkLbl)), fmtNav_.Get(),
+                               D2D1::RectF(xL + 16.0f, y + 6.0f, btnsLeft - 12.0f, y + 24.0f), brush_.Get());
+            }
+            if (fmtCardSub_) {
+                fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(primaryAction ? theme_.accent : theme_.textMuted);
+                rt_->DrawTextW(subBuf, static_cast<UINT32>(std::wcslen(subBuf)), fmtCardSub_.Get(),
+                               D2D1::RectF(xL + 16.0f, y + 24.0f, btnsLeft - 12.0f, y + rSubH - 5.0f), brush_.Get());
+            }
+
+            if (showNotesBtn) {
+                D2D1_RECT_F rcNotesBtn = D2D1::RectF(btnsLeft, midY - 14.0f, btnsLeft + notesBtnW, midY + 14.0f);
+                const int nHit = pushHit(SET_ACT_VIEW_NOTES, 0, rcNotesBtn);
+                bool nHov = (hoveredSettingsHitIdx_ == nHit);
+                brush_->SetColor(nHov ? theme_.bgRowHover : theme_.bgElevated);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcNotesBtn, 5.5f, 5.5f), brush_.Get());
+                brush_->SetColor(nHov ? theme_.accentBorder : theme_.borderStrong);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcNotesBtn, 5.5f, 5.5f), brush_.Get(), 1.0f);
+                if (fmtBadge_) {
+                    const wchar_t* nTxt = I18n::Tr(I18n::S::UpdBtnReleaseNotes);
+                    fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                    fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                    brush_->SetColor(theme_.textPrimary);
+                    rt_->DrawTextW(nTxt, static_cast<UINT32>(std::wcslen(nTxt)), fmtBadge_.Get(), rcNotesBtn, brush_.Get());
+                }
+            }
+
+            D2D1_RECT_F rcMainBtn = D2D1::RectF(xR - 16.0f - mainBtnW, midY - 14.0f, xR - 16.0f, midY + 14.0f);
+            const int mHit = pushHit(SET_ACT_UPDATE, 0, rcMainBtn);
+            bool mHov = (hoveredSettingsHitIdx_ == mHit);
+            if (primaryAction) {
+                D2D1_COLOR_F ac = theme_.accent;
+                ac.a = mHov ? 0.88f : 1.0f;
+                brush_->SetColor(ac);
+            } else {
+                brush_->SetColor(mHov ? theme_.bgRowHover : theme_.bgElevated);
+            }
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcMainBtn, 5.5f, 5.5f), brush_.Get());
+            brush_->SetColor(primaryAction ? theme_.accent : (mHov ? theme_.accentBorder : theme_.borderStrong));
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcMainBtn, 5.5f, 5.5f), brush_.Get(), 1.0f);
+            if (fmtBadge_) {
+                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(primaryAction ? AccentContrastFg(theme_.accent) : theme_.textPrimary);
+                rt_->DrawTextW(btnTxt, static_cast<UINT32>(std::wcslen(btnTxt)), fmtBadge_.Get(), rcMainBtn, brush_.Get());
+            }
 
             if (ust.phase == UpdatePhase::Downloading) {
                 float barL = xL + 16.0f;
-                float barR = xR - 116.0f;
+                float barR = btnsLeft - 12.0f;
                 float barY = y + rSubH - 4.0f;
                 brush_->SetColor(theme_.bgInput);
                 rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL, barY, barR, barY + 2.5f), 1.2f, 1.2f), brush_.Get());
@@ -969,7 +1060,7 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         {
             float midY = y + rSubH * 0.5f;
             const wchar_t* relTitle = I18n::Tr(I18n::S::SetUpdateReleasesLabel);
-            const wchar_t* relUrl   = WINMONITOR_RELEASES_URL_W;
+            const wchar_t* relUrl   = !ust.releaseHtmlUrl.empty() ? ust.releaseHtmlUrl.c_str() : WINMONITOR_RELEASES_URL_W;
             const float btnsLeft    = xR - 186.0f;
 
             if (fmtNav_) {
@@ -1026,8 +1117,11 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
     settingsMaxScrollY_ = std::max(0.0f, totalContentH - viewH);
     if (scrollSettingsToBottom_) {
         scrollSettingsToBottom_ = false;
-        if (settingsMaxScrollY_ > 1.0f && settingsScrollY_ < settingsMaxScrollY_) {
-            settingsScrollY_ = settingsMaxScrollY_;
+        float targetY = (updateCardRelTopY >= 0.0f)
+            ? std::clamp(updateCardRelTopY - 8.0f, 0.0f, settingsMaxScrollY_)
+            : settingsMaxScrollY_;
+        if (std::fabs(settingsScrollY_ - targetY) > 1.0f) {
+            settingsScrollY_ = targetY;
             if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
         }
     }
@@ -1178,7 +1272,10 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
         ULONGLONG now = GetTickCount64();
         if (resetConfirmTick_ != 0 && (now - resetConfirmTick_) < 3000) {
             resetConfirmTick_ = 0;
+            SetLaunchAtStartup(false);
             settings_ = AppSettings{};
+            settings_.launchAtStartup = IsLaunchAtStartupEnabled();
+            settings_.overlayWasOpen = overlay_.IsVisible();
             metricEditMask_ = 0x0F;
             overlay_.SetClickThrough(false);
             ApplySettingsToAll(true);
@@ -1288,6 +1385,11 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
             break;
         case SET_GEN_LANGUAGE:        settings_.language = static_cast<AppLanguage>(std::clamp(item.value, 0, 4)); break;
         case SET_GEN_CLOSE_TRAY:      settings_.closeToTray = (item.value == 0); break;
+        case SET_GEN_AUTOSTART:
+            SetLaunchAtStartup(item.value != 0);
+            settings_.launchAtStartup = IsLaunchAtStartupEnabled();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return true;
         case SET_GEN_TOPMOST:         settings_.mainAlwaysOnTop = (item.value != 0); break;
         case SET_GEN_FLAT_VIEW:       settings_.flatProcessView = (item.value != 0); break;
         case SET_GEN_EXTRA_COL:       settings_.extraColumn = static_cast<ExtraColumnMode>(item.value); break;
@@ -1325,15 +1427,24 @@ bool MainWindow::HandleSettingsMouseDown(float mx, float my) {
             InvalidateRect(hwnd_, nullptr, FALSE);
             return true;
         }
-        case SET_ACT_OPEN_RELEASES:
-            ShellExecuteW(hwnd_, L"open", WINMONITOR_RELEASES_URL_W, nullptr, nullptr, SW_SHOWNORMAL);
+        case SET_ACT_VIEW_NOTES:
+            OpenReleaseNotesDialog();
             return true;
-        case SET_ACT_COPY_RELEASES:
-            CopyTextToClipboard(hwnd_, WINMONITOR_RELEASES_URL_W);
+        case SET_ACT_OPEN_RELEASES: {
+            UpdateStatus ust = updater_.GetStatus();
+            const wchar_t* url = !ust.releaseHtmlUrl.empty() ? ust.releaseHtmlUrl.c_str() : WINMONITOR_RELEASES_URL_W;
+            ShellExecuteW(hwnd_, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
+            return true;
+        }
+        case SET_ACT_COPY_RELEASES: {
+            UpdateStatus ust = updater_.GetStatus();
+            const wchar_t* url = !ust.releaseHtmlUrl.empty() ? ust.releaseHtmlUrl.c_str() : WINMONITOR_RELEASES_URL_W;
+            CopyTextToClipboard(hwnd_, url);
             releasesCopiedTick_ = GetTickCount64();
             SetTimer(hwnd_, kTimerUiFeedback, 400, nullptr);
             InvalidateRect(hwnd_, nullptr, FALSE);
             return true;
+        }
         }
         ApplySettingsToAll(true);
         return true;

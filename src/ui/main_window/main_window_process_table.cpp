@@ -141,6 +141,35 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
         return rcP.right + 6.0f;
     };
 
+    auto drawWebViewAttributedIcon = [&](
+        const D2D1_RECT_F& rcIcon,
+        const std::wstring& hostIconPath,
+        const std::wstring& wvExePath,
+        std::wstring_view fallbackName,
+        bool isSys,
+        const D2D1_COLOR_F& haloBg) {
+        ID2D1Bitmap* hostBmp = !hostIconPath.empty() ? iconCache_.GetOrLoadIcon(rt_, hostIconPath, 24) : nullptr;
+        ID2D1Bitmap* wvBmp   = !wvExePath.empty()    ? iconCache_.GetOrLoadIcon(rt_, wvExePath, 24)    : nullptr;
+        if (hostBmp) {
+            rt_->DrawBitmap(hostBmp, rcIcon, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            if (wvBmp && !EqualsIgnoreCase(hostIconPath, wvExePath)) {
+                const float badgeSz = 9.5f;
+                D2D1_RECT_F rcSub = D2D1::RectF(
+                    rcIcon.right - badgeSz + 2.0f, rcIcon.bottom - badgeSz + 2.0f,
+                    rcIcon.right + 2.0f,           rcIcon.bottom + 2.0f);
+                brush_->SetColor(haloBg);
+                rt_->FillEllipse(D2D1::Ellipse(
+                    D2D1::Point2F((rcSub.left + rcSub.right) * 0.5f, (rcSub.top + rcSub.bottom) * 0.5f),
+                    badgeSz * 0.5f + 1.0f, badgeSz * 0.5f + 1.0f), brush_.Get());
+                rt_->DrawBitmap(wvBmp, rcSub, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            }
+        } else if (wvBmp) {
+            rt_->DrawBitmap(wvBmp, rcIcon, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        } else {
+            UiDraw::DrawFallbackProcessIcon(rt_, brush_.Get(), fmtBadge_.Get(), rcIcon, fallbackName, isSys, theme_);
+        }
+    };
+
     if (flatRows_.empty() && fmtNav_) {
         fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -189,6 +218,9 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
         }
 
         const float midY = (curY + nextY) * 0.5f;
+        const D2D1_COLOR_F rowBgCol = isSel ? theme_.bgRowSelected
+            : (isHov ? theme_.bgRowHover
+            : ((!row.isGroupHeader && !row.isFlatDetail) ? theme_.bgRowAlt : theme_.bgSurface));
 
         if (row.isGroupHeader) {
             // 1. Sleek Vector Pushpin ("钉选") Toggle
@@ -204,15 +236,19 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
             }
             xCur += 18.0f;
 
-            // 3. App Icon
+            // 3. App Icon (for standalone WebView2 groups, render calling host icon + mini WebView2 corner badge)
             D2D1_RECT_F rcIcon = D2D1::RectF(xCur, midY - 9.5f, xCur + 19.0f, midY + 9.5f);
-            ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt_, grp.iconExePath, 24);
-            if (bmp) {
-                rt_->DrawBitmap(bmp, rcIcon, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            if (grp.isWebViewGroup) {
+                drawWebViewAttributedIcon(rcIcon, grp.iconExePath, grp.webViewExePath, grp.displayName, true, rowBgCol);
             } else {
-                bool isSys = grp.isBlacklistedHost || grp.groupKey.starts_with(L"KERNEL:");
-                UiDraw::DrawFallbackProcessIcon(rt_, brush_.Get(), fmtBadge_.Get(), rcIcon,
-                                                grp.displayName, isSys, theme_);
+                ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt_, grp.iconExePath, 24);
+                if (bmp) {
+                    rt_->DrawBitmap(bmp, rcIcon, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                } else {
+                    bool isSys = grp.isBlacklistedHost || grp.groupKey.starts_with(L"KERNEL:");
+                    UiDraw::DrawFallbackProcessIcon(rt_, brush_.Get(), fmtBadge_.Get(), rcIcon,
+                                                    grp.displayName, isSys, theme_);
+                }
             }
             xCur += 26.0f;
 
@@ -220,6 +256,7 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
             float nameMaxRight = cols_.nameRight - 8.0f;
             float badgeReserve = row.hasFilterBadge ? 132.0f : (grp.totalProcessCount > 1 ? 46.0f : 12.0f);
             if (grp.origin == GroupLayerOrigin::Package) badgeReserve += 42.0f;
+            if (grp.isWebViewGroup) badgeReserve += 64.0f;
 
             float maxTitleW = std::max(60.0f, nameMaxRight - xCur - badgeReserve);
             float actualTitleW = measureTextWidth(grp.displayName, fmtGroupName_.Get(), maxTitleW);
@@ -236,6 +273,11 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
 
             if (grp.origin == GroupLayerOrigin::Package) {
                 pillX = drawPill(pillX, midY, L"UWP", theme_.purple, theme_.purpleSoft, nameMaxRight);
+            }
+            if (grp.isWebViewGroup) {
+                D2D1_COLOR_F wvBg = theme_.cyan;
+                wvBg.a = theme_.isDark ? 0.18f : 0.11f;
+                pillX = drawPill(pillX, midY, L"WebView2", theme_.cyan, wvBg, nameMaxRight);
             }
             if (row.hasFilterBadge) {
                 wchar_t fltBuf[48];
@@ -325,12 +367,18 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
                 xCur += 8.0f;
                 D2D1_RECT_F rcIcon = D2D1::RectF(xCur, midY - 9.0f, xCur + 18.0f, midY + 9.0f);
                 std::wstring exePath(m.FullPath());
-                ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt_, exePath.empty() ? grp.iconExePath : exePath, 24);
-                if (bmp) {
-                    rt_->DrawBitmap(bmp, rcIcon, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                if (m.isWebView && !m.hostIconPath.empty()) {
+                    drawWebViewAttributedIcon(rcIcon, m.hostIconPath, exePath,
+                                              !m.hostAppName.empty() ? std::wstring_view(m.hostAppName) : std::wstring_view(m.imageName),
+                                              grp.isBlacklistedHost, rowBgCol);
                 } else {
-                    UiDraw::DrawFallbackProcessIcon(rt_, brush_.Get(), fmtBadge_.Get(), rcIcon,
-                                                    m.imageName, grp.isBlacklistedHost, theme_);
+                    ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt_, exePath.empty() ? grp.iconExePath : exePath, 24);
+                    if (bmp) {
+                        rt_->DrawBitmap(bmp, rcIcon, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                    } else {
+                        UiDraw::DrawFallbackProcessIcon(rt_, brush_.Get(), fmtBadge_.Get(), rcIcon,
+                                                        m.imageName, grp.isBlacklistedHost, theme_);
+                    }
                 }
                 xCur += 25.0f;
             } else {
@@ -346,8 +394,14 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
             }
 
             std::wstring_view role = m.RoleLabel();
+            const bool showHostPill = m.isWebView && !m.hostAppName.empty() &&
+                (row.isFlatDetail ||
+                 (!EqualsIgnoreCase(m.hostAppName, grp.displayName) &&
+                  (role == L"WebView2 主进程" || !searchText_.empty())));
+
             float nameMaxRight = cols_.nameRight - 8.0f;
             float roleReserve = role.empty() ? 8.0f : 115.0f;
+            if (showHostPill) roleReserve += 84.0f;
             float maxChildW = std::max(50.0f, nameMaxRight - xCur - roleReserve);
             IDWriteTextFormat* nameFmt = row.isFlatDetail ? fmtGroupName_.Get() : fmtChildName_.Get();
             float actualW = measureTextWidth(m.imageName, nameFmt, maxChildW);
@@ -372,6 +426,13 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
                     rFg = theme_.accent; rBg = theme_.accentSoft;
                 }
                 pillX = drawPill(pillX, midY, locRole, rFg, rBg, nameMaxRight);
+            }
+            if (showHostPill) {
+                wchar_t hostBuf[96]{};
+                std::swprintf(hostBuf, 96, I18n::Tr(I18n::S::BadgeHostFmt), m.hostAppName.c_str());
+                D2D1_COLOR_F hBg = theme_.cyan;
+                hBg.a = theme_.isDark ? 0.18f : 0.11f;
+                pillX = drawPill(pillX, midY, hostBuf, theme_.cyan, hBg, nameMaxRight);
             }
             if (suspendedPids_.contains(m.pid)) {
                 pillX = drawPill(pillX, midY, I18n::Tr(I18n::S::BadgeSuspended), theme_.amber, theme_.amberSoft, nameMaxRight);

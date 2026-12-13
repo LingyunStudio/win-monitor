@@ -6,6 +6,7 @@
 #include "telemetry/process_grouper.h"
 #include "ui/icon_cache.h"
 #include "ui/overlay/overlay_window.h"
+#include "ui/main_window/release_notes_dialog.h"
 #include <shellapi.h>
 
 enum class MainTab : uint8_t {
@@ -34,7 +35,7 @@ public:
     MainWindow();
     ~MainWindow();
 
-    bool Create(HINSTANCE hInst, int nCmdShow);
+    bool Create(HINSTANCE hInst, int nCmdShow, bool startInTray = false);
     int  RunMessageLoop();
     bool GeneratePreviewBitmaps(const std::wstring& outDir);
 
@@ -81,6 +82,7 @@ private:
     void DrawVerticalScrollbar();
     void OpenSettingsPage(int category = -1, bool scrollToBottom = false);
     void CloseSettingsPage();
+    void OpenReleaseNotesDialog();
 
     void DrawSparkline(
         const D2D1_RECT_F& rc,
@@ -340,9 +342,11 @@ private:
     } cols_;
 
     AppUpdater updater_;
+    ReleaseNotesDialog releaseNotesDlg_;
 
     NOTIFYICONDATAW nid_{};
     bool trayAdded_ = false;
+    bool wantTrayIcon_ = false;
     bool trayTrimPending_ = false;
     bool trayTipTimerActive_ = false;
     bool hasTrayHoverCursorPos_ = false;

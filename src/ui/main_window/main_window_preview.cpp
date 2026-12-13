@@ -77,17 +77,30 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     overlay_.SetTheme(theme_);
     overlay_.ApplySettings(settings_);
 
-    for (int s = 0; s < 8; ++s) {
-        RefreshTelemetry();
-        Sleep(70);
+    for (int s = 0; s < 48; ++s) {
+        RefreshTelemetry(s == 0 || s == 47);
+        Sleep(20);
     }
 
     RebuildRowsOnly();
     const auto& groups = grouper_.GetFullGroups();
+    bool expandedOne = false;
     for (const auto& r : flatRows_) {
-        if (r.isGroupHeader && r.totalMemberCount >= 3 && r.totalMemberCount <= 10 && r.groupIndex < groups.size()) {
-            grouper_.ToggleExpandGroup(groups[r.groupIndex].groupKey);
-            break;
+        if (r.isGroupHeader && r.totalMemberCount >= 3 && r.groupIndex < groups.size()) {
+            const auto& g = groups[r.groupIndex];
+            if (ContainsIgnoreCase(g.displayName, L"Chrome") || ContainsIgnoreCase(g.displayName, L"Edge")) {
+                grouper_.ToggleExpandGroup(g.groupKey);
+                expandedOne = true;
+                break;
+            }
+        }
+    }
+    if (!expandedOne) {
+        for (const auto& r : flatRows_) {
+            if (r.isGroupHeader && r.totalMemberCount >= 3 && r.totalMemberCount <= 10 && r.groupIndex < groups.size()) {
+                grouper_.ToggleExpandGroup(groups[r.groupIndex].groupKey);
+                break;
+            }
         }
     }
     int pinned = 0;
@@ -134,9 +147,41 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     settingsCategory_ = 2;
     renderMainTo(L"main_light_settings_display.bmp");
 
-    // 2c. Category 3: General & Update
+    // 2c. Category 3: General & Update (Idle + Available with Release Notes)
     settingsCategory_ = 3;
     renderMainTo(L"main_light_settings_gen.bmp");
+
+    {
+        UpdateStatus demo{};
+        demo.phase = UpdatePhase::Available;
+        demo.currentVersion = WINMONITOR_VERSION_STR_W;
+        demo.latestTag = L"v1.4.2";
+        demo.assetSizeBytes = 628480;
+        demo.releaseHtmlUrl = L"https://github.com/LingyunStudio/win-monitor/releases/tag/v1.4.2";
+        demo.releaseNotes =
+            L"## WinMonitor v1.4.2\n\n"
+            L"### 新功能\n"
+            L"- **开机自动启动（静默驻留托盘）**：在「设置 → 常规」中支持一键开关，开机后自动后台运行，不弹出主界面。\n"
+            L"- **记忆悬浮窗开启状态**：重启软件或开机自启时自动恢复上次悬浮窗的开启状态。\n"
+            L"- **在线更新支持版本对比与 Release Notes**：发现新版本时清晰展示 `当前版本 → 新版本` 与更新日志。\n\n"
+            L"### Bug 修复\n"
+            L"- **修复多显示器全屏隐藏悬浮窗失效**：按 Z 序扫描悬浮窗所在显示器，鼠标移至副屏不再误触发恢复显示。\n";
+        updater_.SetPreviewStatus(demo);
+        settingsScrollY_ = 0.0f;
+        renderMainTo(L"main_light_settings_update.bmp");
+
+        // Render dedicated Release Notes Dialog preview (Light + Dark)!
+        SaveDcRenderToBmp(d2dFactory_.Get(), 640, 520, outDir + L"\\release_notes_dialog_light.bmp", [&](ID2D1DCRenderTarget* dcRt) {
+            ReleaseNotesDialog dlg;
+            dlg.RenderPreview(dcRt, dwriteFactory_.Get(), ThemePalette::Light(), demo, 640.0f, 520.0f);
+        });
+        SaveDcRenderToBmp(d2dFactory_.Get(), 640, 520, outDir + L"\\release_notes_dialog_dark.bmp", [&](ID2D1DCRenderTarget* dcRt) {
+            ReleaseNotesDialog dlg;
+            dlg.RenderPreview(dcRt, dwriteFactory_.Get(), ThemePalette::Dark(), demo, 640.0f, 520.0f);
+        });
+
+        updater_.SetPreviewStatus(UpdateStatus{ UpdatePhase::Idle, UpdateError::None, false, WINMONITOR_VERSION_STR_W });
+    }
 
     // 2d. Midnight Navy + Violet Accent Theme Preview
     settings_.themePreset = AppThemePreset::MidnightNavy;
@@ -163,6 +208,14 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
 
     // 3b. Main Light Mode with GPU card + Search Box Selected Text Demo
     activeTab_ = MainTab::Processes;
+    searchText_ = L"webview";
+    settings_.flatProcessView = true;
+    RebuildRowsOnly();
+    renderMainTo(L"main_light_webview_flat.bmp");
+    settings_.flatProcessView = false;
+    RebuildRowsOnly();
+    renderMainTo(L"main_light_webview_grouped.bmp");
+
     searchText_ = L"chrome, edge";
     searchFocused_ = true;
     searchSelAnchor_ = 0;

@@ -215,6 +215,9 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case kWmUpdateNotify:
+        if (releaseNotesDlg_.IsOpen()) {
+            releaseNotesDlg_.UpdateStatusAndRedraw(updater_.GetStatus());
+        }
         if (hwnd_ && IsWindowVisible(hwnd_)) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         } else {
@@ -662,7 +665,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if (HitRect(rcBtnRunTask_, mx, my))  { pressedBtnId_ = -1; RunNewTaskDialog(); return 0; }
         if (HitRect(rcBtnUpdateBadge_, mx, my)) {
-            OpenSettingsPage(3, true);
+            OpenReleaseNotesDialog();
             return 0;
         }
         if (settingsOpen_) return 0;
@@ -1233,9 +1236,17 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         DestroyWindow(hwnd_);
         return 0;
 
+    case WM_ENDSESSION:
+        if (wParam != FALSE) {
+            SaveMainWindowPlacement();
+            SaveAppSettings(settings_);
+        }
+        return 0;
+
     case WM_DESTROY:
         SaveMainWindowPlacement();
         SaveAppSettings(settings_);
+        releaseNotesDlg_.Close();
         KillTimer(hwnd_, kTimerTooltip);
         KillTimer(hwnd_, kTimerTrayTip);
         trayTipTimerActive_ = false;

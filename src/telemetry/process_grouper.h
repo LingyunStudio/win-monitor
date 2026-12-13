@@ -31,6 +31,9 @@ struct ProcessMemberNode {
 
     std::wstring imageName;
     const ProcessStaticMeta* meta = nullptr; // Zero-copy pointer into collector static cache!
+    std::wstring hostAppName;   // Calling host app name for WebView/WebView2 processes
+    std::wstring hostIconPath;  // Calling host executable path for icon display
+    bool         isWebView = false;
 
     double   cpuPercent = 0.0;
     uint64_t privateWorkingSet = 0;
@@ -62,9 +65,11 @@ struct ProcessGroupNode {
     std::wstring     displayName;
     std::wstring     subtitle;
     std::wstring     iconExePath;
+    std::wstring     webViewExePath;     // msedgewebview2.exe path (for mini corner badge on standalone WebView groups)
     std::wstring     packageFamilyName;
     GroupLayerOrigin origin = GroupLayerOrigin::SameExePath;
     bool             isBlacklistedHost = false;
+    bool             isWebViewGroup = false;
     uint32_t         representativePid = 0;
 
     // Full-group REAL totals (across all Y processes in members)
@@ -154,6 +159,7 @@ public:
 
     static bool IsCutoffProcess(std::wstring_view imageName, uint32_t pid) noexcept;
     static bool IsBlacklistedPublicHost(std::wstring_view imageName) noexcept;
+    static bool IsWebViewProcess(std::wstring_view imageName) noexcept;
 
 private:
     static std::vector<std::wstring> SplitSearchKeywords(std::wstring_view query);
@@ -168,13 +174,17 @@ private:
     // Reusable scratch containers to prevent per-tick heap churn/fragmentation
     struct HostExeCandidate {
         std::wstring groupKey;
+        std::wstring fullPath;
+        std::wstring displayName;
         bool ambiguous = false;
+        bool pathAmbiguous = false;
     };
     struct ProcAssignment {
         std::wstring groupKey;
         GroupLayerOrigin origin = GroupLayerOrigin::SameExePath;
         size_t rootProcIdx = 0;
         int32_t validParentIdx = -1;
+        int32_t attributedHostIdx = -1;
     };
     std::unordered_map<uint32_t, size_t> pidToIdxScratch_;
     std::vector<const ProcessStaticMeta*> metasScratch_;

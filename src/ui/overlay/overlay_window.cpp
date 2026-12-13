@@ -1,6 +1,11 @@
 #include "overlay_window_internal.h"
+#include <dwmapi.h>
 #include <windowsx.h>
 #include <cmath>
+
+#ifndef DWMWA_CLOAKED
+#define DWMWA_CLOAKED 14
+#endif
 
 using namespace OvInternal;
 
@@ -124,13 +129,27 @@ void OverlayWindow::ClampPositionToMonitor(int& x, int& y, int w, int h) const n
     y = std::clamp<int>(y, area.top, maxY);
 }
 
-void OverlayWindow::Show() {
+void OverlayWindow::Show(bool explicitUserAction) {
     if (!hwnd_) return;
     userVisible_ = true;
+    HWND fs = settings_.overlayHideOnFullscreen ? FindForeignFullscreenWindow() : nullptr;
+    // Only override fullscreen auto-hide when the user explicitly triggers Show while that
+    // fullscreen window itself is focused (e.g. pressing Ctrl+Alt+O inside a fullscreen game).
+    HWND fgRoot = GetForegroundWindow();
+    if (fgRoot) {
+        if (HWND r = GetAncestor(fgRoot, GA_ROOT)) fgRoot = r;
+    }
+    const bool allowOverride = explicitUserAction && (fs != nullptr) && (fs == fgRoot);
+    if (fs != nullptr && !allowOverride) {
+        // Another app is fullscreen on the overlay's monitor -> stay suppressed without flashing.
+        fullscreenSuppressed_ = true;
+        fullscreenOverrideWnd_ = nullptr;
+        UpdateFullscreenWatch();
+        if (onStateChanged) onStateChanged();
+        return;
+    }
     fullscreenSuppressed_ = false;
-    // An explicit Show while another app is fullscreen means the user wants it on top of
-    // that app: honor it until that window leaves fullscreen.
-    fullscreenOverrideWnd_ = settings_.overlayHideOnFullscreen ? FindForeignFullscreenWindow() : nullptr;
+    fullscreenOverrideWnd_ = allowOverride ? fs : nullptr;
     ShowPhysically();
     UpdateFullscreenWatch();
     if (onStateChanged) onStateChanged();
@@ -199,11 +218,19 @@ void OverlayWindow::UpdateFullscreenWatch() {
 void OverlayWindow::CheckFullscreenState() {
     if (!hwnd_ || !userVisible_ || !settings_.overlayHideOnFullscreen) return;
 
-    // While one of our own windows (main window / overlay) has focus, keep the current state.
+    // While the overlay itself has focus (dragging/resizing), or our main window has focus on
+    // the SAME monitor as the overlay, keep the current state so it doesn't flicker under the cursor.
+    // Focusing our main window on a DIFFERENT monitor must NOT block fullscreen hiding on this monitor!
     if (HWND fg = GetForegroundWindow()) {
+        if (HWND root = GetAncestor(fg, GA_ROOT)) fg = root;
         DWORD pid = 0;
         GetWindowThreadProcessId(fg, &pid);
-        if (pid == GetCurrentProcessId()) return;
+        if (pid == GetCurrentProcessId()) {
+            if (fg == hwnd_) return;
+            HMONITOR fgMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONULL);
+            HMONITOR ovMon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+            if (fgMon && fgMon == ovMon) return;
+        }
     }
 
     HWND fs = FindForeignFullscreenWindow();
@@ -230,41 +257,121 @@ void OverlayWindow::CheckFullscreenState() {
 
 HWND OverlayWindow::FindForeignFullscreenWindow() const noexcept {
     if (!hwnd_) return nullptr;
-    HWND fg = GetForegroundWindow();
-    if (!fg) return nullptr;
-    if (HWND root = GetAncestor(fg, GA_ROOT)) fg = root;
 
-    DWORD pid = 0;
-    GetWindowThreadProcessId(fg, &pid);
-    if (pid == GetCurrentProcessId()) return nullptr;
-    if (!IsWindowVisible(fg) || IsIconic(fg)) return nullptr;
-
-    // Desktop and taskbar cover the monitor too, but are never "fullscreen apps".
-    wchar_t cls[64]{};
-    GetClassNameW(fg, cls, static_cast<int>(std::size(cls)));
-    if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 ||
-        wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0) {
-        return nullptr;
-    }
-
-    // A regular maximized window (with caption) is not fullscreen, even with an auto-hide taskbar.
-    const LONG_PTR style = GetWindowLongPtrW(fg, GWL_STYLE);
-    if (IsZoomed(fg) && (style & WS_CAPTION) == WS_CAPTION) return nullptr;
-
-    // Only react to fullscreen on the monitor the overlay lives on.
-    HMONITOR fgMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONULL);
+    // Inspect the overlay's own monitor in top-to-bottom Z-order (EnumWindows), rather than
+    // only GetForegroundWindow(). That way, moving focus/mouse to another monitor keeps the
+    // overlay hidden as long as a fullscreen app is still visibly covering this monitor.
     HMONITOR ovMon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
-    if (!fgMon || fgMon != ovMon) return nullptr;
+    if (!ovMon) return nullptr;
 
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(mi);
-    RECT wr{};
-    if (!GetMonitorInfoW(fgMon, &mi) || !GetWindowRect(fg, &wr)) return nullptr;
-    const RECT& m = mi.rcMonitor;
-    if (wr.left <= m.left && wr.top <= m.top && wr.right >= m.right && wr.bottom >= m.bottom) {
-        return fg;
+    MONITORINFO ovMi{};
+    ovMi.cbSize = sizeof(ovMi);
+    if (!GetMonitorInfoW(ovMon, &ovMi)) return nullptr;
+
+    HWND fgRoot = GetForegroundWindow();
+    if (fgRoot) {
+        if (HWND r = GetAncestor(fgRoot, GA_ROOT)) fgRoot = r;
     }
-    return nullptr;
+
+    const bool taskbarAutoHidden =
+        (ovMi.rcWork.left == ovMi.rcMonitor.left && ovMi.rcWork.top == ovMi.rcMonitor.top &&
+         ovMi.rcWork.right == ovMi.rcMonitor.right && ovMi.rcWork.bottom == ovMi.rcMonitor.bottom);
+
+    struct SearchCtx {
+        HMONITOR ovMon;
+        RECT     monRc;
+        DWORD    selfPid;
+        HWND     fgRoot;
+        bool     taskbarAutoHidden;
+        HWND     foundFs = nullptr;
+    };
+    SearchCtx ctx{ ovMon, ovMi.rcMonitor, GetCurrentProcessId(), fgRoot, taskbarAutoHidden, nullptr };
+
+    EnumWindows([](HWND w, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<SearchCtx*>(lp);
+        if (!IsWindowVisible(w) || IsIconic(w)) return TRUE;
+
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (pid == c->selfPid) return TRUE;
+
+        // Skip cloaked UWP / virtual-desktop / suspended shell windows.
+        DWORD cloaked = 0;
+        if (SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
+            return TRUE;
+        }
+
+        const LONG_PTR exStyle = GetWindowLongPtrW(w, GWL_EXSTYLE);
+        // Skip tool windows, non-activating overlays/toasts, and click-through layered HUDs.
+        if ((exStyle & WS_EX_TOOLWINDOW) != 0) return TRUE;
+        if ((exStyle & WS_EX_NOACTIVATE) != 0) return TRUE;
+        if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT)) {
+            return TRUE;
+        }
+        if ((exStyle & WS_EX_LAYERED) != 0) {
+            BYTE alpha = 255;
+            DWORD lwaFlags = 0;
+            if (GetLayeredWindowAttributes(w, nullptr, &alpha, &lwaFlags) &&
+                (lwaFlags & LWA_ALPHA) != 0 && alpha == 0) {
+                return TRUE;
+            }
+        }
+
+        // Desktop, taskbar, and system shell surfaces are never "fullscreen apps" nor normal blockers.
+        wchar_t cls[64]{};
+        GetClassNameW(w, cls, static_cast<int>(std::size(cls)));
+        if (wcscmp(cls, L"Progman") == 0 ||
+            wcscmp(cls, L"WorkerW") == 0 ||
+            wcscmp(cls, L"Shell_TrayWnd") == 0 ||
+            wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
+            wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0 ||
+            wcscmp(cls, L"Shell_InputSwitchTopLevelWindow") == 0 ||
+            wcscmp(cls, L"TaskListThumbnailWnd") == 0 ||
+            wcscmp(cls, L"NotifyIconOverflowWindow") == 0 ||
+            wcscmp(cls, L"TopLevelWindowForOverflowXamlIsland") == 0 ||
+            wcscmp(cls, L"Xaml_WindowedPopupClass") == 0 ||
+            wcscmp(cls, L"EdgeUiInputTopWndClass") == 0 ||
+            wcscmp(cls, L"ForegroundStaging") == 0 ||
+            wcscmp(cls, L"ApplicationManager_DesktopShellWindow") == 0) {
+            return TRUE;
+        }
+
+        RECT wr{};
+        if (!GetWindowRect(w, &wr) || wr.right <= wr.left || wr.bottom <= wr.top) return TRUE;
+
+        const RECT& m = c->monRc;
+        const bool coversMonitor =
+            (wr.left <= m.left && wr.top <= m.top && wr.right >= m.right && wr.bottom >= m.bottom);
+
+        // A regular maximized window (with caption) is not fullscreen, even with an auto-hide taskbar.
+        // Borderless fullscreen apps that cover the exact monitor rect without resize-border overhang
+        // are still recognized as fullscreen even if they retain WS_CAPTION.
+        const LONG_PTR style = GetWindowLongPtrW(w, GWL_STYLE);
+        const bool hasFrameOverhang = (wr.left < m.left && wr.right > m.right);
+        const bool isNormalMaximized =
+            IsZoomed(w) && ((style & WS_CAPTION) == WS_CAPTION) && (c->taskbarAutoHidden || hasFrameOverhang);
+
+        if (coversMonitor && !isNormalMaximized) {
+            c->foundFs = w;
+            return FALSE; // Found topmost visible fullscreen window covering the overlay's monitor!
+        }
+
+        // Only stop the Z-order scan if an actual foreground or maximized desktop window sits in
+        // front on the SAME monitor (e.g. user Alt+Tabbed to a normal app on Monitor A).
+        // Stray small/unfocused helper windows on Monitor A or any window on Monitor B cannot break
+        // fullscreen detection on Monitor A.
+        if ((exStyle & WS_EX_TOPMOST) == 0 && GetWindow(w, GW_OWNER) == nullptr) {
+            HMONITOR wMon = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
+            if (wMon == c->ovMon &&
+                (w == c->fgRoot || IsZoomed(w)) &&
+                (wr.right - wr.left) >= 200 && (wr.bottom - wr.top) >= 140) {
+                return FALSE;
+            }
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+
+    return ctx.foundFs;
 }
 
 void OverlayWindow::SetClickThrough(bool enable) {
@@ -779,6 +886,8 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             settings_.overlayPosX = x;
             settings_.overlayPosY = y;
             if (onSettingsChangedByOverlay) onSettingsChangedByOverlay(settings_);
+            fullscreenOverrideWnd_ = nullptr;
+            CheckFullscreenState();
         }
         return 0;
     }

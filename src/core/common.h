@@ -153,6 +153,7 @@ struct AppSettings {
     uint32_t customAccentRgb   = 0x2563EB; // 0xRRGGBB when accentPreset == Custom
     AppLanguage language       = AppLanguage::Auto;
     bool closeToTray           = true;  // Close button minimizes to tray instead of exiting
+    bool launchAtStartup       = false; // Synced with HKCU\...\Run (launches silently in tray via --autostart)
     bool autoCheckUpdates      = true;  // Silently check GitHub Releases on startup (system proxy -> direct)
     bool mainAlwaysOnTop       = false; // Task Manager Always-on-Top
     bool flatProcessView       = false; // false = Smart Grouped Tree, true = Flat Details List
@@ -178,6 +179,7 @@ struct AppSettings {
     uint32_t           overlayCustomBgRgb      = 0x161B26; // 0xRRGGBB
     bool               overlayAutoHideHeader   = false;
     bool               overlayHideOnFullscreen = true;
+    bool               overlayWasOpen          = false; // Remembered overlay open state restored on launch
     int32_t            overlayPosX             = INT32_MIN; // INT32_MIN = auto top-right
     int32_t            overlayPosY             = INT32_MIN;
 
@@ -265,6 +267,7 @@ inline void LoadAppSettings(AppSettings& s) {
     s.overlayCustomBgRgb    = static_cast<uint32_t>(getInt(L"Overlay", L"CustomBgRgb", 0x161B26)) & 0xFFFFFFu;
     s.overlayAutoHideHeader = getInt(L"Overlay", L"AutoHideHeader", 0) != 0;
     s.overlayHideOnFullscreen = getInt(L"Overlay", L"HideOnFullscreen", 1) != 0;
+    s.overlayWasOpen        = getInt(L"Overlay", L"WasOpen", 0) != 0;
     s.overlayPosX           = getInt(L"Overlay", L"PosX", INT32_MIN);
     s.overlayPosY           = getInt(L"Overlay", L"PosY", INT32_MIN);
     s.ovShowCpu             = getInt(L"Overlay", L"ShowCpu", 1) != 0;
@@ -333,6 +336,7 @@ inline void SaveAppSettings(const AppSettings& s) {
     setInt(L"Overlay", L"CustomBgRgb", static_cast<int>(s.overlayCustomBgRgb & 0xFFFFFFu));
     setInt(L"Overlay", L"AutoHideHeader", s.overlayAutoHideHeader ? 1 : 0);
     setInt(L"Overlay", L"HideOnFullscreen", s.overlayHideOnFullscreen ? 1 : 0);
+    setInt(L"Overlay", L"WasOpen", s.overlayWasOpen ? 1 : 0);
     if (s.overlayPosX != INT32_MIN && s.overlayPosY != INT32_MIN) {
         setInt(L"Overlay", L"PosX", s.overlayPosX);
         setInt(L"Overlay", L"PosY", s.overlayPosY);
@@ -361,6 +365,113 @@ inline void SaveAppSettings(const AppSettings& s) {
     for (int i = 0; i < 4; ++i) {
         setInt(L"Dashboard", slotKeys[i], static_cast<int>(s.dashboardMetrics[i]));
     }
+}
+
+// Per-user Windows autostart (HKCU\...\Run + StartupApproved), no UAC required.
+inline constexpr const wchar_t* kStartupRunKeyPath =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+inline constexpr const wchar_t* kStartupApprovedRunKeyPath =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+inline constexpr const wchar_t* kStartupValueName = L"WinMonitor";
+
+inline std::wstring BuildAutostartCommandLine() {
+    wchar_t exeBuf[MAX_PATH]{};
+    DWORD len = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return {};
+    return std::wstring(L"\"") + std::wstring(exeBuf, len) + L"\" --autostart";
+}
+
+inline bool IsLaunchAtStartupEnabled() noexcept {
+    HKEY hRun = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kStartupRunKeyPath, 0, KEY_READ, &hRun) != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD type = 0;
+    wchar_t buf[1024]{};
+    DWORD cb = sizeof(buf) - sizeof(wchar_t);
+    LONG rc = RegQueryValueExW(hRun, kStartupValueName, nullptr, &type, reinterpret_cast<BYTE*>(buf), &cb);
+    RegCloseKey(hRun);
+    if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) || buf[0] == L'\0') {
+        return false;
+    }
+
+    // Honor Task Manager / Startup tab disable override in StartupApproved\Run
+    HKEY hApp = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kStartupApprovedRunKeyPath, 0, KEY_READ, &hApp) == ERROR_SUCCESS) {
+        BYTE data[16]{};
+        DWORD dataCb = sizeof(data);
+        DWORD dataType = 0;
+        bool approved = true;
+        if (RegQueryValueExW(hApp, kStartupValueName, nullptr, &dataType, data, &dataCb) == ERROR_SUCCESS && dataCb >= 1) {
+            approved = ((data[0] & 0x01) == 0);
+        }
+        RegCloseKey(hApp);
+        if (!approved) return false;
+    }
+    return true;
+}
+
+inline bool SetLaunchAtStartup(bool enable) noexcept {
+    if (enable) {
+        std::wstring cmd = BuildAutostartCommandLine();
+        if (cmd.empty()) return false;
+        HKEY hRun = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, kStartupRunKeyPath, 0, nullptr, 0,
+                            KEY_SET_VALUE, nullptr, &hRun, nullptr) != ERROR_SUCCESS) {
+            return false;
+        }
+        const DWORD bytes = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+        LONG rc = RegSetValueExW(hRun, kStartupValueName, 0, REG_SZ,
+                                 reinterpret_cast<const BYTE*>(cmd.c_str()), bytes);
+        RegCloseKey(hRun);
+        if (rc != ERROR_SUCCESS) return false;
+
+        // Clear any previous Task Manager disable flag in StartupApproved\Run so Windows executes it.
+        HKEY hApp = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, kStartupApprovedRunKeyPath, 0, KEY_SET_VALUE, &hApp) == ERROR_SUCCESS) {
+            RegDeleteValueW(hApp, kStartupValueName);
+            RegCloseKey(hApp);
+        }
+        return true;
+    }
+
+    bool ok = true;
+    HKEY hRun = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kStartupRunKeyPath, 0, KEY_SET_VALUE, &hRun) == ERROR_SUCCESS) {
+        LONG rc = RegDeleteValueW(hRun, kStartupValueName);
+        if (rc != ERROR_SUCCESS && rc != ERROR_FILE_NOT_FOUND) ok = false;
+        RegCloseKey(hRun);
+    }
+    HKEY hApp = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kStartupApprovedRunKeyPath, 0, KEY_SET_VALUE, &hApp) == ERROR_SUCCESS) {
+        RegDeleteValueW(hApp, kStartupValueName);
+        RegCloseKey(hApp);
+    }
+    return ok;
+}
+
+inline void SyncLaunchAtStartupPathIfEnabled() noexcept {
+    if (!IsLaunchAtStartupEnabled()) return;
+    std::wstring expected = BuildAutostartCommandLine();
+    if (expected.empty()) return;
+
+    HKEY hRun = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kStartupRunKeyPath, 0, KEY_READ | KEY_SET_VALUE, &hRun) != ERROR_SUCCESS) {
+        return;
+    }
+    wchar_t buf[1024]{};
+    DWORD cb = sizeof(buf) - sizeof(wchar_t);
+    DWORD type = 0;
+    if (RegQueryValueExW(hRun, kStartupValueName, nullptr, &type, reinterpret_cast<BYTE*>(buf), &cb) == ERROR_SUCCESS &&
+        (type == REG_SZ || type == REG_EXPAND_SZ)) {
+        std::wstring current(buf, wcsnlen(buf, cb / sizeof(wchar_t)));
+        if (_wcsicmp(current.c_str(), expected.c_str()) != 0) {
+            const DWORD bytes = static_cast<DWORD>((expected.size() + 1) * sizeof(wchar_t));
+            RegSetValueExW(hRun, kStartupValueName, 0, REG_SZ,
+                           reinterpret_cast<const BYTE*>(expected.c_str()), bytes);
+        }
+    }
+    RegCloseKey(hRun);
 }
 
 struct ThemePalette {

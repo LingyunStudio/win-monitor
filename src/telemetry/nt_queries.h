@@ -40,6 +40,9 @@ struct ProcessStaticMeta {
     std::wstring attributedHostExe;     // Layer 3: --webview-exe-name=...
     std::wstring attributedPfn;         // Layer 3: extracted from --user-data-dir=...\Packages\<PFN>\...
     std::wstring webviewUserDataTag;    // Layer 3: disambiguator for standalone WebView2 hosts
+    uint32_t     attributedHostPid = 0; // Layer 3: --mojo-named-platform-channel-pipe=<HostPid>....
+    std::wstring attributedHostPath;    // Layer 3: resolved host .exe path on disk (for icon & friendly name)
+    std::wstring attributedHostName;    // Layer 3: resolved host display name (PE FileDescription / folder / stem)
     std::wstring serviceNames;          // Service short/display names if hosted in svchost/service
 };
 

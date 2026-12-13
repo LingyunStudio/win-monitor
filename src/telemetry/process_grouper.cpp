@@ -23,6 +23,21 @@ bool ProcessGroupingEngine::IsBlacklistedPublicHost(std::wstring_view imageName)
            EqualsIgnoreCase(imageName, L"ApplicationFrameHost.exe");
 }
 
+bool ProcessGroupingEngine::IsWebViewProcess(std::wstring_view imageName) noexcept {
+    return EqualsIgnoreCase(imageName, L"msedgewebview2.exe") ||
+           EqualsIgnoreCase(imageName, L"WWAHost.exe")        ||
+           EqualsIgnoreCase(imageName, L"WebViewHost.exe")    ||
+           EqualsIgnoreCase(imageName, L"CefSharp.BrowserSubprocess.exe") ||
+           EqualsIgnoreCase(imageName, L"QtWebEngineProcess.exe");
+}
+
+static std::wstring StripExeExtension(std::wstring_view name) {
+    if (name.size() > 4 && EqualsIgnoreCase(name.substr(name.size() - 4), L".exe")) {
+        return std::wstring(name.substr(0, name.size() - 4));
+    }
+    return std::wstring(name);
+}
+
 std::wstring ProcessGroupingEngine::PrettifyPackageName(std::wstring_view pfn) {
     size_t under = pfn.find_last_of(L'_');
     std::wstring_view core = (under != std::wstring_view::npos && under > 0) ? pfn.substr(0, under) : pfn;
@@ -78,11 +93,19 @@ void ProcessGroupingEngine::UpdateFullTree(
         }
         if (!gKey.empty()) {
             std::wstring lowerExe = ToLowerW(p.imageName);
+            std::wstring fPath = m ? m->fullPath : L"";
+            std::wstring dName = (m && !m->friendlyAppName.empty()) ? m->friendlyAppName : StripExeExtension(p.imageName);
             auto it = exeCandScratch_.find(lowerExe);
             if (it == exeCandScratch_.end()) {
-                exeCandScratch_.emplace(std::move(lowerExe), HostExeCandidate{ std::move(gKey), false });
-            } else if (it->second.groupKey != gKey) {
-                it->second.ambiguous = true;
+                exeCandScratch_.emplace(std::move(lowerExe),
+                    HostExeCandidate{ std::move(gKey), std::move(fPath), std::move(dName), false, false });
+            } else {
+                if (it->second.groupKey != gKey) it->second.ambiguous = true;
+                if (!fPath.empty() && !it->second.fullPath.empty() && !EqualsIgnoreCase(it->second.fullPath, fPath)) {
+                    it->second.pathAmbiguous = true;
+                } else if (it->second.fullPath.empty() && !fPath.empty()) {
+                    it->second.fullPath = std::move(fPath);
+                }
             }
         }
     }
@@ -97,6 +120,7 @@ void ProcessGroupingEngine::UpdateFullTree(
         asg.origin = GroupLayerOrigin::SameExePath;
         asg.rootProcIdx = i;
         asg.validParentIdx = -1;
+        asg.attributedHostIdx = -1;
 
         if (proc.parentPid != 0 && proc.parentPid != proc.pid) {
             auto pIt = pidToIdxScratch_.find(proc.parentPid);
@@ -172,6 +196,35 @@ void ProcessGroupingEngine::UpdateFullTree(
         // Layer 3: Public Host Blacklist Isolation + Cmdline Attribution
         if (IsBlacklistedPublicHost(rootProc.imageName)) {
             if (rootMeta) {
+                // 3a. Exact live host PID from --mojo-named-platform-channel-pipe=<HostPid>.<...>
+                if (rootMeta->attributedHostPid != 0 && rootMeta->attributedHostPid != rootProc.pid) {
+                    auto hIt = pidToIdxScratch_.find(rootMeta->attributedHostPid);
+                    if (hIt != pidToIdxScratch_.end()) {
+                        const size_t hIdx = hIt->second;
+                        const auto& hProc = rawProcs[hIdx];
+                        if (!IsCutoffProcess(hProc.imageName, hProc.pid) &&
+                            !IsBlacklistedPublicHost(hProc.imageName) &&
+                            hProc.createTime <= rootProc.createTime) {
+                            asg.attributedHostIdx = static_cast<int32_t>(hIdx);
+                            const ProcessStaticMeta* hMeta = metasScratch_[hIdx];
+                            if (hMeta && !hMeta->packageFamilyName.empty()) {
+                                asg.groupKey = L"PFN:" + ToLowerW(hMeta->packageFamilyName);
+                                asg.origin = GroupLayerOrigin::Package;
+                                continue;
+                            }
+                            if (hMeta && !hMeta->aumid.empty()) {
+                                asg.groupKey = L"AUMID:" + ToLowerW(hMeta->aumid);
+                                asg.origin = GroupLayerOrigin::Package;
+                                continue;
+                            }
+                            if (hMeta && !hMeta->fullPath.empty()) {
+                                asg.groupKey = L"PATH:" + ToLowerW(hMeta->fullPath);
+                                asg.origin = GroupLayerOrigin::ProcessTree;
+                                continue;
+                            }
+                        }
+                    }
+                }
                 if (!rootMeta->attributedPfn.empty()) {
                     asg.groupKey = L"PFN:" + ToLowerW(rootMeta->attributedPfn);
                     asg.origin = GroupLayerOrigin::Package;
@@ -186,6 +239,11 @@ void ProcessGroupingEngine::UpdateFullTree(
                         continue;
                     }
                     asg.groupKey = L"WV2:" + hostLower + L"|" + rootMeta->webviewUserDataTag;
+                    asg.origin = GroupLayerOrigin::HostIsolated;
+                    continue;
+                }
+                if (IsWebViewProcess(rootProc.imageName) && !rootMeta->webviewUserDataTag.empty()) {
+                    asg.groupKey = L"WV2:|" + rootMeta->webviewUserDataTag;
                     asg.origin = GroupLayerOrigin::HostIsolated;
                     continue;
                 }
@@ -246,6 +304,101 @@ void ProcessGroupingEngine::UpdateFullTree(
         ProcessGroupNode& grp = fullGroups_[gIdx];
         const auto& indices = bucketsScratch_[gIdx];
 
+        // Resolve the calling host app name & executable icon path for any WebView/WebView2 process
+        auto resolveWebViewHost = [&](size_t procIdx, std::wstring& outName, std::wstring& outIconPath) {
+            outName.clear();
+            outIconPath.clear();
+
+            auto fillFromLiveHost = [&](size_t hIdx) {
+                const auto& hp = rawProcs[hIdx];
+                const ProcessStaticMeta* hm = metasScratch_[hIdx];
+                if (hm && !hm->friendlyAppName.empty()) outName = hm->friendlyAppName;
+                else outName = StripExeExtension(hp.imageName);
+                if (hm && !hm->fullPath.empty()) outIconPath = hm->fullPath;
+            };
+
+            // Walk upward through validParentIdx to find both:
+            //   (a) the nearest live non-WebView, non-cutoff caller process, and
+            //   (b) the topmost WebView browser root (which carries --webview-exe-name / --mojo-pipe / --user-data-dir).
+            size_t cur = procIdx;
+            size_t wvRoot = procIdx;
+            for (int hop = 0; hop < 16; ++hop) {
+                if (IsWebViewProcess(rawProcs[cur].imageName)) {
+                    wvRoot = cur;
+                } else if (!IsCutoffProcess(rawProcs[cur].imageName, rawProcs[cur].pid) &&
+                           !IsBlacklistedPublicHost(rawProcs[cur].imageName)) {
+                    fillFromLiveHost(cur);
+                    return;
+                }
+                int32_t par = assignsScratch_[cur].validParentIdx;
+                if (par < 0 || static_cast<size_t>(par) == cur) break;
+                cur = static_cast<size_t>(par);
+            }
+
+            // Tier 2: Live host PID captured from --mojo-named-platform-channel-pipe=<HostPid>
+            int32_t attrIdx = assignsScratch_[procIdx].attributedHostIdx;
+            if (attrIdx < 0) attrIdx = assignsScratch_[wvRoot].attributedHostIdx;
+            if (attrIdx >= 0 && static_cast<size_t>(attrIdx) < n) {
+                fillFromLiveHost(static_cast<size_t>(attrIdx));
+                return;
+            }
+
+            const ProcessStaticMeta* rm = metasScratch_[wvRoot];
+            const ProcessStaticMeta* pm = metasScratch_[procIdx];
+            auto pickMeta = [&](auto getter) -> const std::wstring& {
+                if (rm && !getter(*rm).empty()) return getter(*rm);
+                if (pm && !getter(*pm).empty()) return getter(*pm);
+                static const std::wstring kEmpty;
+                return kEmpty;
+            };
+
+            // Also check live mojo PID directly in case WebView2 merged via Layer 1 PFN
+            uint32_t mojoPid = (rm && rm->attributedHostPid) ? rm->attributedHostPid
+                             : ((pm && pm->attributedHostPid) ? pm->attributedHostPid : 0);
+            if (mojoPid != 0 && mojoPid != rawProcs[wvRoot].pid) {
+                auto hIt = pidToIdxScratch_.find(mojoPid);
+                if (hIt != pidToIdxScratch_.end() &&
+                    !IsCutoffProcess(rawProcs[hIt->second].imageName, rawProcs[hIt->second].pid) &&
+                    !IsBlacklistedPublicHost(rawProcs[hIt->second].imageName)) {
+                    fillFromLiveHost(hIt->second);
+                    return;
+                }
+            }
+
+            // Tier 3: Match --webview-exe-name against running non-blacklisted processes
+            const std::wstring& hostExe = pickMeta([](const ProcessStaticMeta& m) -> const std::wstring& { return m.attributedHostExe; });
+            if (!hostExe.empty()) {
+                auto candIt = exeCandScratch_.find(ToLowerW(hostExe));
+                if (candIt != exeCandScratch_.end()) {
+                    if (!candIt->second.displayName.empty()) outName = candIt->second.displayName;
+                    if (!candIt->second.pathAmbiguous && !candIt->second.fullPath.empty()) {
+                        outIconPath = candIt->second.fullPath;
+                    }
+                }
+            }
+
+            // Tier 4: Disk-resolved host exe path & PE friendly name (works even after host app exited!)
+            const std::wstring& diskPath = pickMeta([](const ProcessStaticMeta& m) -> const std::wstring& { return m.attributedHostPath; });
+            const std::wstring& diskName = pickMeta([](const ProcessStaticMeta& m) -> const std::wstring& { return m.attributedHostName; });
+            if (outIconPath.empty() && !diskPath.empty()) outIconPath = diskPath;
+            if (outName.empty() && !diskName.empty()) outName = diskName;
+
+            // Tier 5: Packaged app (PFN) fallback
+            if (outName.empty()) {
+                const std::wstring& pfn = pickMeta([](const ProcessStaticMeta& m) -> const std::wstring& { return m.attributedPfn; });
+                if (!pfn.empty()) {
+                    outName = PrettifyPackageName(pfn);
+                } else if (pm && !pm->packageFamilyName.empty()) {
+                    outName = PrettifyPackageName(pm->packageFamilyName);
+                }
+            }
+
+            // Tier 6: Clean executable stem from --webview-exe-name
+            if (outName.empty() && !hostExe.empty()) {
+                outName = StripExeExtension(hostExe);
+            }
+        };
+
         auto assignGroupDisplayMeta = [&](size_t primaryGlobalIdx) {
             const auto& repProc = rawProcs[primaryGlobalIdx];
             const ProcessStaticMeta* repMeta = metasScratch_[primaryGlobalIdx];
@@ -257,10 +410,22 @@ void ProcessGroupingEngine::UpdateFullTree(
                 grp.packageFamilyName = repMeta->packageFamilyName;
             }
 
-            if (grp.groupKey.starts_with(L"WV2:")) {
-                std::wstring hostExe = repMeta ? repMeta->attributedHostExe : L"App";
-                grp.displayName = L"WebView2 宿主";
-                grp.subtitle = std::move(hostExe);
+            if (grp.groupKey.starts_with(L"WV2:") || IsWebViewProcess(repProc.imageName)) {
+                grp.isWebViewGroup = true;
+                if (repMeta) grp.webViewExePath = repMeta->fullPath;
+                std::wstring hostName, hostIcon;
+                resolveWebViewHost(primaryGlobalIdx, hostName, hostIcon);
+                if (!hostIcon.empty()) {
+                    grp.iconExePath = std::move(hostIcon);
+                }
+                if (!hostName.empty()) {
+                    grp.displayName = std::move(hostName);
+                    grp.subtitle = repProc.imageName;
+                } else {
+                    grp.displayName = L"WebView2";
+                    grp.subtitle = (repMeta && !repMeta->attributedHostExe.empty())
+                        ? repMeta->attributedHostExe : repProc.imageName;
+                }
             } else if (grp.isBlacklistedHost) {
                 if (EqualsIgnoreCase(repProc.imageName, L"svchost.exe")) {
                     grp.displayName = L"系统服务宿主";
@@ -305,6 +470,10 @@ void ProcessGroupingEngine::UpdateFullTree(
             node.isLastSibling     = isLast;
             node.imageName         = rp.imageName;
             node.meta              = m;
+            node.isWebView         = IsWebViewProcess(rp.imageName);
+            if (node.isWebView) {
+                resolveWebViewHost(gi, node.hostAppName, node.hostIconPath);
+            }
             node.cpuPercent        = rp.cpuPercent;
             node.privateWorkingSet = rp.privateWorkingSet;
             node.workingSet        = rp.workingSet;
@@ -445,6 +614,7 @@ bool ProcessGroupingEngine::MatchesAnyKeyword(
         if (ContainsIgnoreCase(m.imageName, kw) ||
             ContainsIgnoreCase(m.FriendlyName(), kw) ||
             ContainsIgnoreCase(m.RoleLabel(), kw) ||
+            ContainsIgnoreCase(m.hostAppName, kw) ||
             ContainsIgnoreCase(m.FullPath(), kw) ||
             ContainsIgnoreCase(m.CommandLine(), kw) ||
             ContainsIgnoreCase(pidBuf, kw)) {

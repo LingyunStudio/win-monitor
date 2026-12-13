@@ -354,12 +354,19 @@ std::wstring Utf8ToWide(std::string_view s) {
 // Minimal, bounds-safe JSON string value extractor for GitHub Release API responses
 bool ExtractJsonStringField(std::string_view json, std::string_view key, size_t startPos, std::string& outVal, size_t* outEndPos = nullptr) {
     std::string pattern = "\"" + std::string(key) + "\"";
-    size_t pos = json.find(pattern, startPos);
-    if (pos == std::string_view::npos) return false;
-    pos += pattern.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
-    if (pos >= json.size() || json[pos] != ':') return false;
-    ++pos;
+    size_t searchFrom = startPos;
+    size_t pos = std::string_view::npos;
+    while (true) {
+        pos = json.find(pattern, searchFrom);
+        if (pos == std::string_view::npos) return false;
+        size_t afterKey = pos + pattern.size();
+        while (afterKey < json.size() && (json[afterKey] == ' ' || json[afterKey] == '\t' || json[afterKey] == '\r' || json[afterKey] == '\n')) ++afterKey;
+        if (afterKey < json.size() && json[afterKey] == ':') {
+            pos = afterKey + 1;
+            break;
+        }
+        searchFrom = pos + pattern.size();
+    }
     while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
     if (pos >= json.size() || json[pos] != '"') return false;
     ++pos;
@@ -381,6 +388,53 @@ bool ExtractJsonStringField(std::string_view json, std::string_view key, size_t 
             case 'n':  res.push_back('\n'); break;
             case 'r':  res.push_back('\r'); break;
             case 't':  res.push_back('\t'); break;
+            case 'b':  res.push_back('\b'); break;
+            case 'f':  res.push_back('\f'); break;
+            case 'u': {
+                auto readHex4 = [&](size_t at, uint32_t& cp) -> bool {
+                    if (at + 4 > json.size()) return false;
+                    uint32_t v = 0;
+                    for (size_t k = 0; k < 4; ++k) {
+                        char h = json[at + k];
+                        v <<= 4;
+                        if (h >= '0' && h <= '9') v |= static_cast<uint32_t>(h - '0');
+                        else if (h >= 'a' && h <= 'f') v |= static_cast<uint32_t>(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') v |= static_cast<uint32_t>(h - 'A' + 10);
+                        else return false;
+                    }
+                    cp = v;
+                    return true;
+                };
+                uint32_t cp = 0;
+                if (!readHex4(pos, cp)) break;
+                pos += 4;
+                // Combine UTF-16 surrogate pairs (\uD83D\uDE80) into a single code point
+                if (cp >= 0xD800 && cp <= 0xDBFF && pos + 6 <= json.size() &&
+                    json[pos] == '\\' && json[pos + 1] == 'u') {
+                    uint32_t lo = 0;
+                    if (readHex4(pos + 2, lo) && lo >= 0xDC00 && lo <= 0xDFFF) {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        pos += 6;
+                    }
+                }
+                if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFD; // Lone surrogate
+                if (cp < 0x80) {
+                    res.push_back(static_cast<char>(cp));
+                } else if (cp < 0x800) {
+                    res.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+                    res.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                } else if (cp < 0x10000) {
+                    res.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                    res.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                    res.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                } else {
+                    res.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+                    res.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+                    res.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                    res.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                }
+                break;
+            }
             default:   res.push_back(esc);  break;
             }
         } else {
@@ -497,6 +551,19 @@ UpdateStatus ParseReleaseFetchResult(bool ok, const HttpFetchResult& res) {
     ExtractJsonStringField(res.bodyUtf8, "html_url", 0, htmlUtf8);
     st.latestTag      = Utf8ToWide(tagUtf8);
     st.releaseHtmlUrl = Utf8ToWide(htmlUtf8);
+
+    // Release notes (Markdown). "body" is a top-level release field; assets never carry one.
+    std::string bodyUtf8;
+    if (ExtractJsonStringField(res.bodyUtf8, "body", 0, bodyUtf8) && !bodyUtf8.empty()) {
+        constexpr size_t kMaxNotesBytes = 24 * 1024;
+        if (bodyUtf8.size() > kMaxNotesBytes) {
+            size_t cut = kMaxNotesBytes;
+            while (cut > 0 && (static_cast<unsigned char>(bodyUtf8[cut]) & 0xC0) == 0x80) --cut; // UTF-8 boundary
+            bodyUtf8.resize(cut);
+            bodyUtf8 += "\n...";
+        }
+        st.releaseNotes = Utf8ToWide(bodyUtf8);
+    }
 
     size_t assetsPos = res.bodyUtf8.find("\"assets\"");
     if (assetsPos != std::string::npos) {
@@ -623,6 +690,11 @@ void AppUpdater::SetNotifyCallback(std::function<void()> cb) {
 UpdateStatus AppUpdater::GetStatus() const {
     SrwLockGuard lk(state_->lock);
     return state_->status;
+}
+
+void AppUpdater::SetPreviewStatus(const UpdateStatus& st) {
+    SrwLockGuard lk(state_->lock);
+    state_->status = st;
 }
 
 int AppUpdater::CompareVersions(std::wstring_view remoteTag, std::wstring_view currentVer) noexcept {

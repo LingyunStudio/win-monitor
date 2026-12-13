@@ -291,11 +291,14 @@ void MainWindow::CopySelectedRowInfo() {
         std::wstring roleStr = I18n::LocalizeRole(m.RoleLabel());
         std::wstring_view cmdLine = m.CommandLine().empty() ? m.FullPath() : m.CommandLine();
         info = std::wstring(I18n::Tr(I18n::S::CopyProcess)) + m.imageName + L" (PID " + std::to_wstring(m.pid) + L")" +
-               L"\r\n" + I18n::Tr(I18n::S::CopyRole) + roleStr +
-               L"\r\nCPU: " + FormatPercent(m.cpuPercent) +
-               L"\r\n" + I18n::Tr(I18n::S::CopyPrivWs) + FormatBytesMemory(m.privateWorkingSet) +
-               L"\r\n" + I18n::Tr(I18n::S::CopyPath) + std::wstring(m.FullPath()) +
-               L"\r\n" + I18n::Tr(I18n::S::CopyCmdLine) + std::wstring(cmdLine);
+               L"\r\n" + I18n::Tr(I18n::S::CopyRole) + roleStr;
+        if (m.isWebView && !m.hostAppName.empty()) {
+            info += L"\r\n" + std::wstring(I18n::Tr(I18n::S::CopyHostApp)) + m.hostAppName;
+        }
+        info += L"\r\nCPU: " + FormatPercent(m.cpuPercent) +
+                L"\r\n" + I18n::Tr(I18n::S::CopyPrivWs) + FormatBytesMemory(m.privateWorkingSet) +
+                L"\r\n" + I18n::Tr(I18n::S::CopyPath) + std::wstring(m.FullPath()) +
+                L"\r\n" + I18n::Tr(I18n::S::CopyCmdLine) + std::wstring(cmdLine);
     } else {
         return;
     }

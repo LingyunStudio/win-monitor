@@ -13,11 +13,12 @@ public:
     bool Create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFactory* dwriteFactory);
     void Destroy();
 
-    void Show();
+    void Show(bool explicitUserAction = true);
     void Hide();
     void Toggle();
     bool IsVisible() const noexcept;
     bool IsPhysicallyVisible() const noexcept { return hwnd_ && IsWindowVisible(hwnd_); }
+    bool IsFullscreenSuppressed() const noexcept { return fullscreenSuppressed_; }
 
     bool IsClickThrough() const noexcept { return clickThrough_; }
     void SetClickThrough(bool enable);
