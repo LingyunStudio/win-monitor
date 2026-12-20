@@ -71,15 +71,15 @@ bool MainWindow::CreateTextFormats() {
         }
     };
 
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    12.3f, fmtNav_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.5f, fmtCardTitle_);
-    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      20.0f, fmtCardValue_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    11.0f, fmtCardSub_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.8f, fmtColHeader_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.6f, fmtGroupName_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    13.0f, fmtNav_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.5f, fmtCardTitle_);
+    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      24.0f, fmtCardValue_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    11.5f, fmtCardSub_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.3f, fmtColHeader_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.2f, fmtGroupName_);
     makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    12.0f, fmtChildName_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.2f, fmtMetric_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    10.8f, fmtBadge_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.8f, fmtMetric_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.2f, fmtBadge_);
     return true;
 }
 
@@ -1093,7 +1093,7 @@ void MainWindow::DrawSparkline(
 
     const float w = rc.right - rc.left;
     const float h = rc.bottom - rc.top;
-    if (w < 8.0f || h < 6.0f || !d2dFactory_ || !rt_ || !brush_) return;
+    if (tickCounter_ == 0 || w < 8.0f || h < 6.0f || !d2dFactory_ || !rt_ || !brush_) return;
 
     float peak = maxScale;
     if (peak <= 0.0f) {
@@ -1123,13 +1123,17 @@ void MainWindow::DrawSparkline(
         return D2D1::Point2F(px, py);
     };
 
-    D2D1_POINT_2F p0 = samplePoint(0);
-    fillSink->BeginFigure(D2D1::Point2F(rc.left, rc.bottom), D2D1_FIGURE_BEGIN_FILLED);
+    // Unfilled slots in the ring buffer are not zero measurements.
+    const size_t first = N - std::min<size_t>(tickCounter_, N);
+    const auto p0 = samplePoint(first);
+    float highestY = p0.y;
+    fillSink->BeginFigure(D2D1::Point2F(p0.x, rc.bottom), D2D1_FIGURE_BEGIN_FILLED);
     fillSink->AddLine(p0);
     lineSink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
 
-    for (size_t i = 1; i < N; ++i) {
+    for (size_t i = first + 1; i < N; ++i) {
         D2D1_POINT_2F pt = samplePoint(i);
+        highestY = std::min(highestY, pt.y);
         fillSink->AddLine(pt);
         lineSink->AddLine(pt);
     }
@@ -1140,13 +1144,29 @@ void MainWindow::DrawSparkline(
     fillSink->Close();
     lineSink->Close();
 
-    D2D1_COLOR_F fillCol = color;
-    fillCol.a = fillAlpha;
-    brush_->SetColor(fillCol);
-    rt_->FillGeometry(fillPath.Get(), brush_.Get());
+    // Fade the area from the actual peak without changing the vertical scale.
+    const D2D1_GRADIENT_STOP stops[] = {
+        { 0, D2D1::ColorF(color.r, color.g, color.b, fillAlpha) },
+        { 1, D2D1::ColorF(color.r, color.g, color.b, 0.015f) }
+    };
+    ComPtr<ID2D1GradientStopCollection> colors;
+    ComPtr<ID2D1LinearGradientBrush> area;
+    if (highestY < rc.bottom - 1.0f &&
+        SUCCEEDED(rt_->CreateGradientStopCollection(stops, 2, colors.GetAddressOf())) &&
+        SUCCEEDED(rt_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
+            D2D1::Point2F(0, std::min(highestY, rc.bottom - 8)), D2D1::Point2F(0, rc.bottom)),
+            colors.Get(), area.GetAddressOf()))) {
+        rt_->FillGeometry(fillPath.Get(), area.Get());
+    }
 
+    const auto last = samplePoint(N - 1);
+    auto halo = color;
+    halo.a = 0.16f;
+    brush_->SetColor(halo);
+    rt_->FillEllipse(D2D1::Ellipse(last, 5, 5), brush_.Get());
     brush_->SetColor(color);
-    rt_->DrawGeometry(linePath.Get(), brush_.Get(), 1.5f, roundStroke_.Get());
+    rt_->DrawGeometry(linePath.Get(), brush_.Get(), 1.75f, roundStroke_.Get());
+    rt_->FillEllipse(D2D1::Ellipse(last, 2.6f, 2.6f), brush_.Get());
 }
 
 float MainWindow::DrawDualSparkline(
@@ -1156,12 +1176,12 @@ float MainWindow::DrawDualSparkline(
     size_t headIdx,
     const D2D1_COLOR_F& colA,
     const D2D1_COLOR_F& colB) {
-    float peak = 0.5f;
+    float peak = 0.0f;
     for (float v : histA) if (v > peak) peak = v;
     for (float v : histB) if (v > peak) peak = v;
-    peak *= 1.18f;
-    DrawSparkline(rc, histA, headIdx, peak, colA, 0.18f);
-    DrawSparkline(rc, histB, headIdx, peak, colB, 0.12f);
+    const float scale = std::max(0.5f, peak) * 1.18f;
+    DrawSparkline(rc, histA, headIdx, scale, colA, 0.18f);
+    DrawSparkline(rc, histB, headIdx, scale, colB, 0.12f);
     return peak;
 }
 
@@ -1175,8 +1195,8 @@ void MainWindow::DrawAllToCurrentTarget() {
     const float navY      = 6.0f;
     const float navH      = 44.0f;
     const float topCardY  = navY + navH + 6.0f;
-    const float topCardH  = 80.0f;
-    const float statusH   = 32.0f;
+    const float topCardH  = H < 600.0f ? 84.0f : 96.0f;
+    const float statusH   = 36.0f;
     const float contentY0 = topCardY + topCardH + 10.0f;
     const float contentY1 = std::max(contentY0 + 60.0f, H - statusH);
 

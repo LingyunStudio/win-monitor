@@ -6,13 +6,13 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
 
-基於 **C++20 + Win32 + Direct2D / DirectWrite** 打造的輕量級高效能 Windows 系統資源監視器。零第三方框架相依，預設採用通透清爽的 **Porcelain 淺色介面 + 曜石黑克制互動配色**，主畫面穩態私用工作集記憶體約 **15 MB**，關閉至系統匣背景常駐僅 **< 1 MB**，開啟懸浮窗記憶體佔用約 **6 MB**。
+基於 **C++20 + Win32 + Direct2D / DirectWrite** 打造的輕量級高效能 Windows 系統資源監視器。零第三方框架相依，預設採用通透清爽的 **瓷白底色與深藍強調色**，主畫面穩態私用工作集記憶體約 **15 MB**，關閉至系統匣背景常駐僅 **< 1 MB**，開啟懸浮窗記憶體佔用約 **6 MB**。
 
 ![WinMonitor 主畫面與 3 種桌面懸浮窗樣式](images/winmonitor-showcase.png)
 
 ## 快速下載與使用
 
-- 前往 **[GitHub Releases 最新版本](https://github.com/LingyunStudio/win-monitor/releases/latest)** 下載單一執行檔 `WinMonitor.exe`（約 685 KB）。
+- 前往 **[GitHub Releases 最新版本](https://github.com/LingyunStudio/win-monitor/releases/latest)** 下載單一執行檔 `WinMonitor.exe`（約 885 KiB）。
 - **純綠色免安裝**：靜態連結執行階段，無需安裝 VC++ 或 .NET，任意 64 位元 Windows 10（1703+）/ Windows 11 電腦雙擊即可執行。
 - **內建線上自動更新 + Release Notes**：自動透過系統代理（無代理時直連）檢查 GitHub Releases，支援目前版本與新版本對比、直接檢視更新日誌（Release Notes）與一鍵下載替換重啟，設定頁亦內建倉庫 Releases 網址一鍵開啟與複製。
 
@@ -35,7 +35,7 @@
 - **原生體驗搜尋框**：支援逗號分隔多詞檢索（如 `chrome, gpu`），完整支援滑鼠點擊定位、拖曳選取、連按兩下選詞、`Ctrl+A/C/X/V` 與方向鍵選區編輯。
 
 ### 2. 自訂 4 項核心指標與多硬碟 / GPU 即時監控
-- **5 選 4 指標自由配置**：在 **設定 → 顯示與格式** 中可從 **處理器 CPU / 實體記憶體 / 硬碟吞吐 / 即時網速 / 顯示卡 GPU** 5 項指標任選 4 項展示，頂部 4 張 KPI 卡片與效能頁 2×2 大圖即時同步。
+- **5 選 4 指標自由配置**：在 **設定 → 顯示與格式** 中可從 **處理器 CPU / 實體記憶體 / 硬碟吞吐 / 即時網速 / 顯示卡 GPU** 5 項指標任選 4 項展示，頂部監控列與效能頁 2×2 大圖即時同步。
 - **多顆實體硬碟分碟監控**：無需系統管理員權限，自動偵測所有實體硬碟（`PhysicalDrive0..15`）及對應磁碟機代號與型號，效能頁即時顯示每顆硬碟的獨立讀寫速率與活動負載條。
 - **零額外常駐記憶體 GPU 與視訊記憶體監控**：啟動時短暫透過 DXGI 取得硬體顯示卡資訊後即刻卸載，穩態直接呼叫 `gdi32.dll` 內建 `D3DKMTQueryStatistics` 核心介面，即時取得與工作管理員同源的 GPU 使用率與全系統視訊記憶體用量。
 - **按需載入服務與啟動項目**：僅於切換至 **服務** / **啟動項目** 分頁時動態查詢，離開後立即釋放記憶體；支援服務啟停/重啟與啟動項目一鍵啟用/停用。
@@ -74,4 +74,4 @@
 build.bat
 ```
 
-編譯產物位於 `build\WinMonitor.exe`（單一執行檔約 685 KB，靜態連結 CRT，無需安裝 VC++ 執行階段，任意 64 位元 Win10/11 電腦直接執行）。
+編譯產物位於 `build\WinMonitor.exe`（單一執行檔約 885 KiB，靜態連結 CRT，無需安裝 VC++ 執行階段，任意 64 位元 Win10/11 電腦直接執行）。

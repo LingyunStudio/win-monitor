@@ -11,40 +11,42 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
     auto drawPanelFrame = [&](float x, float y, const wchar_t* title, const std::wstring& rightStat,
                               const D2D1_COLOR_F& col, D2D1_RECT_F& outChartRc, float bottomReserve) -> D2D1_RECT_F {
         D2D1_RECT_F rc = D2D1::RectF(x, y, x + cellW, y + cellH);
-        if (!theme_.isDark) {
-            brush_->SetColor(ColorHex(0x000000, 0.035f));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rc.left + 0.5f, rc.top + 1.5f, rc.right - 0.5f, rc.bottom + 1.2f), 8.0f, 8.0f), brush_.Get());
-        }
         brush_->SetColor(theme_.bgSurface);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), brush_.Get());
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 10, 10), brush_.Get());
+        brush_->SetColor(col);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rc.left + 14, rc.top + 14, rc.left + 17, rc.top + 26), 1.5f, 1.5f), brush_.Get());
 
+        const float statWidth = std::ceil(MeasureTextWidthDip(rightStat, fmtMetric_.Get(), cellW * 0.5f));
+        const float statLeft = rc.right - 16 - statWidth;
         if (fmtGroupName_) {
             fmtGroupName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtGroupName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(theme_.textPrimary);
             rt_->DrawTextW(title, static_cast<UINT32>(std::wcslen(title)), fmtGroupName_.Get(),
-                           D2D1::RectF(rc.left + 14.0f, rc.top + 8.0f, rc.right - 165.0f, rc.top + 32.0f), brush_.Get());
+                           D2D1::RectF(rc.left + 24.0f, rc.top + 8.0f, statLeft - 8, rc.top + 32.0f), brush_.Get());
         }
         if (fmtMetric_) {
             fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
             fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(col);
             rt_->DrawTextW(rightStat.c_str(), static_cast<UINT32>(rightStat.size()), fmtMetric_.Get(),
-                           D2D1::RectF(rc.right - 195.0f, rc.top + 8.0f, rc.right - 14.0f, rc.top + 32.0f), brush_.Get());
+                           D2D1::RectF(statLeft, rc.top + 8.0f, rc.right - 14.0f, rc.top + 32.0f), brush_.Get());
         }
 
         outChartRc = D2D1::RectF(rc.left + 14.0f, rc.top + 36.0f, rc.right - 14.0f, rc.bottom - bottomReserve);
-        brush_->SetColor(theme_.isDark ? theme_.bgInput : theme_.bgElevated);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(outChartRc, 5.0f, 5.0f), brush_.Get());
-
+        brush_->SetColor(theme_.bgRowAlt);
+        rt_->FillRectangle(outChartRc, brush_.Get());
         brush_->SetColor(theme_.borderSubtle);
         for (int g = 1; g <= 3; ++g) {
             float gy = outChartRc.top + (outChartRc.bottom - outChartRc.top) * (static_cast<float>(g) * 0.25f);
-            rt_->DrawLine(D2D1::Point2F(outChartRc.left + 2.0f, gy), D2D1::Point2F(outChartRc.right - 2.0f, gy), brush_.Get(), 1.0f);
+            rt_->DrawLine(D2D1::Point2F(outChartRc.left, gy), D2D1::Point2F(outChartRc.right, gy), brush_.Get());
         }
-
-        brush_->SetColor(theme_.borderSubtle);
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), brush_.Get(), 1.0f);
+        for (int g = 1; g < 6; ++g) {
+            float gx = outChartRc.left + (outChartRc.right - outChartRc.left) * (static_cast<float>(g) / 6);
+            rt_->DrawLine(D2D1::Point2F(gx, outChartRc.top), D2D1::Point2F(gx, outChartRc.bottom), brush_.Get());
+        }
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(rc, 10, 10), brush_.Get());
         return rc;
     };
 
@@ -55,8 +57,6 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
                                             FormatPercent(sysSnap_.totalCpuPercent, settings_.showDecimals),
                                             theme_.chartBlue, rcChart, 62.0f);
             DrawSparkline(rcChart, histCpu_, histHead_, 100.0f, theme_.chartBlue, 0.20f);
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcChart, 6.0f, 6.0f), brush_.Get(), 1.0f);
 
             if (!sysSnap_.perCoreCpuPercent.empty()) {
                 size_t cores = sysSnap_.perCoreCpuPercent.size();
@@ -116,8 +116,6 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
                                             FormatBytesMemory(sysSnap_.memUsedBytes) + L" / " + FormatBytesMemory(sysSnap_.memTotalBytes),
                                             theme_.purple, rcChart, 62.0f);
             DrawSparkline(rcChart, histMem_, histHead_, 100.0f, theme_.purple, 0.20f);
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcChart, 6.0f, 6.0f), brush_.Get(), 1.0f);
 
             if (sysSnap_.memTotalBytes > 0) {
                 const wchar_t* lblUsed = I18n::Tr(I18n::S::PerfLegendUsed);
@@ -206,8 +204,6 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
                 rt_->DrawTextW(peakBuf, static_cast<UINT32>(std::wcslen(peakBuf)), fmtBadge_.Get(),
                                D2D1::RectF(rcChart.left + 6.0f, rcChart.top + 3.0f, rcChart.right - 6.0f, rcChart.top + 18.0f), brush_.Get());
             }
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcChart, 6.0f, 6.0f), brush_.Get(), 1.0f);
 
             // Multi-drive live breakdown cards (up to 4 physical drives)
             if (shownDrives > 0) {
@@ -324,8 +320,6 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
                 rt_->DrawTextW(peakBuf, static_cast<UINT32>(std::wcslen(peakBuf)), fmtBadge_.Get(),
                                D2D1::RectF(rcChart.left + 6.0f, rcChart.top + 3.0f, rcChart.right - 6.0f, rcChart.top + 18.0f), brush_.Get());
             }
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcChart, 6.0f, 6.0f), brush_.Get(), 1.0f);
 
             if (fmtCardSub_) {
                 float fy0 = rc.bottom - 28.0f;
@@ -370,8 +364,6 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
             D2D1_RECT_F rc = drawPanelFrame(px, py, I18n::Tr(I18n::S::PerfGpuTitle),
                                             gpuStat, theme_.cyan, rcChart, 62.0f);
             DrawSparkline(rcChart, histGpu_, histHead_, 100.0f, theme_.cyan, 0.20f);
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcChart, 6.0f, 6.0f), brush_.Get(), 1.0f);
 
             float barL = rc.left + 14.0f;
             float barR = rc.right - 14.0f;

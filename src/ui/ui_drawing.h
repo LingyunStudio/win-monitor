@@ -299,6 +299,52 @@ inline void DrawIconArrowVertical(
     }
 }
 
+// 16 DIP outlines used alongside hardware labels.
+inline void DrawMetricIcon(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1StrokeStyle* stroke,
+                           MetricKind kind, float x, float y, const D2D1_COLOR_F& color) {
+    brush->SetColor(color);
+    auto line = [&](float x0, float y0, float x1, float y1) {
+        rt->DrawLine(D2D1::Point2F(x + x0, y + y0), D2D1::Point2F(x + x1, y + y1), brush, 1.4f, stroke);
+    };
+    auto box = [&](float w, float h) {
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x - w, y - h, x + w, y + h), 1.5f, 1.5f), brush, 1.4f);
+    };
+    switch (kind) {
+    case MetricKind::Cpu:
+        box(5, 5);
+        box(2, 2);
+        for (float d : { -2.5f, 2.5f }) {
+            line(d, -7, d, -5);
+            line(d, 5, d, 7);
+            line(-7, d, -5, d);
+            line(5, d, 7, d);
+        }
+        break;
+    case MetricKind::Memory:
+        box(7, 4);
+        for (float d : { -4.0f, 0.0f, 4.0f }) {
+            line(d, -1.5f, d, 1);
+            line(d, 4, d, 5.5f);
+        }
+        break;
+    case MetricKind::Disk:
+        box(6, 5.5f);
+        line(-6, 0, 6, 0);
+        line(2, 2.75f, 3.5f, 2.75f);
+        break;
+    case MetricKind::Network:
+        DrawIconArrowVertical(rt, brush, stroke, x - 3.5f, y, 5.5f, true, color);
+        DrawIconArrowVertical(rt, brush, stroke, x + 3.5f, y, 5.5f, false, color);
+        break;
+    case MetricKind::Gpu:
+        box(7, 4.5f);
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x - 2.5f, y), 2.1f, 2.1f), brush, 1.3f);
+        line(3, -1.5f, 3, 1.5f);
+        line(-4, 6.5f, 2, 6.5f);
+        break;
+    }
+}
+
 // Native Win11 Fluent Toggle Switch (crisp compact pill, understated outline when off)
 inline void DrawToggleSwitch(
     ID2D1RenderTarget* rt,

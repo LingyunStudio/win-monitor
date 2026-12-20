@@ -507,6 +507,7 @@ enum class S : uint16_t {
     TipOvRecordStop,
     OvMenuRecordStart,
     OvMenuRecordStop,
+    SearchCompact,
 
     Count
 };

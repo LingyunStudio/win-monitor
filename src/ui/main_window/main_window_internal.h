@@ -9,6 +9,10 @@
 
 namespace MwInternal {
 
+inline D2D1_COLOR_F AccentContrastFg(const D2D1_COLOR_F& bg) noexcept {
+    float lum = 0.299f * bg.r + 0.587f * bg.g + 0.114f * bg.b;
+    return (lum > 0.58f) ? ColorHex(0x111317) : ColorHex(0xFFFFFF);
+}
 
 constexpr wchar_t kMainClassName[] = L"WinMonitor_MainWnd";
 constexpr UINT_PTR kTimerRefresh    = 1;

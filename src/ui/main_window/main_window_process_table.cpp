@@ -4,7 +4,7 @@ using namespace MwInternal;
 
 void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) {
     const float padX = 16.0f;
-    const float hdrH = 34.0f;
+    const float hdrH = settings_.compactTableRows ? 34.0f : 38.0f;
     const float scrollW = 8.0f;
 
     D2D1_RECT_F rcContainer = D2D1::RectF(padX, tableTop, W - padX, tableBottom);
@@ -27,17 +27,23 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
     ClampScrollOffset();
     DrawTableCardShell(rcContainer, hdrH, true);
 
+    const auto sortColor = sortCol_ == SortColumn::Cpu ? theme_.chartBlue :
+                           sortCol_ == SortColumn::Memory ? theme_.purple :
+                           sortCol_ == SortColumn::DiskIo ? theme_.green : theme_.accent;
+
     auto drawColHdr = [&](int hdrIdx, float x0, float x1, const wchar_t* title, SortColumn col, bool sortable, DWRITE_TEXT_ALIGNMENT align) {
         if (!fmtColHeader_) return;
         bool isSorted = sortable && (sortCol_ == col);
         bool isHov = sortable && (hoveredColHdr_ == hdrIdx);
-        if (isHov) {
-            brush_->SetColor(theme_.isDark ? ColorHex(0xFFFFFF, 0.045f) : ColorHex(0x000000, 0.035f));
+        if (isSorted || isHov) {
+            auto tint = isSorted ? sortColor : theme_.textSecondary;
+            tint.a = (theme_.isDark ? 0.13f : 0.075f) + (isHov ? 0.04f : 0.0f);
+            brush_->SetColor(tint);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0 + 2.0f, tableTop + 4.0f, x1 - 2.0f, tableTop + hdrH - 4.0f), 4.5f, 4.5f), brush_.Get());
         }
         fmtColHeader_->SetTextAlignment(align);
         fmtColHeader_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        brush_->SetColor(isSorted ? theme_.accent : (isHov ? theme_.textPrimary : theme_.textSecondary));
+        brush_->SetColor(isSorted ? sortColor : (isHov ? theme_.textPrimary : theme_.textSecondary));
 
         float textLeft = x0 + 6.0f;
         float textRight = x1 - (isSorted && align == DWRITE_TEXT_ALIGNMENT_TRAILING ? 18.0f : 8.0f);
@@ -51,51 +57,36 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
                 arrowX = std::min(textRight - 6.0f, textLeft + tw + 9.0f);
             }
             UiDraw::DrawIconArrowVertical(rt_, brush_.Get(), roundStroke_.Get(),
-                                          arrowX, tableTop + hdrH * 0.5f, 4.0f, sortDesc_, theme_.accent);
+                                          arrowX, tableTop + hdrH * 0.5f, 4.0f, sortDesc_, sortColor);
         }
     };
 
     drawColHdr(-1, cols_.watchLeft, cols_.watchRight, I18n::Tr(I18n::S::ColPin), SortColumn::Name, false, DWRITE_TEXT_ALIGNMENT_CENTER);
 
     float inlineRight = cols_.nameRight - 6.0f;
-    // Inline [展开全部 / 折叠全部] button (only in grouped mode)
+    auto headerButton = [&](D2D1_RECT_F& rc, int id, const wchar_t* label, bool active) {
+        const bool highlighted = active || hoveredBtnId_ == id;
+        const float width = std::ceil(MeasureTextWidthDip(label, fmtBadge_.Get(), 110)) + 16;
+        rc = D2D1::RectF(inlineRight - width, tableTop + 6, inlineRight, tableTop + hdrH - 6);
+        inlineRight = rc.left - 5;
+        brush_->SetColor(highlighted ? theme_.accentSoft : theme_.bgSurface);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 5, 5), brush_.Get());
+        brush_->SetColor(highlighted ? theme_.accentBorder : theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(rc, 5, 5), brush_.Get());
+        if (fmtBadge_) {
+            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(highlighted ? theme_.accent : theme_.textSecondary);
+            rt_->DrawTextW(label, static_cast<UINT32>(std::wcslen(label)), fmtBadge_.Get(), rc, brush_.Get());
+        }
+    };
     if (!settings_.flatProcessView) {
-        const wchar_t* expLabel = I18n::Tr(allExpanded_ ? I18n::S::PillCollapseAll : I18n::S::PillExpandAll);
-        float expW = (I18n::ActiveLangIndex() == 3) ? 72.0f : 60.0f;
-        rcBtnExpandAll_ = D2D1::RectF(inlineRight - expW, tableTop + 6.0f, inlineRight, tableTop + hdrH - 6.0f);
-        inlineRight = rcBtnExpandAll_.left - 4.0f;
-        if (hoveredBtnId_ == 5) {
-            brush_->SetColor(theme_.bgRowHover);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnExpandAll_, 5.0f, 5.0f), brush_.Get());
-        }
-        if (fmtBadge_) {
-            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(hoveredBtnId_ == 5 ? theme_.accent : theme_.textMuted);
-            rt_->DrawTextW(expLabel, static_cast<UINT32>(std::wcslen(expLabel)), fmtBadge_.Get(), rcBtnExpandAll_, brush_.Get());
-        }
+        headerButton(rcBtnExpandAll_, 5, I18n::Tr(allExpanded_ ? I18n::S::PillCollapseAll : I18n::S::PillExpandAll), false);
     } else {
-        rcBtnExpandAll_ = D2D1::RectF(0, 0, 0, 0);
+        rcBtnExpandAll_ = {};
     }
-
-    // Inline [分组 / 平铺] Task Manager view mode pill
-    const wchar_t* vmLabel = I18n::Tr(settings_.flatProcessView ? I18n::S::PillFlatView : I18n::S::PillGroupView);
-    float vmW = 58.0f;
-    rcBtnViewMode_ = D2D1::RectF(inlineRight - vmW, tableTop + 6.0f, inlineRight, tableTop + hdrH - 6.0f);
-    inlineRight = rcBtnViewMode_.left - 4.0f;
-    {
-        bool active = settings_.flatProcessView;
-        if (active || hoveredBtnId_ == 13) {
-            brush_->SetColor(active ? theme_.accentSoft : theme_.bgRowHover);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnViewMode_, 5.0f, 5.0f), brush_.Get());
-        }
-        if (fmtBadge_) {
-            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(active || hoveredBtnId_ == 13 ? theme_.accent : theme_.textMuted);
-            rt_->DrawTextW(vmLabel, static_cast<UINT32>(std::wcslen(vmLabel)), fmtBadge_.Get(), rcBtnViewMode_, brush_.Get());
-        }
-    }
+    headerButton(rcBtnViewMode_, 13, I18n::Tr(settings_.flatProcessView ? I18n::S::PillFlatView : I18n::S::PillGroupView),
+                 settings_.flatProcessView);
 
     drawColHdr(0, cols_.nameLeft, inlineRight,
                I18n::Tr(settings_.flatProcessView ? I18n::S::ColProcRole : I18n::S::ColGroupRole),
@@ -179,6 +170,26 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
     }
 
     const auto& groups = grouper_.GetFullGroups();
+    // Compare the selected resource against the largest filtered group (or process in flat view).
+    // In ascending order the last row may be a child of the largest group.
+    const bool showBars = sortCol_ == SortColumn::Memory || sortCol_ == SortColumn::Cpu || sortCol_ == SortColumn::DiskIo;
+    const float barLeft = (sortCol_ == SortColumn::Memory ? cols_.memLeft :
+                           sortCol_ == SortColumn::Cpu ? cols_.cpuLeft : cols_.diskLeft) + 4;
+    const float barRight = (sortCol_ == SortColumn::Memory ? cols_.memRight :
+                            sortCol_ == SortColumn::Cpu ? cols_.cpuRight : cols_.diskRight) - 4;
+    auto resourceValue = [&](const FlatTableRow& row, bool group) -> double {
+        const auto& g = groups[row.groupIndex];
+        const auto* m = !group && row.memberIndex < g.members.size() ? &g.members[row.memberIndex] : nullptr;
+        if (sortCol_ == SortColumn::Memory) return static_cast<double>(m ? m->privateWorkingSet : g.totalPrivateWorkingSet);
+        if (sortCol_ == SortColumn::Cpu) return m ? m->cpuPercent : g.totalCpuPercent;
+        return m ? m->ioBytesPerSec : g.totalIoBytesPerSec;
+    };
+    double maxValue = 0;
+    if (showBars && !flatRows_.empty()) {
+        const auto& largest = sortDesc_ ? flatRows_.front() : flatRows_.back();
+        if (largest.groupIndex < groups.size()) maxValue = resourceValue(largest, !largest.isFlatDetail);
+    }
+
     const float gH = GroupRowH();
     const float cH = ChildRowH();
     float curY = rcTableBody_.top - scrollY_;
@@ -221,6 +232,19 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
         const D2D1_COLOR_F rowBgCol = isSel ? theme_.bgRowSelected
             : (isHov ? theme_.bgRowHover
             : ((!row.isGroupHeader && !row.isFlatDetail) ? theme_.bgRowAlt : theme_.bgSurface));
+
+        if (maxValue > 0) {
+            const float ratio = static_cast<float>(std::clamp(resourceValue(row, row.isGroupHeader) / maxValue, 0.0, 1.0));
+            const float width = (barRight - barLeft) * ratio;
+            if (width >= 1) {
+                auto fill = sortColor;
+                fill.a = theme_.isDark ? 0.19f : 0.12f;
+                brush_->SetColor(fill);
+                const float radius = std::min(width * 0.5f, 4.0f);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
+                    barLeft, midY - 10, barLeft + width, midY + 10), radius, radius), brush_.Get());
+            }
+        }
 
         if (row.isGroupHeader) {
             // 1. Sleek Vector Pushpin ("钉选") Toggle
@@ -319,7 +343,7 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
             }
 
             // 5. Restrained Heat Tint (only for genuinely elevated CPU >= 15%, clean Task Manager style)
-            if (grp.totalCpuPercent >= 15.0) {
+            if (grp.totalCpuPercent >= 15.0 && sortCol_ != SortColumn::Cpu) {
                 D2D1_RECT_F rcHeat = D2D1::RectF(cols_.cpuLeft + 8.0f, curY + 5.0f, cols_.cpuRight - 4.0f, nextY - 5.0f);
                 brush_->SetColor(grp.totalCpuPercent >= 45.0 ? theme_.redSoft : theme_.amberSoft);
                 rt_->FillRoundedRectangle(D2D1::RoundedRect(rcHeat, 4.0f, 4.0f), brush_.Get());

@@ -548,6 +548,7 @@ const wchar_t* Tr(S id) noexcept {
           L"停止錄製並產生圖表",
           L"Stop Recording & Generate Charts",
           L"記録を停止して図表を生成" },
+        { L"搜索", L"搜尋", L"Search", L"検索" },
     };
 
     static_assert(kTable[static_cast<size_t>(S::Count) - 1][0] != nullptr, "I18n table size mismatch");

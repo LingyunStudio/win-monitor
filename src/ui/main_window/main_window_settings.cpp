@@ -2,11 +2,6 @@
 
 using namespace MwInternal;
 
-static D2D1_COLOR_F AccentContrastFg(const D2D1_COLOR_F& bg) noexcept {
-    float lum = 0.299f * bg.r + 0.587f * bg.g + 0.114f * bg.b;
-    return (lum > 0.58f) ? ColorHex(0x111317) : ColorHex(0xFFFFFF);
-}
-
 static D2D1_RECT_F ClipHitToViewport(const D2D1_RECT_F& rc, const D2D1_RECT_F& clip) noexcept {
     return IntersectRectF(rc, clip);
 }
@@ -59,7 +54,7 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         bool hov    = (hoveredBtnId_ == 20 + i);
 
         if (active) {
-            brush_->SetColor(theme_.isDark ? ColorHex(0xFFFFFF, 0.07f) : ColorHex(0x000000, 0.055f));
+            brush_->SetColor(theme_.accentSoft);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 6.0f, 6.0f), brush_.Get());
             brush_->SetColor(theme_.accent);
             rt_->FillRoundedRectangle(
@@ -86,7 +81,7 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
         if (fmtNav_) {
             fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(active ? theme_.textPrimary : theme_.textSecondary);
+            brush_->SetColor(active ? theme_.accent : theme_.textSecondary);
             rt_->DrawTextW(catLabels[i], static_cast<UINT32>(std::wcslen(catLabels[i])), fmtNav_.Get(),
                            D2D1::RectF(rcItem.left + 35.0f, rcItem.top, rcItem.right - 8.0f, rcItem.bottom), brush_.Get());
         }
@@ -131,7 +126,7 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
     // ================= Right Content Canvas (Self-Measuring SettingsCards) =================
     const float canvasL  = railX1 + 32.0f;
     const float canvasR  = W - padX;
-    const float maxCardW = 760.0f;
+    const float maxCardW = 900.0f;
     const float xL       = canvasL;
     const float xR       = std::min(canvasR - 14.0f, xL + maxCardW);
 
@@ -416,30 +411,32 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
             brush_->SetColor(tp.bgWindow);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcMini, 5.5f, 5.5f), brush_.Get());
 
-            // Mini top nav bar
-            float mW = rcMini.right - rcMini.left;
-            brush_->SetColor(tp.bgInput);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcMini.left + 6.0f, rcMini.top + 6.0f, rcMini.left + 6.0f + mW * 0.34f, rcMini.top + 13.0f), 2.5f, 2.5f), brush_.Get());
-            brush_->SetColor(tp.accent);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcMini.right - 22.0f, rcMini.top + 6.0f, rcMini.right - 6.0f, rcMini.top + 13.0f), 2.5f, 2.5f), brush_.Get());
-
-            // Mini 2 metric cards
-            float mcY0 = rcMini.top + 17.0f;
-            float mcY1 = rcMini.top + 31.0f;
-            float mcW  = (mW - 16.0f) * 0.5f;
-            brush_->SetColor(tp.bgSurface);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcMini.left + 6.0f, mcY0, rcMini.left + 6.0f + mcW, mcY1), 3.0f, 3.0f), brush_.Get());
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcMini.left + 10.0f + mcW, mcY0, rcMini.right - 6.0f, mcY1), 3.0f, 3.0f), brush_.Get());
-            // Tiny metric bars inside mini cards
-            brush_->SetColor(tp.chartBlue);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcMini.left + 10.0f, mcY0 + 4.5f, rcMini.left + 10.0f + mcW * 0.48f, mcY0 + 8.5f), 1.5f, 1.5f), brush_.Get());
-            brush_->SetColor(tp.purple);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcMini.left + 14.0f + mcW, mcY0 + 4.5f, rcMini.left + 14.0f + mcW * 1.44f, mcY0 + 8.5f), 1.5f, 1.5f), brush_.Get());
+            const float mW = rcMini.right - rcMini.left;
+            const float mx = rcMini.left + 6;
+            const float my = rcMini.top;
+            auto miniBar = [&](float x, float y, float w, float h, D2D1_COLOR_F col) {
+                brush_->SetColor(col);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(
+                    D2D1::RectF(mx + x, my + y, mx + x + w, my + y + h), 2, 2), brush_.Get());
+            };
+            miniBar(0, 5, mW * 0.12f, 7, tp.accent);
+            miniBar(mW * 0.15f, 6, mW * 0.25f, 5, tp.borderStrong);
+            miniBar(mW * 0.48f, 5, mW * 0.52f - 12, 7, tp.bgSurface);
+            miniBar(0, 16, mW - 12, 15, tp.bgSurface);
+            const D2D1_COLOR_F series[] = { tp.chartBlue, tp.purple, tp.green, tp.amber };
+            const float step = (mW - 12) / 4;
+            for (int k = 0; k < 4; ++k) {
+                const float dx = step * static_cast<float>(k) + 5;
+                miniBar(dx, 20, step * 0.48f, 3, series[k]);
+                miniBar(dx, 25, step * 0.67f, 2, tp.borderStrong);
+            }
 
             // Mini process list surface
             D2D1_RECT_F rcList = D2D1::RectF(rcMini.left + 6.0f, rcMini.top + 35.0f, rcMini.right - 6.0f, rcMini.bottom - 5.0f);
             brush_->SetColor(tp.bgSurface);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcList, 3.0f, 3.0f), brush_.Get());
+            miniBar(mW * 0.58f, 39, mW * 0.24f, 4, tp.purpleSoft);
+            miniBar(mW * 0.58f, 45, mW * 0.13f, 4, tp.purpleSoft);
             brush_->SetColor(tp.textPrimary);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcList.left + 5.0f, rcList.top + 4.5f, rcList.left + mW * 0.32f, rcList.top + 7.5f), 1.2f, 1.2f), brush_.Get());
             brush_->SetColor(tp.textMuted);
@@ -506,16 +503,8 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
                                D2D1::RectF(xL + 16.0f, rowTop + 28.0f, swatchesL - 10.0f, rowTop + rAccent - 6.0f), brush_.Get());
             }
 
-            const uint32_t swatchHex[7] = {
-                theme_.isDark ? 0xD4D8DFu : 0x262A31u, // Auto
-                theme_.isDark ? 0x60A5FAu : 0x2563EBu, // Sapphire
-                theme_.isDark ? 0x34D399u : 0x059669u, // Emerald
-                theme_.isDark ? 0xA78BFAu : 0x7C3AEDu, // Violet
-                theme_.isDark ? 0xFBBF24u : 0xD97706u, // Amber
-                theme_.isDark ? 0xFB7185u : 0xE11D48u, // Rose
-                theme_.isDark ? 0x22D3EEu : 0x0891B2u  // Cyan
-            };
             for (int s = 0; s < 7; ++s) {
+                const auto color = ThemePalette::FromPreset(settings_.themePreset, static_cast<AccentColorPreset>(s)).accent;
                 float cx = swatchesL + swatchR + static_cast<float>(s) * swatchStep;
                 D2D1_RECT_F hitRc = D2D1::RectF(cx - 12.0f, midY - 12.0f, cx + 12.0f, midY + 12.0f);
                 const int hitIdx = pushHit(SET_ACCENT_PRESET, s, hitRc);
@@ -523,14 +512,14 @@ void MainWindow::RenderSettingsPage(float W, float topY, float bottomY) {
                 bool hov    = (hoveredSettingsHitIdx_ == hitIdx);
 
                 if (active || hov) {
-                    brush_->SetColor(active ? ColorHex(swatchHex[s], 0.90f) : theme_.borderStrong);
+                    brush_->SetColor(active ? color : theme_.borderStrong);
                     rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), swatchR + 3.0f, swatchR + 3.0f), brush_.Get(), active ? 1.6f : 1.1f);
                 }
-                brush_->SetColor(ColorHex(swatchHex[s], 1.0f));
+                brush_->SetColor(color);
                 rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), swatchR, swatchR), brush_.Get());
                 if (active) {
                     UiDraw::DrawIconCheck(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 4.2f,
-                                          AccentContrastFg(ColorHex(swatchHex[s], 1.0f)));
+                                          AccentContrastFg(color));
                 }
             }
 

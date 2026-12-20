@@ -77,8 +77,8 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     overlay_.SetTheme(theme_);
     overlay_.ApplySettings(settings_);
 
-    for (int s = 0; s < 48; ++s) {
-        RefreshTelemetry(s == 0 || s == 47);
+    for (size_t s = 0; s < histCpu_.size(); ++s) {
+        RefreshTelemetry(s == 0 || s + 1 == histCpu_.size());
         Sleep(20);
     }
 
@@ -116,8 +116,9 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
         selectedGroupKey_ = groups[flatRows_[0].groupIndex].groupKey;
     }
 
-    auto renderMainTo = [&](const std::wstring& fileName) {
-        SaveDcRenderToBmp(d2dFactory_.Get(), 1120, 730, outDir + L"\\" + fileName, [&](ID2D1DCRenderTarget* dcRt) {
+    auto renderMainTo = [&](const std::wstring& fileName, uint32_t w = 1120, uint32_t h = 730) {
+        if (activeFontLangIdx_ != I18n::ActiveLangIndex()) CreateTextFormats();
+        SaveDcRenderToBmp(d2dFactory_.Get(), w, h, outDir + L"\\" + fileName, [&](ID2D1DCRenderTarget* dcRt) {
             rt_ = dcRt;
             iconCache_.ClearRenderTargetBitmaps();
             brush_.Reset();
@@ -193,6 +194,8 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     settingsOpen_ = false;
     activeTab_ = MainTab::Processes;
     renderMainTo(L"main_midnight_procs.bmp");
+    activeTab_ = MainTab::Performance;
+    renderMainTo(L"main_midnight_perf.bmp");
 
     // Restore default Porcelain Light for remaining renders
     settings_.themePreset = AppThemePreset::PorcelainLight;
@@ -282,11 +285,17 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     settingsOpen_ = false;
     activeTab_ = MainTab::Processes;
     renderMainTo(L"main_en_procs.bmp");
+    renderMainTo(L"main_en_narrow.bmp", 864, 500);
 
     I18n::SetLanguage(AppLanguage::JaJP);
     settings_.language = AppLanguage::JaJP;
     activeTab_ = MainTab::Processes;
     renderMainTo(L"main_ja_procs.bmp");
+    renderMainTo(L"main_ja_narrow.bmp", 864, 500);
+
+    I18n::SetLanguage(AppLanguage::ZhTW);
+    settings_.language = AppLanguage::ZhTW;
+    renderMainTo(L"main_tw_narrow.bmp", 864, 500);
 
     I18n::SetLanguage(AppLanguage::ZhCN);
     settings_.language = AppLanguage::ZhCN;

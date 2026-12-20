@@ -6,13 +6,13 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
 
-A lightweight, high-performance native Windows system resource monitor built with **C++20 + Win32 + Direct2D / DirectWrite**. Zero third-party frameworks, calm **Porcelain Light + Obsidian Graphite** native aesthetics, ~**15 MB** active Private Working Set, **< 1 MB** when minimized to the system tray, and ~**6 MB** with the desktop overlay open.
+A lightweight, high-performance native Windows system resource monitor built with **C++20 + Win32 + Direct2D / DirectWrite**. Zero third-party frameworks, a **porcelain white interface with deep blue accents**, ~**15 MB** active Private Working Set, **< 1 MB** when minimized to the system tray, and ~**6 MB** with the desktop overlay open.
 
 ![WinMonitor Main Window & 3 Desktop Overlay Layouts](images/winmonitor-showcase.png)
 
 ## Quick Download
 
-- Grab the latest standalone `WinMonitor.exe` (~685 KB) from **[GitHub Releases](https://github.com/LingyunStudio/win-monitor/releases/latest)**.
+- Grab the latest standalone `WinMonitor.exe` (~885 KiB) from **[GitHub Releases](https://github.com/LingyunStudio/win-monitor/releases/latest)**.
 - **Zero-Dependency Portable Binary**: Statically linked CRT — no installer, no VC++ Redistributable, and no .NET required. Double-click to run on any 64-bit Windows 10 (1703+) or Windows 11 PC.
 - **Built-in Online Auto-Updater & Release Notes**: Automatically checks GitHub Releases (system proxy first, direct fallback), displays side-by-side `Current → New` version comparison and formatted Release Notes right inside Settings, and updates in-place with one click.
 
@@ -35,7 +35,7 @@ A lightweight, high-performance native Windows system resource monitor built wit
 - **Native-Feel Search Box**: Comma-separated multi-term filtering (e.g., `chrome, gpu`) with full mouse caret positioning, drag selection, double-click word selection, `Ctrl+A/C/X/V`, and arrow/Shift/Ctrl navigation.
 
 ### 2. Configurable 4-of-5 Metrics, Multi-Drive & GPU Telemetry
-- **Pick Any 4 of 5 Metrics**: In **Settings → Display & Format**, choose any 4 metrics from **CPU, Memory, Storage, Network, and GPU** to display across both the top 4 KPI cards and the 2×2 Performance view.
+- **Pick Any 4 of 5 Metrics**: In **Settings → Display & Format**, choose any 4 metrics from **CPU, Memory, Storage, Network, and GPU** to display across both the live metrics bar and the 2×2 Performance view.
 - **Multi-Drive Storage Telemetry**: Automatically enumerates all physical drives (`PhysicalDrive0..15`) without Administrator privileges, mapping logical drive letters and hardware models with per-drive read/write rates and live activity bars in the Performance view.
 - **Zero-Bloat GPU & System-Wide VRAM Monitoring**: Queries adapter metadata via transient DXGI enumeration (immediately unloaded to save RAM) and samples real-time GPU engine utilization and system-wide VRAM usage directly through `gdi32.dll` `D3DKMTQueryStatistics` (the same kernel interface used by Windows Task Manager).
 - **On-Demand Services & Startup Apps**: Lazily loaded only when viewing the **Services** or **Startup** tabs and freed immediately upon leaving; supports starting/stopping/restarting Windows services and toggling startup items.
@@ -98,7 +98,7 @@ A lightweight, high-performance native Windows system resource monitor built wit
     │   └── main_window/
     │       ├── main_window.h / _internal.h
     │       ├── main_window.cpp           # Lifecycle, Direct2D target, tray & telemetry loop
-    │       ├── main_window_views.cpp     # Nav toolbar, 4 configurable KPI cards & status bar
+    │       ├── main_window_views.cpp     # Nav toolbar, live metrics bar & status bar
     │       ├── main_window_process_table.cpp # Virtualized grouped tree / flat details table
     │       ├── main_window_tabs.cpp      # 2×2 Performance (multi-drive & GPU), Services & Startup
     │       ├── main_window_settings.cpp  # Native WinUI 3 settings page & 4-of-5 metric picker
@@ -120,4 +120,4 @@ Requirements: Windows 10 / 11 (x64), CMake 3.20+, MSVC (Visual Studio Build Tool
 build.bat
 ```
 
-Output binary: `build\WinMonitor.exe` (~685 KB standalone executable, statically linked CRT — zero VC++ Redistributable required, runs out of the box on any 64-bit Windows 10/11 PC).
+Output binary: `build\WinMonitor.exe` (~885 KiB standalone executable, statically linked CRT — zero VC++ Redistributable required, runs out of the box on any 64-bit Windows 10/11 PC).

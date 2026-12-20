@@ -6,13 +6,13 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
 
-基于 **C++20 + Win32 + Direct2D / DirectWrite** 打造的轻量级高性能 Windows 系统资源监视器。零第三方框架依赖，默认采用通透清爽的 **Porcelain 浅色界面 + 曜石黑克制交互配色**，主界面稳态私有工作集内存约 **15 MB**，关闭至托盘后台常驻仅 **< 1 MB**，打开悬浮窗内存占用约**6MB**。
+基于 **C++20 + Win32 + Direct2D / DirectWrite** 打造的轻量级高性能 Windows 系统资源监视器。零第三方框架依赖，默认采用通透清爽的 **瓷白底色与深蓝强调色**，主界面稳态私有工作集内存约 **15 MB**，关闭至托盘后台常驻仅 **< 1 MB**，打开悬浮窗内存占用约**6MB**。
 
 ![WinMonitor 主界面与 3 种桌面悬浮窗样式](docs/images/winmonitor-showcase.png)
 
 ## 快速下载与使用
 
-- 前往 **[GitHub Releases 最新版本](https://github.com/LingyunStudio/win-monitor/releases/latest)** 下载 `WinMonitor.exe`（单文件约 685 KB）。
+- 前往 **[GitHub Releases 最新版本](https://github.com/LingyunStudio/win-monitor/releases/latest)** 下载 `WinMonitor.exe`（单文件约 885 KiB）。
 - **真正纯绿色免安装**：已静态链接运行时，无需安装 VC++ 运行库或 .NET，任意 64 位 Windows 10（1703+）/ Windows 11 电脑**双击即用**。
 - **内置在线自动更新 + Release Notes**：软件内自动检查 GitHub Releases（优先使用系统代理，无代理自动直连），支持当前版本与新版本对比、直接浏览更新日志（Release Notes）与一键下载替换重启，同时内置仓库 Releases 直达地址（支持一键打开与复制）。
 
@@ -35,7 +35,7 @@
 - **原生体验搜索框**：支持逗号分隔多关键词检索（如 `chrome, gpu`），完整支持鼠标点击定位、拖选、双击选词、`Ctrl+A/C/X/V` 与方向键选区编辑。
 
 ### 2. 可定制 4 项核心指标与多硬盘 / GPU 实时监控
-- **5 选 4 指标自由配置**：在 **设置 → 显示与格式** 中可从 **处理器 CPU / 物理内存 / 硬盘吞吐 / 实时网速 / 显卡 GPU** 5 项指标中自由选择 4 项展示，顶部 4 张 KPI 卡片与性能页 2×2 大图实时同步。
+- **5 选 4 指标自由配置**：在 **设置 → 显示与格式** 中可从 **处理器 CPU / 物理内存 / 硬盘吞吐 / 实时网速 / 显卡 GPU** 5 项指标中自由选择 4 项展示，顶部监控栏与性能页 2×2 大图实时同步。
 - **多块物理硬盘分盘监控**：无需管理员权限，自动识别本机全部物理硬盘（`PhysicalDrive0..15`）及对应盘符与型号，性能页实时呈现每块硬盘的独立读写速率与活动负载条。
 - **零额外驻留内存 GPU 与显存监控**：启动时瞬时通过 DXGI 获取硬件显卡信息后立即卸载 DLL，稳态直接调用 `gdi32.dll` 内置的 `D3DKMTQueryStatistics` 内核接口，实时获取与任务管理器同源的 GPU 利用率与全系统显存占用。
 - **按需加载服务与启动项**：切换到 **服务** / **启动项** 标签时才动态查询，离开后自动释放内存；支持服务启停/重启与开机启动项一键启用/禁用。
@@ -98,7 +98,7 @@
     │   └── main_window/
     │       ├── main_window.h / _internal.h
     │       ├── main_window.cpp           # 生命周期、D2D 管理、托盘与采样主循环
-    │       ├── main_window_views.cpp     # 导航栏、4 张可配置 KPI 卡片、状态栏
+    │       ├── main_window_views.cpp     # 导航栏、四项实时指标、状态栏
     │       ├── main_window_process_table.cpp # 虚拟化进程树 / 平铺详情表格
     │       ├── main_window_tabs.cpp      # 性能 2×2 视图（多硬盘/GPU）、服务、启动项
     │       ├── main_window_settings.cpp  # 原生 WinUI 3 设置页与 5 选 4 指标配置
@@ -120,4 +120,4 @@
 build.bat
 ```
 
-编译产物位于 `build\WinMonitor.exe`（单文件约 685 KB，静态链接 CRT，无需安装 VC++ 运行库，任意 64 位 Win10/11 电脑开箱即用）。
+编译产物位于 `build\WinMonitor.exe`（单文件约 885 KiB，静态链接 CRT，无需安装 VC++ 运行库，任意 64 位 Win10/11 电脑开箱即用）。

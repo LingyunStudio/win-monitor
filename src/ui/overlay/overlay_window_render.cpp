@@ -956,7 +956,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
         if (fmtCaption_ && titleRight > dotX + 24.0f) {
             fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            const wchar_t* title = L"WinMonitor";
+            const wchar_t* title = titleRight - dotX < 6.5f + fmtCaption_->GetFontSize() * 5.8f ? L"WM" : L"WinMonitor";
             DrawCrispText(rt, title, static_cast<UINT32>(std::wcslen(title)), fmtCaption_.Get(),
                           D2D1::RectF(dotX + 6.5f, 1.0f, titleRight, kHeaderHeightDip + 1.0f), oc.textMuted);
         }
@@ -978,7 +978,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
         const bool stackedTile = (tileW < 92.0f);
 
         int idx = 0;
-        auto drawBentoTile = [&](const wchar_t* label, const std::wstring& valStr, double pct,
+        auto drawBentoTile = [&](MetricKind kind, const wchar_t* label, const std::wstring& valStr, double pct,
                                  bool isHot, const D2D1_COLOR_F& accentCol) {
             float tx0 = padX + static_cast<float>(idx) * (tileW + tileGap);
             D2D1_RECT_F rcT = D2D1::RectF(tx0, curY, tx0 + tileW, curY + kGaugeRowH);
@@ -1011,18 +1011,25 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
                                   isHot ? oc.red : oc.textPrimary);
                 }
             } else {
+                const bool showIcon = tileW >= (I18n::ActiveLangIndex() == 0 ? 110.0f : 122.0f) &&
+                                      settings_.overlayFontScale <= 100 && settings_.memDisplayMode == MemDisplayMode::Percent;
+                const float labelX = tx0 + inPad + (showIcon ? 19.0f : 0.0f);
+                if (showIcon) {
+                    UiDraw::DrawMetricIcon(rt, brush_.Get(), roundStroke_.Get(), kind,
+                                           tx0 + inPad + 7, curY + kGaugeRowH * 0.5f - 3, isHot ? oc.red : accentCol);
+                }
                 if (fmtCaption_) {
                     fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                     fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                     DrawCrispText(rt, label, static_cast<UINT32>(std::wcslen(label)), fmtCaption_.Get(),
-                                  D2D1::RectF(tx0 + inPad, curY + 3.0f, tx0 + inPad + 36.0f, curY + kGaugeRowH - 9.0f), oc.textMuted);
+                                  D2D1::RectF(labelX, curY + 3.0f, labelX + 36.0f, curY + kGaugeRowH - 9.0f), oc.textSecondary);
                 }
                 IDWriteTextFormat* vf = (tileW < 114.0f && valStr.size() >= 6) ? fmtNetVal_.Get() : fmtBigVal_.Get();
                 if (vf) {
                     vf->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                     vf->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                     DrawCrispText(rt, valStr.c_str(), static_cast<UINT32>(valStr.size()), vf,
-                                  D2D1::RectF(tx0 + inPad + 24.0f, curY + 2.0f, tx0 + tileW - inPad, curY + kGaugeRowH - 8.0f),
+                                  D2D1::RectF(labelX + 24.0f, curY + 2.0f, tx0 + tileW - inPad, curY + kGaugeRowH - 8.0f),
                                   isHot ? oc.red : oc.textPrimary);
                 }
             }
@@ -1040,16 +1047,16 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
         };
 
         if (showCpu) {
-            drawBentoTile(L"CPU", FormatPercent(sys_.totalCpuPercent, settings_.showDecimals),
+            drawBentoTile(MetricKind::Cpu, L"CPU", FormatPercent(sys_.totalCpuPercent, settings_.showDecimals),
                           sys_.totalCpuPercent, sys_.totalCpuPercent >= 85.0, oc.accent);
         }
         if (showMem) {
-            drawBentoTile(I18n::Tr(I18n::S::OvMemShort),
+            drawBentoTile(MetricKind::Memory, I18n::Tr(I18n::S::OvMemShort),
                           FormatMemoryMetric(sys_.memUsagePercent, sys_.memUsedBytes, settings_.memDisplayMode, settings_.showDecimals),
                           sys_.memUsagePercent, sys_.memUsagePercent >= 88.0, oc.purple);
         }
         if (showGpu) {
-            drawBentoTile(L"GPU", sys_.gpuAvailable ? FormatPercent(sys_.gpuUsagePercent, settings_.showDecimals) : L"-",
+            drawBentoTile(MetricKind::Gpu, L"GPU", sys_.gpuAvailable ? FormatPercent(sys_.gpuUsagePercent, settings_.showDecimals) : L"-",
                           sys_.gpuAvailable ? sys_.gpuUsagePercent : 0.0, sys_.gpuUsagePercent >= 85.0, oc.cyan);
         }
 
@@ -1139,7 +1146,11 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
 
         if (fmtCaption_) {
             wchar_t secHdr[80];
-            if (static_cast<int>(items_.size()) > kMaxVisibleRows) {
+            if (compactPinned) {
+                UiDraw::DrawIconPin(rt, brush_.Get(), roundStroke_.Get(), padX + 9, y + kWatchHdrHeightDip * 0.5f,
+                                    1.05f, true, oc.textSecondary);
+                std::swprintf(secHdr, 80, L"%zu", items_.size());
+            } else if (static_cast<int>(items_.size()) > kMaxVisibleRows) {
                 wchar_t moreBuf[32], baseBuf[48];
                 std::swprintf(moreBuf, 32, I18n::Tr(I18n::S::OvScrollMoreFmt), static_cast<int>(items_.size()) - kMaxVisibleRows);
                 std::swprintf(baseBuf, 48, I18n::Tr(I18n::S::OvPinnedHdrFmt), items_.size());
@@ -1150,7 +1161,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
             fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             DrawCrispText(rt, secHdr, static_cast<UINT32>(std::wcslen(secHdr)), fmtCaption_.Get(),
-                          D2D1::RectF(padX + 3.0f, y, std::max(64.0f, W - rightPad - memW - cpuW - 6.0f), y + kWatchHdrHeightDip), oc.textMuted);
+                          D2D1::RectF(padX + (compactPinned ? 19.0f : 3.0f), y, std::max(64.0f, W - rightPad - memW - cpuW - 6.0f), y + kWatchHdrHeightDip), oc.textMuted);
 
             fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
             DrawCrispText(rt, L"CPU", 3, fmtCaption_.Get(),
@@ -1284,7 +1295,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
 
             if (fmtCaption_) {
                 wchar_t sumLabel[64];
-                std::swprintf(sumLabel, 64, I18n::Tr(I18n::S::OvPinnedSumFmt), sumProcs);
+                std::swprintf(sumLabel, 64, compactPinned ? L"Σ  %u" : I18n::Tr(I18n::S::OvPinnedSumFmt), sumProcs);
                 fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 DrawCrispText(rt, sumLabel, static_cast<UINT32>(std::wcslen(sumLabel)), fmtCaption_.Get(),
