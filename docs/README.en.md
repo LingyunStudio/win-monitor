@@ -5,6 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=2456bd)](https://github.com/LingyunStudio/win-monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
+[![MIT License](https://img.shields.io/badge/license-MIT-2456bd)](../LICENSE)
 
 A lightweight system monitor for Windows 10 and 11 x64. Compare CPU, memory and disk usage by app, pin apps to a desktop overlay, or record a session to see what spiked during a slowdown. The default report folder is `%USERPROFILE%\Documents\WinMonitor Reports`.
 
@@ -137,3 +138,9 @@ cmake --build build --config Release
 ```
 
 Output binary: `build\WinMonitor.exe` (~885 KiB standalone executable, statically linked CRT — zero VC++ Redistributable required, runs out of the box on any 64-bit Windows 10/11 PC).
+
+## License
+
+WinMonitor is licensed under the [MIT License](../LICENSE).
+
+Copyright (c) 2026 LingyunStudio

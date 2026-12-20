@@ -5,6 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=2456bd)](https://github.com/LingyunStudio/win-monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
+[![MIT License](https://img.shields.io/badge/license-MIT-2456bd)](LICENSE)
 
 WinMonitor 是一款适用于 Windows 10 / 11 x64 的轻量系统监视器。按应用查看 CPU、内存和磁盘占用，将常用应用钉选到桌面悬浮窗，或录制一段时间的资源变化，找出卡顿发生时的峰值。
 
@@ -137,3 +138,9 @@ cmake --build build --config Release
 ```
 
 编译产物位于 `build\WinMonitor.exe`（单文件约 885 KiB，静态链接 CRT，无需安装 VC++ 运行库，任意 64 位 Win10/11 电脑开箱即用）。
+
+## 许可证
+
+WinMonitor 采用 [MIT 许可证](LICENSE) 发布。
+
+Copyright (c) 2026 LingyunStudio

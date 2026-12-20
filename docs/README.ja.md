@@ -5,6 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=2456bd)](https://github.com/LingyunStudio/win-monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
+[![MIT License](https://img.shields.io/badge/license-MIT-2456bd)](../LICENSE)
 
 Windows 10 / 11 x64 向けの軽量システムモニターです。アプリごとの CPU、メモリ、ディスク使用量を比較し、よく使うアプリをデスクトップにピン留めできます。負荷の推移を記録して、動作が重くなった時点の状況も確認できます。
 
@@ -88,3 +89,9 @@ cmake --build build --config Release
 ```
 
 ビルド成果物：`build\WinMonitor.exe`（単一実行ファイル約 885 KiB、CRT 静的リンク済み・VC++ 再頒布可能パッケージ不要で 64 ビット Windows 10/11 ですぐに動作）。
+
+## ライセンス
+
+WinMonitor は [MIT ライセンス](../LICENSE) のもとで公開されています。
+
+Copyright (c) 2026 LingyunStudio

@@ -5,6 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=2456bd)](https://github.com/LingyunStudio/win-monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
+[![MIT License](https://img.shields.io/badge/license-MIT-2456bd)](../LICENSE)
 
 輕量的 Windows 10 / 11 x64 系統監視器。依應用程式查看 CPU、記憶體和磁碟用量，將常用程式釘選到桌面，或錄製一段時間的資源變化，找出系統變慢時的用量尖峰。
 
@@ -88,3 +89,9 @@ cmake --build build --config Release
 ```
 
 編譯產物位於 `build\WinMonitor.exe`（單一執行檔約 885 KiB，靜態連結 CRT，無需安裝 VC++ 執行階段，任意 64 位元 Win10/11 電腦直接執行）。
+
+## 授權條款
+
+WinMonitor 採用 [MIT 授權條款](../LICENSE) 發布。
+
+Copyright (c) 2026 LingyunStudio
