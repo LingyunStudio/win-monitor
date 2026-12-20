@@ -203,6 +203,12 @@ struct AppSettings {
     int32_t        mainWinH       = 0;
     uint8_t        defaultSortCol = 3; // SortColumn::Memory
     bool           defaultSortDesc = true;
+
+    // Resource Recorder Preferences
+    uint32_t       recordIntervalMs      = 1000; // 500, 1000, 2000, 5000
+    uint32_t       recordDurationSec     = 0;    // 0 = manual, or 60 / 300 / 900 / 1800 / 3600
+    bool           recordAutoExport      = true; // Auto-generate HTML & PNG report files when recording stops
+    bool           recordShowSysBaseline = false;
 };
 
 inline std::wstring GetSettingsIniPath(bool ensureDir = false) {
@@ -289,6 +295,17 @@ inline void LoadAppSettings(AppSettings& s) {
     s.defaultSortDesc       = getInt(L"Window", L"SortDesc", 1) != 0;
 
     {
+        int rInt = getInt(L"Recorder", L"IntervalMs", 1000);
+        s.recordIntervalMs = (rInt == 500 || rInt == 1000 || rInt == 2000 || rInt == 5000)
+            ? static_cast<uint32_t>(rInt) : 1000u;
+        int rDur = getInt(L"Recorder", L"DurationSec", 0);
+        s.recordDurationSec = (rDur == 0 || rDur == 60 || rDur == 300 || rDur == 900 || rDur == 1800 || rDur == 3600)
+            ? static_cast<uint32_t>(rDur) : 0u;
+        s.recordAutoExport      = getInt(L"Recorder", L"AutoExport", 1) != 0;
+        s.recordShowSysBaseline = getInt(L"Recorder", L"ShowSysBaseline", 0) != 0;
+    }
+
+    {
         std::array<MetricKind, 4> loaded{};
         bool seen[5]{};
         bool valid = true;
@@ -360,6 +377,11 @@ inline void SaveAppSettings(const AppSettings& s) {
     }
     setInt(L"Window", L"SortCol", static_cast<int>(s.defaultSortCol));
     setInt(L"Window", L"SortDesc", s.defaultSortDesc ? 1 : 0);
+
+    setInt(L"Recorder", L"IntervalMs", static_cast<int>(s.recordIntervalMs));
+    setInt(L"Recorder", L"DurationSec", static_cast<int>(s.recordDurationSec));
+    setInt(L"Recorder", L"AutoExport", s.recordAutoExport ? 1 : 0);
+    setInt(L"Recorder", L"ShowSysBaseline", s.recordShowSysBaseline ? 1 : 0);
 
     const wchar_t* slotKeys[4] = { L"Slot0", L"Slot1", L"Slot2", L"Slot3" };
     for (int i = 0; i < 4; ++i) {

@@ -299,6 +299,16 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
                 if (anySusp) pillX = drawPill(pillX, midY, I18n::Tr(I18n::S::BadgeSuspended), theme_.amber, theme_.amberSoft, nameMaxRight);
                 if (anyEco)  pillX = drawPill(pillX, midY, I18n::Tr(I18n::S::BadgeEco), theme_.green, theme_.greenSoft, nameMaxRight);
             }
+            if (recorder_.IsActive()) {
+                if (const auto* activeSess = recorder_.GetViewedSession()) {
+                    for (const auto& rtTarget : activeSess->targets) {
+                        if (rtTarget.groupKey == grp.groupKey) {
+                            pillX = drawPill(pillX, midY, I18n::Tr(I18n::S::RecBadgeRecording), theme_.red, theme_.redSoft, nameMaxRight);
+                            break;
+                        }
+                    }
+                }
+            }
 
             if (!grp.subtitle.empty() && fmtCardSub_ && pillX + 45.0f < nameMaxRight) {
                 fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);

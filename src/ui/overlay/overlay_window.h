@@ -26,8 +26,9 @@ public:
     void SetTheme(const ThemePalette& palette);
     void ApplySettings(const AppSettings& settings);
     void UpdateData(const SystemSnapshot& sys, const std::vector<WatchedAppItem>& watchedItems);
+    void SetRecordingState(bool isRecording, bool isPaused, const std::unordered_set<std::wstring>& recordedGroupKeys);
     void RenderToExternalTarget(ID2D1RenderTarget* externalRt);
-    void RenderPreviewAt(ID2D1RenderTarget* externalRt, float originX, float originY, float width, float height);
+    void RenderPreviewAt(ID2D1RenderTarget* externalRt, float originX, float originY, float width, float height, bool forceHoverBar = false);
 
     // Computes ideal DIP size for current settings & pinned item count
     void ComputeDesiredDipSize(float& outW, float& outH) const noexcept;
@@ -35,6 +36,7 @@ public:
 
     std::function<void()> onRequestShowMain;
     std::function<void()> onRequestOpenSettings;
+    std::function<void()> onRequestToggleRecord;
     std::function<void(const std::wstring& groupKey)> onRequestRemoveWatch;
     std::function<void(const AppSettings& updated)> onSettingsChangedByOverlay;
     std::function<void()> onStateChanged;
@@ -150,6 +152,11 @@ private:
     int resizeStartCursorX_ = 0;
     RECT resizeStartRect_{};
 
+    bool isRecording_ = false;
+    bool isRecordingPaused_ = false;
+    std::unordered_set<std::wstring> recordedGroupKeys_;
+
+    D2D1_RECT_F rcBtnRecord_{};
     D2D1_RECT_F rcBtnStyle_{};
     D2D1_RECT_F rcBtnSettings_{};
     D2D1_RECT_F rcBtnLock_{};

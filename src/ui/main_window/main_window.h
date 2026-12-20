@@ -4,6 +4,7 @@
 #include "core/updater.h"
 #include "telemetry/nt_queries.h"
 #include "telemetry/process_grouper.h"
+#include "telemetry/resource_recorder.h"
 #include "ui/icon_cache.h"
 #include "ui/overlay/overlay_window.h"
 #include "ui/main_window/release_notes_dialog.h"
@@ -13,7 +14,8 @@ enum class MainTab : uint8_t {
     Processes = 0,
     Performance = 1,
     Services = 2,
-    Startup = 3
+    Startup = 3,
+    Recorder = 4
 };
 
 enum class ServiceSortColumn : uint8_t {
@@ -49,6 +51,7 @@ private:
     void DiscardDeviceResources(bool trimWorkingSet = false);
     void ApplyWindowChromeAndTopmost();
     void ApplySettingsToAll(bool persist = true);
+    void SyncRefreshTimer();
     static void OptimizeProcessHeaps() noexcept;
 
     void RefreshTelemetry(bool forceFull = false);
@@ -76,6 +79,7 @@ private:
     void RenderPerformanceView(float W, float viewTop, float viewBottom);
     void RenderServicesView(float W, float viewTop, float viewBottom);
     void RenderStartupView(float W, float viewTop, float viewBottom);
+    void RenderRecorderView(float W, float viewTop, float viewBottom);
     void RenderStatusBar(float W, float barTop, float H);
     void RenderSettingsPage(float W, float topY, float bottomY);
     void DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, bool drawShadow = false);
@@ -83,6 +87,24 @@ private:
     void OpenSettingsPage(int category = -1, bool scrollToBottom = false);
     void CloseSettingsPage();
     void OpenReleaseNotesDialog();
+
+    // Resource Recorder & Auto-Chart Actions
+    bool HandleRecorderMouseDown(float mx, float my);
+    bool HandleRecorderMouseMove(float mx, float my);
+    bool HandleRecorderMouseWheel(int delta, float mx, float my);
+    void StartRecordingFlow();
+    void StopRecordingFlow(bool fromAutoComplete = false);
+    void AutoExportCompletedSession(RecordingSession& sess);
+    void ExportViewedSessionHtml(bool openAfter = true);
+    void ExportViewedSessionPng(bool promptSaveAs = true);
+    void ExportViewedSessionCsv();
+    void OpenReportsDirectory();
+    void ShowRecorderHistoryMenu(float dipX, float dipY);
+    void QuickRecordGroup(const std::wstring& groupKey, const std::wstring& displayName, const std::wstring& iconExePath);
+    void ToggleSelectedRowRecordTarget();
+    void ToggleRecordFromOverlay();
+    void SyncOverlayRecordingState();
+    void ShowTrayRecordingCompletedBalloon(const RecordingSession& sess);
 
     void DrawSparkline(
         const D2D1_RECT_F& rc,
@@ -191,6 +213,7 @@ private:
 
     NtTelemetryCollector collector_;
     ProcessGroupingEngine grouper_;
+    ResourceRecorder recorder_;
     OverlayWindow overlay_;
 
     std::vector<RawProcessSample> rawProcs_;
@@ -309,6 +332,7 @@ private:
     D2D1_RECT_F rcTabPerf_{};
     D2D1_RECT_F rcTabSvc_{};
     D2D1_RECT_F rcTabStartup_{};
+    D2D1_RECT_F rcTabRecorder_{};
     D2D1_RECT_F rcSearchBox_{};
     D2D1_RECT_F rcSearchClear_{};
     D2D1_RECT_F rcBtnOnlyWatched_{};
@@ -320,6 +344,7 @@ private:
     D2D1_RECT_F rcBtnExpandAll_{};
     D2D1_RECT_F rcBtnViewMode_{};
     D2D1_RECT_F rcBtnRunTask_{};
+    D2D1_RECT_F rcBtnRecordRow_{};
     D2D1_RECT_F rcBtnOpenLoc_{};
     D2D1_RECT_F rcBtnRestart_{};
     D2D1_RECT_F rcBtnKill_{};
@@ -343,6 +368,37 @@ private:
 
     AppUpdater updater_;
     ReleaseNotesDialog releaseNotesDlg_;
+
+    // Recorder Tab Interactive State & Hit Testing
+    struct RecorderHitItem {
+        int         id    = 0;
+        int         value = 0;
+        D2D1_RECT_F rect{};
+    };
+    struct RecorderChartPlot {
+        int         chartKind = 0; // 0=CPU, 1=Mem, 2=Disk, 3=Extra
+        D2D1_RECT_F plotRect{};
+        D2D1_RECT_F cardRect{};
+    };
+    std::vector<RecorderHitItem>   recHits_;
+    std::vector<RecorderChartPlot> recChartPlots_;
+    std::vector<std::wstring>      recPickerGroupKeys_;
+    D2D1_RECT_F                    recPickerBodyRect_{};
+    D2D1_RECT_F                    recStatsBodyRect_{};
+    RecorderChartFocus             recChartFocus_    = RecorderChartFocus::Grid2x2;
+    RecorderFourthMetric           recFourthMetric_  = RecorderFourthMetric::Commit;
+    bool                           recPickerOpen_    = false;
+    bool                           recBannerDismissed_ = false;
+    int                            recHoveredHitIdx_ = -1;
+    int                            recHoverSampleIdx_ = -1;
+    int                            recHoverChartKind_ = -1;
+    D2D1_POINT_2F                  recHoverMouseDip_{};
+    float                          recPickerScrollY_    = 0.0f;
+    float                          recPickerMaxScrollY_ = 0.0f;
+    float                          recStatsScrollY_     = 0.0f;
+    float                          recStatsMaxScrollY_  = 0.0f;
+    std::wstring                   recToastText_;
+    ULONGLONG                      recToastTick_ = 0;
 
     NOTIFYICONDATAW nid_{};
     bool trayAdded_ = false;

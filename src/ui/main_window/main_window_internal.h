@@ -46,6 +46,8 @@ enum MenuCmd : UINT {
     CMD_TOGGLE_WATCH = 1001,
     CMD_OPEN_OVERLAY,
     CMD_CLEAR_WATCH,
+    CMD_TOGGLE_RECORD_TARGET,
+    CMD_QUICK_RECORD_APP,
     CMD_TOGGLE_EXPAND,
     CMD_OPEN_LOCATION,
     CMD_FILE_PROPERTIES,
@@ -88,6 +90,7 @@ enum MenuCmd : UINT {
     CMD_TRAY_LAYOUT_COMPACT_BAR,
     CMD_TRAY_LAYOUT_MINI_CARD,
     CMD_TRAY_SETTINGS,
+    CMD_TRAY_STOP_RECORD,
     CMD_TRAY_EXIT
 };
 
@@ -184,6 +187,68 @@ inline bool PickColorDialog(HWND owner, uint32_t& inOutRgb) {
         inOutRgb = (static_cast<uint32_t>(GetRValue(cc.rgbResult)) << 16) |
                    (static_cast<uint32_t>(GetGValue(cc.rgbResult)) << 8)  |
                     static_cast<uint32_t>(GetBValue(cc.rgbResult));
+    }
+    FreeLibrary(hDlg);
+    return ok;
+}
+
+inline bool PickSaveFileDialog(
+    HWND owner,
+    const wchar_t* filterDoubleNull,
+    const wchar_t* defExt,
+    const std::wstring& initialDir,
+    std::wstring& inOutPath) {
+    struct LocalOpenFileNameW {
+        DWORD         lStructSize;
+        HWND          hwndOwner;
+        HINSTANCE     hInstance;
+        LPCWSTR       lpstrFilter;
+        LPWSTR        lpstrCustomFilter;
+        DWORD         nMaxCustFilter;
+        DWORD         nFilterIndex;
+        LPWSTR        lpstrFile;
+        DWORD         nMaxFile;
+        LPWSTR        lpstrFileTitle;
+        DWORD         nMaxFileTitle;
+        LPCWSTR       lpstrInitialDir;
+        LPCWSTR       lpstrTitle;
+        DWORD         Flags;
+        WORD          nFileOffset;
+        WORD          nFileExtension;
+        LPCWSTR       lpstrDefExt;
+        LPARAM        lCustData;
+        void*         lpfnHook;
+        LPCWSTR       lpTemplateName;
+        void*         pvReserved;
+        DWORD         dwReserved;
+        DWORD         FlagsEx;
+    };
+    using FnGetSaveFileNameW = BOOL(WINAPI*)(LocalOpenFileNameW*);
+    HMODULE hDlg = LoadLibraryW(L"comdlg32.dll");
+    if (!hDlg) return false;
+    auto fn = reinterpret_cast<FnGetSaveFileNameW>(GetProcAddress(hDlg, "GetSaveFileNameW"));
+    if (!fn) {
+        FreeLibrary(hDlg);
+        return false;
+    }
+
+    wchar_t fileBuf[MAX_PATH * 2]{};
+    wcsncpy_s(fileBuf, inOutPath.c_str(), _TRUNCATE);
+
+    LocalOpenFileNameW ofn{};
+    ofn.lStructSize     = sizeof(ofn);
+    ofn.hwndOwner       = owner;
+    ofn.lpstrFilter     = filterDoubleNull;
+    ofn.nFilterIndex    = 1;
+    ofn.lpstrFile       = fileBuf;
+    ofn.nMaxFile        = static_cast<DWORD>(std::size(fileBuf));
+    ofn.lpstrInitialDir = initialDir.empty() ? nullptr : initialDir.c_str();
+    ofn.lpstrDefExt     = defExt;
+    ofn.Flags           = 0x00000002u | 0x00000800u | 0x00000008u; // OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+
+    bool ok = (fn(&ofn) != FALSE);
+    if (ok) {
+        inOutPath = fileBuf;
     }
     FreeLibrary(hDlg);
     return ok;

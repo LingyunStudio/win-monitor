@@ -13,6 +13,8 @@ add_executable(WinMonitor WIN32
     src/telemetry/nt_queries_devices.cpp
     src/telemetry/nt_queries_system.cpp
     src/telemetry/process_grouper.cpp
+    src/telemetry/resource_recorder.cpp
+    src/telemetry/resource_recorder_export.cpp
     src/ui/icon_cache.cpp
     src/ui/overlay/overlay_window.cpp
     src/ui/overlay/overlay_window_render.cpp
@@ -20,6 +22,7 @@ add_executable(WinMonitor WIN32
     src/ui/main_window/main_window_views.cpp
     src/ui/main_window/main_window_process_table.cpp
     src/ui/main_window/main_window_tabs.cpp
+    src/ui/main_window/main_window_recorder.cpp
     src/ui/main_window/main_window_settings.cpp
     src/ui/main_window/main_window_actions.cpp
     src/ui/main_window/main_window_search.cpp

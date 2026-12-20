@@ -60,7 +60,7 @@ inline CompactBarSpec BuildCompactBarSpec(const AppSettings& s, bool clickThroug
     sp.dotX         = lerpSeg(10.0f, 13.0f);
     sp.startX       = lerpSeg(18.0f, 23.0f);
     sp.sepGap       = lerpSeg(5.0f, 8.0f);
-    sp.rightReserve = clickThrough ? lerpSeg(8.0f, 12.0f) : 74.0f;
+    sp.rightReserve = clickThrough ? lerpSeg(8.0f, 12.0f) : 96.0f;
 
     sp.showCpu  = s.ovShowCpu || (!s.ovShowMem && !s.ovShowNet && !s.ovShowDisk && !s.ovShowGpu);
     sp.showMem  = s.ovShowMem;
@@ -154,6 +154,7 @@ inline MiniTileSpec BuildMiniTileSpec(const AppSettings& s, bool showPinned, uin
 }
 
 enum OvMenuCmd : UINT {
+    OV_CMD_TOGGLE_RECORD = 3100,
     OV_CMD_STYLE_DARK_GLASS = 3101,
     OV_CMD_STYLE_ULTRA_CLEAR,
     OV_CMD_STYLE_FOLLOW_THEME,

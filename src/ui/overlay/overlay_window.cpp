@@ -604,6 +604,18 @@ void OverlayWindow::UpdateData(const SystemSnapshot& sys, const std::vector<Watc
     }
 }
 
+void OverlayWindow::SetRecordingState(
+    bool isRecording,
+    bool isPaused,
+    const std::unordered_set<std::wstring>& recordedGroupKeys) {
+    isRecording_       = isRecording;
+    isRecordingPaused_ = isPaused;
+    recordedGroupKeys_ = recordedGroupKeys;
+    if (hwnd_ && IsPhysicallyVisible()) {
+        Render();
+    }
+}
+
 bool OverlayWindow::EnsureLayeredSurface(uint32_t pxW, uint32_t pxH, float dpi) {
     if (pxW == 0 || pxH == 0 || !d2dFactory_) return false;
     if (dcRt_ && hBmp_ && memDc_ && surfW_ == pxW && surfH_ == pxH && std::abs(surfDpi_ - dpi) < 0.1f) {
@@ -690,6 +702,9 @@ void OverlayWindow::ShowContextMenu(int screenX, int screenY) {
     AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::MiniCard ? MF_CHECKED : 0),
                 OV_CMD_LAYOUT_MINI_CARD, I18n::Tr(I18n::S::LayoutMiniCard));
 
+    AppendMenuW(hMenu, MF_STRING, OV_CMD_TOGGLE_RECORD,
+                I18n::Tr((isRecording_ || isRecordingPaused_) ? I18n::S::OvMenuRecordStop : I18n::S::OvMenuRecordStart));
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hStyle), I18n::Tr(I18n::S::OvMenuStyle));
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hLayout), I18n::Tr(I18n::S::OvMenuLayout));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
@@ -706,6 +721,7 @@ void OverlayWindow::ShowContextMenu(int screenX, int screenY) {
 
     bool changed = false;
     switch (cmd) {
+    case OV_CMD_TOGGLE_RECORD:      if (onRequestToggleRecord) onRequestToggleRecord(); break;
     case OV_CMD_STYLE_DARK_GLASS:   settings_.overlayStyle = OverlayStyle::DarkTranslucent;  settings_.overlayUseCustomBg = false; changed = true; break;
     case OV_CMD_STYLE_ULTRA_CLEAR:  settings_.overlayStyle = OverlayStyle::UltraClearDark;   settings_.overlayUseCustomBg = false; changed = true; break;
     case OV_CMD_STYLE_FOLLOW_THEME: settings_.overlayStyle = OverlayStyle::FollowTheme;      settings_.overlayUseCustomBg = false; changed = true; break;
@@ -790,6 +806,10 @@ void OverlayWindow::ShowOverlayTooltip(int btnId) {
     else if (btnId == 2) { text = I18n::Tr(I18n::S::TipOvLock); btnRc = rcBtnLock_; }
     else if (btnId == 3) { text = I18n::Tr(I18n::S::TipOvMain); btnRc = rcBtnMain_; }
     else if (btnId == 4) { text = I18n::Tr(I18n::S::TipOvClose); btnRc = rcBtnClose_; }
+    else if (btnId == 5) {
+        text = I18n::Tr((isRecording_ || isRecordingPaused_) ? I18n::S::TipOvRecordStop : I18n::S::TipOvRecordStart);
+        btnRc = rcBtnRecord_;
+    }
     if (!text || btnRc.right <= btnRc.left) return;
 
     tipText_ = text;
@@ -987,7 +1007,8 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         };
 
         int newHoverBtn = -1;
-        if (hit(rcBtnStyle_)) newHoverBtn = 0;
+        if (hit(rcBtnRecord_)) newHoverBtn = 5;
+        else if (hit(rcBtnStyle_)) newHoverBtn = 0;
         else if (hit(rcBtnSettings_)) newHoverBtn = 1;
         else if (hit(rcBtnLock_)) newHoverBtn = 2;
         else if (hit(rcBtnMain_)) newHoverBtn = 3;
@@ -1072,6 +1093,10 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return r.right > r.left && mx >= r.left && mx <= r.right && my >= r.top && my <= r.bottom;
         };
 
+        if (hit(rcBtnRecord_)) {
+            if (onRequestToggleRecord) onRequestToggleRecord();
+            return 0;
+        }
         if (hit(rcBtnStyle_)) {
             settings_.overlayStyle = static_cast<OverlayStyle>((static_cast<uint8_t>(settings_.overlayStyle) + 1) % 4);
             settings_.overlayUseCustomBg = false;

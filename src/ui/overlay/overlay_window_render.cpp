@@ -206,7 +206,7 @@ void OverlayWindow::RenderToExternalTarget(ID2D1RenderTarget* externalRt) {
     RenderPreviewAt(externalRt, 0.0f, 0.0f, sz.width, sz.height);
 }
 
-void OverlayWindow::RenderPreviewAt(ID2D1RenderTarget* externalRt, float originX, float originY, float W, float H) {
+void OverlayWindow::RenderPreviewAt(ID2D1RenderTarget* externalRt, float originX, float originY, float W, float H, bool forceHoverBar) {
     if (!externalRt || W <= 1.0f || H <= 1.0f) return;
     if (!brush_) {
         externalRt->CreateSolidColorBrush(ColorHex(0xFFFFFF), brush_.GetAddressOf());
@@ -229,6 +229,7 @@ void OverlayWindow::RenderPreviewAt(ID2D1RenderTarget* externalRt, float originX
 
     const bool isExternalPreview = (externalRt != dcRt_.Get());
     const bool savedMouseInside = mouseInside_;
+    const D2D1_RECT_F savedBtnRecord   = rcBtnRecord_;
     const D2D1_RECT_F savedBtnStyle    = rcBtnStyle_;
     const D2D1_RECT_F savedBtnSettings = rcBtnSettings_;
     const D2D1_RECT_F savedBtnLock     = rcBtnLock_;
@@ -237,11 +238,12 @@ void OverlayWindow::RenderPreviewAt(ID2D1RenderTarget* externalRt, float originX
     std::vector<D2D1_RECT_F> savedRemoveRects;
     if (isExternalPreview) {
         savedRemoveRects = rowRemoveRects_;
-        mouseInside_ = false; // Never leak live hover state into Settings preview
+        mouseInside_ = forceHoverBar; // Never leak live hover state into Settings preview unless explicitly requested
     }
 
     OverlayColors oc = ResolveColors();
 
+    rcBtnRecord_   = D2D1::RectF(0, 0, 0, 0);
     rcBtnStyle_    = D2D1::RectF(0, 0, 0, 0);
     rcBtnSettings_ = D2D1::RectF(0, 0, 0, 0);
     rcBtnLock_     = D2D1::RectF(0, 0, 0, 0);
@@ -259,6 +261,7 @@ void OverlayWindow::RenderPreviewAt(ID2D1RenderTarget* externalRt, float originX
 
     if (isExternalPreview) {
         mouseInside_    = savedMouseInside;
+        rcBtnRecord_    = savedBtnRecord;
         rcBtnStyle_     = savedBtnStyle;
         rcBtnSettings_  = savedBtnSettings;
         rcBtnLock_      = savedBtnLock;
@@ -394,11 +397,12 @@ void OverlayWindow::RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float
         rcBtnClose_    = D2D1::RectF(W - 8.0f - bw, by, W - 8.0f, by + bh);
         rcBtnSettings_ = D2D1::RectF(rcBtnClose_.left - 3.0f - bw, by, rcBtnClose_.left - 3.0f, by + bh);
         rcBtnStyle_    = D2D1::RectF(rcBtnSettings_.left - 3.0f - bw, by, rcBtnSettings_.left - 3.0f, by + bh);
+        rcBtnRecord_   = D2D1::RectF(rcBtnStyle_.left - 3.0f - bw, by, rcBtnStyle_.left - 3.0f, by + bh);
 
         float alpha = mouseInside_ ? 0.96f : 0.62f;
         auto drawBtn = [&](int id, const D2D1_RECT_F& r) -> D2D1_COLOR_F {
             if (hoverBtn_ == id) {
-                brush_->SetColor(id == 4 ? oc.redSoft : oc.bgHover);
+                brush_->SetColor((id == 4 || id == 5) ? oc.redSoft : oc.bgHover);
                 rt->FillRoundedRectangle(D2D1::RoundedRect(r, 4.0f, 4.0f), brush_.Get());
             }
             D2D1_COLOR_F c = (id == 4 && hoverBtn_ == 4) ? oc.red : oc.textSecondary;
@@ -406,6 +410,25 @@ void OverlayWindow::RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float
             return c;
         };
 
+        // Record / Stop button
+        {
+            const bool recOn = (isRecording_ || isRecordingPaused_);
+            float rcx = (rcBtnRecord_.left + rcBtnRecord_.right) * 0.5f;
+            if (recOn || hoverBtn_ == 5) {
+                brush_->SetColor(oc.redSoft);
+                rt->FillRoundedRectangle(D2D1::RoundedRect(rcBtnRecord_, 4.0f, 4.0f), brush_.Get());
+            }
+            if (recOn) {
+                UiDraw::DrawIconStopSquare(rt, brush_.Get(), rcx, cy, 3.3f, isRecordingPaused_ ? oc.amber : oc.red);
+            } else {
+                D2D1_COLOR_F ringCol = oc.textSecondary; ringCol.a *= alpha;
+                brush_->SetColor(hoverBtn_ == 5 ? oc.red : ringCol);
+                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rcx, cy), 4.9f, 4.9f), brush_.Get(), 1.25f);
+                D2D1_COLOR_F recDotCol = oc.red; recDotCol.a *= (hoverBtn_ == 5 ? 1.0f : std::max(0.75f, alpha));
+                brush_->SetColor(recDotCol);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rcx, cy), 2.3f, 2.3f), brush_.Get());
+            }
+        }
         UiDraw::DrawIconGlassStyle(rt, brush_.Get(),
                                    (rcBtnStyle_.left + rcBtnStyle_.right) * 0.5f, cy, 4.4f, drawBtn(0, rcBtnStyle_));
         UiDraw::DrawIconSettings(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(),
@@ -425,7 +448,19 @@ void OverlayWindow::RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float
             const auto& item = items_[idx];
             float my = y + 14.0f;
 
-            D2D1_RECT_F rcIcon = D2D1::RectF(10.0f, my - 7.5f, 25.0f, my + 7.5f);
+            const bool isItemRec = (isRecording_ || isRecordingPaused_) && recordedGroupKeys_.contains(item.groupKey);
+            float iconLeft = 10.0f;
+            if (isItemRec) {
+                D2D1_COLOR_F rcCol = isRecordingPaused_ ? oc.amber : oc.red;
+                D2D1_COLOR_F halo = rcCol; halo.a = 0.28f;
+                brush_->SetColor(halo);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(11.5f, my), 3.9f, 3.9f), brush_.Get());
+                brush_->SetColor(rcCol);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(11.5f, my), 2.3f, 2.3f), brush_.Get());
+                iconLeft = 18.5f;
+            }
+
+            D2D1_RECT_F rcIcon = D2D1::RectF(iconLeft, my - 7.5f, iconLeft + 15.0f, my + 7.5f);
             ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt, item.iconExePath, 20);
             if (bmp) {
                 rt->DrawBitmap(bmp, rcIcon, item.isRunning ? 1.0f : 0.45f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
@@ -442,7 +477,7 @@ void OverlayWindow::RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float
                 fmtRowName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 fmtRowName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 DrawCrispText(rt, item.displayName.c_str(), static_cast<UINT32>(item.displayName.size()),
-                              fmtRowName_.Get(), D2D1::RectF(30.0f, y, cpuLeft - 4.0f, y + 28.0f),
+                              fmtRowName_.Get(), D2D1::RectF(iconLeft + 20.0f, y, cpuLeft - 4.0f, y + 28.0f),
                               item.isRunning ? oc.textPrimary : oc.textMuted);
             }
             if (fmtRowMetric_) {
@@ -528,15 +563,16 @@ void OverlayWindow::RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H
         const float btnW = 22.0f;
         const float btnH = 18.0f;
         const float gap  = 3.0f;
-        const float totalBtnsW = btnW * 4.0f + gap * 3.0f;
+        const float totalBtnsW = btnW * 5.0f + gap * 4.0f;
         const float bx0 = (W - totalBtnsW) * 0.5f;
         const float by0 = (kMiniHoverBarH - btnH) * 0.5f;
         const float midY = kMiniHoverBarH * 0.5f;
 
-        rcBtnStyle_    = D2D1::RectF(bx0,                     by0, bx0 + btnW,                 by0 + btnH);
-        rcBtnSettings_ = D2D1::RectF(bx0 + (btnW + gap),      by0, bx0 + btnW * 2.0f + gap,    by0 + btnH);
-        rcBtnLock_     = D2D1::RectF(bx0 + (btnW + gap) * 2,  by0, bx0 + btnW * 3.0f + gap*2,  by0 + btnH);
-        rcBtnClose_    = D2D1::RectF(bx0 + (btnW + gap) * 3,  by0, bx0 + btnW * 4.0f + gap*3,  by0 + btnH);
+        rcBtnRecord_   = D2D1::RectF(bx0,                     by0, bx0 + btnW,                 by0 + btnH);
+        rcBtnStyle_    = D2D1::RectF(bx0 + (btnW + gap),      by0, bx0 + btnW * 2.0f + gap,    by0 + btnH);
+        rcBtnSettings_ = D2D1::RectF(bx0 + (btnW + gap) * 2,  by0, bx0 + btnW * 3.0f + gap*2,  by0 + btnH);
+        rcBtnLock_     = D2D1::RectF(bx0 + (btnW + gap) * 3,  by0, bx0 + btnW * 4.0f + gap*3,  by0 + btnH);
+        rcBtnClose_    = D2D1::RectF(bx0 + (btnW + gap) * 4,  by0, bx0 + btnW * 5.0f + gap*4,  by0 + btnH);
 
         auto drawHoverBtn = [&](int id, const D2D1_RECT_F& r) -> D2D1_COLOR_F {
             if (hoverBtn_ == id) {
@@ -546,6 +582,23 @@ void OverlayWindow::RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H
             return (id == 4 && hoverBtn_ == 4) ? oc.red : oc.textSecondary;
         };
 
+        // Record / Stop icon button in MiniCard hover toolbar
+        {
+            const bool recOn = (isRecording_ || isRecordingPaused_);
+            float rcx = (rcBtnRecord_.left + rcBtnRecord_.right) * 0.5f;
+            if (recOn || hoverBtn_ == 5) {
+                brush_->SetColor(oc.redSoft);
+                rt->FillRoundedRectangle(D2D1::RoundedRect(rcBtnRecord_, 4.0f, 4.0f), brush_.Get());
+            }
+            if (recOn) {
+                UiDraw::DrawIconStopSquare(rt, brush_.Get(), rcx, midY, 3.2f, isRecordingPaused_ ? oc.amber : oc.red);
+            } else {
+                brush_->SetColor(hoverBtn_ == 5 ? oc.red : oc.textSecondary);
+                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rcx, midY), 4.7f, 4.7f), brush_.Get(), 1.25f);
+                brush_->SetColor(oc.red);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rcx, midY), 2.2f, 2.2f), brush_.Get());
+            }
+        }
         UiDraw::DrawIconGlassStyle(rt, brush_.Get(), (rcBtnStyle_.left + rcBtnStyle_.right) * 0.5f, midY, 4.0f, drawHoverBtn(0, rcBtnStyle_));
         UiDraw::DrawIconSettings(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(), (rcBtnSettings_.left + rcBtnSettings_.right) * 0.5f, midY, 4.6f, drawHoverBtn(1, rcBtnSettings_));
         UiDraw::DrawIconLock(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(), (rcBtnLock_.left + rcBtnLock_.right) * 0.5f, midY, false, drawHoverBtn(2, rcBtnLock_));
@@ -743,7 +796,19 @@ void OverlayWindow::RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H
                 rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(4.0f, y + 1.0f, W - 4.0f, y + 21.0f), 4.0f, 4.0f), brush_.Get());
             }
 
-            D2D1_RECT_F rcIcon = D2D1::RectF(padX, midY - 6.5f, padX + 13.0f, midY + 6.5f);
+            const bool isItemRec = (isRecording_ || isRecordingPaused_) && recordedGroupKeys_.contains(item.groupKey);
+            float iconLeft = padX;
+            if (isItemRec) {
+                D2D1_COLOR_F rcCol = isRecordingPaused_ ? oc.amber : oc.red;
+                D2D1_COLOR_F halo = rcCol; halo.a = 0.28f;
+                brush_->SetColor(halo);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(padX + 2.2f, midY), 3.6f, 3.6f), brush_.Get());
+                brush_->SetColor(rcCol);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(padX + 2.2f, midY), 2.1f, 2.1f), brush_.Get());
+                iconLeft = padX + 8.5f;
+            }
+
+            D2D1_RECT_F rcIcon = D2D1::RectF(iconLeft, midY - 6.5f, iconLeft + 13.0f, midY + 6.5f);
             ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt, item.iconExePath, 16);
             if (bmp) {
                 rt->DrawBitmap(bmp, rcIcon, item.isRunning ? 1.0f : 0.45f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
@@ -761,11 +826,11 @@ void OverlayWindow::RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H
             const float cpuLeft  = showRowCpu ? (cpuRight - cpuColW) : memLeft;
             const float nameRight = (showRowCpu ? cpuLeft : memLeft) - 4.0f;
 
-            if (fmtCaption_ && nameRight > padX + 20.0f) {
+            if (fmtCaption_ && nameRight > iconLeft + 20.0f) {
                 fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 DrawCrispText(rt, item.displayName.c_str(), static_cast<UINT32>(item.displayName.size()),
-                              fmtCaption_.Get(), D2D1::RectF(padX + 17.0f, y, nameRight, y + 22.0f),
+                              fmtCaption_.Get(), D2D1::RectF(iconLeft + 17.0f, y, nameRight, y + 22.0f),
                               item.isRunning ? oc.textPrimary : oc.textMuted);
             }
             if (fmtCaption_) {
@@ -849,7 +914,8 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
         rcBtnLock_     = D2D1::RectF(rcBtnMain_.left - btnGap - btnW, btnY, rcBtnMain_.left - btnGap, btnY + btnH);
         rcBtnSettings_ = D2D1::RectF(rcBtnLock_.left - btnGap - btnW, btnY, rcBtnLock_.left - btnGap, btnY + btnH);
         rcBtnStyle_    = D2D1::RectF(rcBtnSettings_.left - btnGap - btnW, btnY, rcBtnSettings_.left - btnGap, btnY + btnH);
-        float titleRight = rcBtnStyle_.left - 3.0f;
+        rcBtnRecord_   = D2D1::RectF(rcBtnStyle_.left - btnGap - btnW, btnY, rcBtnStyle_.left - btnGap, btnY + btnH);
+        float titleRight = rcBtnRecord_.left - 3.0f;
 
         float iconAlpha = mouseInside_ ? 0.98f : 0.62f;
         auto btnCol = [&](int id, const D2D1_RECT_F& r) -> D2D1_COLOR_F {
@@ -862,6 +928,25 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
             return c;
         };
 
+        // Record / Stop button in StandardCard header
+        {
+            const bool recOn = (isRecording_ || isRecordingPaused_);
+            float rcx = (rcBtnRecord_.left + rcBtnRecord_.right) * 0.5f;
+            if (recOn || hoverBtn_ == 5) {
+                brush_->SetColor(oc.redSoft);
+                rt->FillRoundedRectangle(D2D1::RoundedRect(rcBtnRecord_, 3.5f, 3.5f), brush_.Get());
+            }
+            if (recOn) {
+                UiDraw::DrawIconStopSquare(rt, brush_.Get(), rcx, midH, 3.0f, isRecordingPaused_ ? oc.amber : oc.red);
+            } else {
+                D2D1_COLOR_F ringCol = oc.textSecondary; ringCol.a *= iconAlpha;
+                brush_->SetColor(hoverBtn_ == 5 ? oc.red : ringCol);
+                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rcx, midH), 4.4f, 4.4f), brush_.Get(), 1.2f);
+                D2D1_COLOR_F dotCol = oc.red; dotCol.a *= (hoverBtn_ == 5 ? 1.0f : std::max(0.75f, iconAlpha));
+                brush_->SetColor(dotCol);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rcx, midH), 2.0f, 2.0f), brush_.Get());
+            }
+        }
         UiDraw::DrawIconGlassStyle(rt, brush_.Get(), (rcBtnStyle_.left + rcBtnStyle_.right) * 0.5f, midH, 3.9f, btnCol(0, rcBtnStyle_));
         UiDraw::DrawIconSettings(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(), (rcBtnSettings_.left + rcBtnSettings_.right) * 0.5f, midH, 4.5f, btnCol(1, rcBtnSettings_));
         UiDraw::DrawIconLock(rt, d2dFactory_, brush_.Get(), roundStroke_.Get(), (rcBtnLock_.left + rcBtnLock_.right) * 0.5f, midH, false, btnCol(2, rcBtnLock_));
@@ -1099,7 +1184,18 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
             }
 
             float midY = y + kRowHeightDip * 0.5f;
-            D2D1_RECT_F rcIcon = D2D1::RectF(padX + 3.0f, midY - 7.0f, padX + 17.0f, midY + 7.0f);
+            const bool isItemRec = (isRecording_ || isRecordingPaused_) && recordedGroupKeys_.contains(item.groupKey);
+            float iconLeft = padX + 3.0f;
+            if (isItemRec) {
+                D2D1_COLOR_F rcCol = isRecordingPaused_ ? oc.amber : oc.red;
+                D2D1_COLOR_F halo = rcCol; halo.a = 0.28f;
+                brush_->SetColor(halo);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(padX + 5.2f, midY), 3.6f, 3.6f), brush_.Get());
+                brush_->SetColor(rcCol);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(padX + 5.2f, midY), 2.1f, 2.1f), brush_.Get());
+                iconLeft = padX + 11.5f;
+            }
+            D2D1_RECT_F rcIcon = D2D1::RectF(iconLeft, midY - 7.0f, iconLeft + 14.0f, midY + 7.0f);
             ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt, item.iconExePath, 16);
             if (bmp) {
                 rt->DrawBitmap(bmp, rcIcon, item.isRunning ? 1.0f : 0.45f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
@@ -1123,7 +1219,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
                 nameFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 nameFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 DrawCrispText(rt, title.c_str(), static_cast<UINT32>(title.size()), nameFmt,
-                              D2D1::RectF(padX + 21.0f, y, nameRight, y + kRowHeightDip),
+                              D2D1::RectF(iconLeft + 18.0f, y, nameRight, y + kRowHeightDip),
                               item.isRunning ? oc.textPrimary : oc.textMuted);
             }
 

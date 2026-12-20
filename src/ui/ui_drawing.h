@@ -406,4 +406,29 @@ inline void DrawFallbackProcessIcon(
     }
 }
 
+    // Record Dot (filled circle with subtle outer ring)
+    inline void DrawIconRecordDot(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        D2D1_COLOR_F ring = color;
+        ring.a *= 0.35f;
+        brush->SetColor(ring);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r + 2.2f, r + 2.2f), brush);
+        brush->SetColor(color);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), brush);
+    }
+
+    // Stop Square icon
+    inline void DrawIconStopSquare(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        float cx, float cy, float halfSize,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        D2D1_RECT_F sq = D2D1::RectF(cx - halfSize, cy - halfSize, cx + halfSize, cy + halfSize);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(sq, 1.8f, 1.8f), brush);
+    }
+
 } // namespace UiDraw

@@ -8,20 +8,37 @@ void MainWindow::RenderNavToolbar(float W, float barY, float barH) {
     const float y0 = barY + (barH - ctrlH) * 0.5f;
     const float y1 = y0 + ctrlH;
 
-    // 1. 4-Tab Segmented View Switcher (Native Fluent 2 recessed track + elevated active thumb)
+    // 1. 5-Tab Segmented View Switcher (Native Fluent 2 recessed track + elevated active thumb)
+    const wchar_t* tabLabels[5] = {
+        I18n::Tr(I18n::S::TabProcesses),
+        I18n::Tr(I18n::S::TabPerformance),
+        I18n::Tr(I18n::S::TabServices),
+        I18n::Tr(I18n::S::TabStartup),
+        I18n::Tr(I18n::S::TabRecorder)
+    };
     const uint8_t langIdx = I18n::ActiveLangIndex();
-    const float segW = (langIdx == 3) ? 368.0f : ((langIdx == 2) ? 306.0f : 232.0f);
+    float tabWs[5]{};
+    float segW = 6.0f;
+    const bool recActiveNow = recorder_.IsActive();
+    for (int t = 0; t < 5; ++t) {
+        float measured = fmtNav_ ? MeasureTextWidthDip(tabLabels[t], fmtNav_.Get(), 110.0f) : 44.0f;
+        float pad = (langIdx >= 2) ? 16.0f : 22.0f;
+        float minW = (langIdx >= 2) ? 48.0f : 52.0f;
+        tabWs[t] = std::max(minW, measured + pad + ((t == 4 && recActiveNow) ? 10.0f : 0.0f));
+        segW += tabWs[t];
+    }
     D2D1_RECT_F rcSegTrack = D2D1::RectF(padX, y0, padX + segW, y1);
     brush_->SetColor(theme_.bgInput);
     rt_->FillRoundedRectangle(D2D1::RoundedRect(rcSegTrack, 7.0f, 7.0f), brush_.Get());
 
-    float tabW = (segW - 6.0f) / 4.0f;
-    rcTabProc_    = D2D1::RectF(rcSegTrack.left + 3.0f,              y0 + 3.0f, rcSegTrack.left + 3.0f + tabW,        y1 - 3.0f);
-    rcTabPerf_    = D2D1::RectF(rcSegTrack.left + 3.0f + tabW,       y0 + 3.0f, rcSegTrack.left + 3.0f + tabW * 2.0f, y1 - 3.0f);
-    rcTabSvc_     = D2D1::RectF(rcSegTrack.left + 3.0f + tabW * 2.0f, y0 + 3.0f, rcSegTrack.left + 3.0f + tabW * 3.0f, y1 - 3.0f);
-    rcTabStartup_ = D2D1::RectF(rcSegTrack.left + 3.0f + tabW * 3.0f, y0 + 3.0f, rcSegTrack.right - 3.0f,              y1 - 3.0f);
+    float tx = rcSegTrack.left + 3.0f;
+    rcTabProc_     = D2D1::RectF(tx, y0 + 3.0f, tx + tabWs[0], y1 - 3.0f); tx += tabWs[0];
+    rcTabPerf_     = D2D1::RectF(tx, y0 + 3.0f, tx + tabWs[1], y1 - 3.0f); tx += tabWs[1];
+    rcTabSvc_      = D2D1::RectF(tx, y0 + 3.0f, tx + tabWs[2], y1 - 3.0f); tx += tabWs[2];
+    rcTabStartup_  = D2D1::RectF(tx, y0 + 3.0f, tx + tabWs[3], y1 - 3.0f); tx += tabWs[3];
+    rcTabRecorder_ = D2D1::RectF(tx, y0 + 3.0f, rcSegTrack.right - 3.0f, y1 - 3.0f);
 
-    auto drawSegTab = [&](int id, const D2D1_RECT_F& rc, const wchar_t* label, bool active) {
+    auto drawSegTab = [&](int id, const D2D1_RECT_F& rc, const wchar_t* label, bool active, bool showRecDot = false) {
         if (active) {
             if (!theme_.isDark) {
                 brush_->SetColor(ColorHex(0x000000, 0.06f));
@@ -35,17 +52,25 @@ void MainWindow::RenderNavToolbar(float W, float barY, float barH) {
             brush_->SetColor(theme_.isDark ? ColorHex(0xFFFFFF, 0.05f) : ColorHex(0x000000, 0.04f));
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 5.0f, 5.0f), brush_.Get());
         }
+        D2D1_RECT_F rcTxt = rc;
+        if (showRecDot) {
+            D2D1_COLOR_F dc = recorder_.IsPaused() ? theme_.amber : theme_.red;
+            brush_->SetColor(dc);
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rc.left + 10.0f, (rc.top + rc.bottom) * 0.5f), 3.4f, 3.4f), brush_.Get());
+            rcTxt.left += 10.0f;
+        }
         if (fmtNav_) {
             fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(active ? theme_.textPrimary : theme_.textSecondary);
-            rt_->DrawTextW(label, static_cast<UINT32>(std::wcslen(label)), fmtNav_.Get(), rc, brush_.Get());
+            rt_->DrawTextW(label, static_cast<UINT32>(std::wcslen(label)), fmtNav_.Get(), rcTxt, brush_.Get());
         }
     };
-    drawSegTab(1,  rcTabProc_,    I18n::Tr(I18n::S::TabProcesses),   !settingsOpen_ && activeTab_ == MainTab::Processes);
-    drawSegTab(2,  rcTabPerf_,    I18n::Tr(I18n::S::TabPerformance), !settingsOpen_ && activeTab_ == MainTab::Performance);
-    drawSegTab(11, rcTabSvc_,     I18n::Tr(I18n::S::TabServices),    !settingsOpen_ && activeTab_ == MainTab::Services);
-    drawSegTab(12, rcTabStartup_, I18n::Tr(I18n::S::TabStartup),     !settingsOpen_ && activeTab_ == MainTab::Startup);
+    drawSegTab(1,  rcTabProc_,     tabLabels[0], !settingsOpen_ && activeTab_ == MainTab::Processes);
+    drawSegTab(2,  rcTabPerf_,     tabLabels[1], !settingsOpen_ && activeTab_ == MainTab::Performance);
+    drawSegTab(11, rcTabSvc_,      tabLabels[2], !settingsOpen_ && activeTab_ == MainTab::Services);
+    drawSegTab(12, rcTabStartup_,  tabLabels[3], !settingsOpen_ && activeTab_ == MainTab::Startup);
+    drawSegTab(27, rcTabRecorder_, tabLabels[4], !settingsOpen_ && activeTab_ == MainTab::Recorder, recActiveNow);
 
     // 2. Right-Side Controls (Theme, Settings Gear, Refresh, Pinned Filter, Unlock, Overlay)
     float rx = W - padX;
@@ -118,7 +143,9 @@ void MainWindow::RenderNavToolbar(float W, float barY, float barH) {
                 ? I18n::Tr(I18n::S::SearchServices)
                 : (activeTab_ == MainTab::Startup
                     ? I18n::Tr(I18n::S::SearchStartup)
-                    : I18n::Tr(I18n::S::SearchProcesses));
+                    : (activeTab_ == MainTab::Recorder
+                        ? I18n::Tr(I18n::S::SearchRecorder)
+                        : I18n::Tr(I18n::S::SearchProcesses)));
             rt_->DrawTextW(ph, static_cast<UINT32>(std::wcslen(ph)), fmtNav_.Get(), rcTextArea, brush_.Get());
 
             if (searchFocused_ && caretVisible_) {
@@ -456,6 +483,10 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
         } else if (activeTab_ == MainTab::Startup) {
             std::swprintf(leftBuf, 192, I18n::Tr(I18n::S::StatusStFmt),
                           startupApps_.size());
+        } else if (activeTab_ == MainTab::Recorder) {
+            std::swprintf(leftBuf, 192, I18n::Tr(I18n::S::RecStatusBarFmt),
+                          recorder_.GetDraftTargets().size(),
+                          recorder_.GetHistorySessions().size());
         } else {
             std::swprintf(leftBuf, 192,
                           I18n::Tr(I18n::S::StatusProcFmt),
@@ -488,6 +519,7 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
     rcBtnRestart_   = D2D1::RectF(0, 0, 0, 0);
     rcBtnKill_      = D2D1::RectF(0, 0, 0, 0);
     rcBtnOpenLoc_   = D2D1::RectF(0, 0, 0, 0);
+    rcBtnRecordRow_ = D2D1::RectF(0, 0, 0, 0);
     rcBtnSecAction_ = D2D1::RectF(0, 0, 0, 0);
 
     if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Processes &&
@@ -534,6 +566,25 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
             fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(theme_.textSecondary);
             rt_->DrawTextW(locTxt, static_cast<UINT32>(std::wcslen(locTxt)), fmtBadge_.Get(), rcBtnOpenLoc_, brush_.Get());
+        }
+
+        // Contextual [录制图表 / 已选录制] pill for quick single-app chart recording
+        {
+            const bool queued = !selectedGroupKey_.empty() && recorder_.HasTarget(selectedGroupKey_);
+            const wchar_t* recTxt = I18n::Tr(queued ? I18n::S::RecFooterAdded : I18n::S::RecFooterBtn);
+            rcBtnRecordRow_ = D2D1::RectF(actionRight - 70.0f, midY - 10.5f, actionRight, midY + 10.5f);
+            actionRight = rcBtnRecordRow_.left - 6.0f;
+            bool hov = (hoveredBtnId_ == 26 || pressedBtnId_ == 26);
+            brush_->SetColor(queued ? theme_.accentSoft : (hov ? theme_.bgRowHover : theme_.bgSurface));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnRecordRow_, 5.0f, 5.0f), brush_.Get());
+            brush_->SetColor(queued ? theme_.accentBorder : (hov ? theme_.borderStrong : theme_.borderSubtle));
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnRecordRow_, 5.0f, 5.0f), brush_.Get(), 1.0f);
+            if (fmtBadge_) {
+                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(queued ? theme_.accent : theme_.textSecondary);
+                rt_->DrawTextW(recTxt, static_cast<UINT32>(std::wcslen(recTxt)), fmtBadge_.Get(), rcBtnRecordRow_, brush_.Get());
+            }
         }
     } else if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Services &&
                static_cast<size_t>(selectedRow_) < filteredServiceIndices_.size()) {

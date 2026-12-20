@@ -91,6 +91,8 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow, bool startInTray) {
     I18n::SetLanguage(settings_.language);
     sortCol_  = static_cast<SortColumn>(std::clamp<uint8_t>(settings_.defaultSortCol, 0, 7));
     sortDesc_ = settings_.defaultSortDesc;
+    recorder_.SetIntervalMs(settings_.recordIntervalMs);
+    recorder_.SetPlannedDurationSec(settings_.recordDurationSec);
     metricEditMask_ = 0;
     for (MetricKind mk : settings_.dashboardMetrics) {
         metricEditMask_ |= static_cast<uint8_t>(1u << static_cast<uint8_t>(mk));
@@ -162,6 +164,9 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow, bool startInTray) {
         RestoreFromTray();
         OpenSettingsPage(1, false);
     };
+    overlay_.onRequestToggleRecord = [this]() {
+        ToggleRecordFromOverlay();
+    };
     overlay_.onRequestRemoveWatch = [this](const std::wstring& groupKey) {
         grouper_.RemoveWatchGroup(groupKey);
         grouper_.CollectWatchedSnapshots(watchedSnapshots_);
@@ -205,9 +210,7 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow, bool startInTray) {
     RegisterHotKey(hwnd_, kHotkeyOverlay, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'O');
     RegisterHotKey(hwnd_, kHotkeyUnlock,  MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'U');
 
-    if (settings_.refreshIntervalMs > 0) {
-        SetTimer(hwnd_, kTimerRefresh, settings_.refreshIntervalMs, nullptr);
-    }
+    SyncRefreshTimer();
 
     updater_.SetNotifyCallback([this]() {
         if (hwnd_) PostMessageW(hwnd_, kWmUpdateNotify, 0, 0);
@@ -301,12 +304,7 @@ void MainWindow::ApplySettingsToAll(bool persist) {
         UpdateTrayTooltip(true);
     }
 
-    if (hwnd_) {
-        KillTimer(hwnd_, kTimerRefresh);
-        if (settings_.refreshIntervalMs > 0) {
-            SetTimer(hwnd_, kTimerRefresh, settings_.refreshIntervalMs, nullptr);
-        }
-    }
+    SyncRefreshTimer();
 
     RebuildRowsOnly();
     if (persist) {
@@ -562,10 +560,13 @@ void MainWindow::MinimizeToTray() {
     flatRows_.shrink_to_fit();
     rawProcs_.clear();
     rawProcs_.shrink_to_fit();
-    const bool releaseProcCaches = !(overlay_.IsVisible() && settings_.ovShowPinned && grouper_.GetWatchedCount() > 0);
+    const bool releaseProcCaches = !recorder_.IsRecording() &&
+                                   !(overlay_.IsVisible() && settings_.ovShowPinned && grouper_.GetWatchedCount() > 0);
     KillTimer(hwnd_, kTimerRestoreWarmup);
     collector_.TrimTransientMemory(releaseProcCaches);
-    grouper_.TrimTransientMemory();
+    if (!recorder_.IsRecording()) {
+        grouper_.TrimTransientMemory();
+    }
     DiscardDeviceResources(true);
     trayTrimPending_ = true;
 }
@@ -727,14 +728,17 @@ void MainWindow::SwitchTab(MainTab tab) {
         RefreshServicesData();
     } else if (tab == MainTab::Startup) {
         RefreshStartupData();
-    } else if (tab == MainTab::Processes) {
+    } else if (tab == MainTab::Processes || tab == MainTab::Recorder) {
+        recHoveredHitIdx_ = -1;
+        recHoverSampleIdx_ = -1;
+        recHoverChartKind_ = -1;
         if (rawProcs_.empty() || !collector_.HasPrevProcSample()) {
             const bool hadPrevProc = collector_.HasPrevProcSample();
             RefreshTelemetry(true);
             if (!hadPrevProc && hwnd_ && settings_.refreshIntervalMs > 0) {
                 SetTimer(hwnd_, kTimerRestoreWarmup, 260, nullptr);
             }
-        } else {
+        } else if (tab == MainTab::Processes) {
             RebuildRowsOnly();
         }
     }
@@ -746,9 +750,10 @@ void MainWindow::RefreshTelemetry(bool forceFull) {
     const bool windowOnScreen = (hwnd_ && IsWindowVisible(hwnd_) && !IsIconic(hwnd_));
     const bool mainVisible = forceFull || windowOnScreen;
     const bool overlayVisible = overlay_.IsPhysicallyVisible();
+    const bool isRecording = recorder_.IsRecording();
 
-    // When both main window and overlay are hidden in tray (or overlay is fullscreen-suppressed), stay asleep (0% CPU!)
-    if (hwnd_ && !mainVisible && !overlayVisible) {
+    // When main window and overlay are hidden in tray AND not recording, stay asleep (0% CPU!)
+    if (hwnd_ && !mainVisible && !overlayVisible && !isRecording) {
         if (trayTrimPending_) {
             trayTrimPending_ = false;
             OptimizeProcessHeaps();
@@ -761,7 +766,8 @@ void MainWindow::RefreshTelemetry(bool forceFull) {
     const bool previewNeedsProcs = mainVisible && settingsOpen_ && settingsCategory_ == 1 &&
                                    settings_.ovShowPinned && grouper_.GetWatchedCount() > 0;
     const bool procTableVisible  = mainVisible && !settingsOpen_ && activeTab_ == MainTab::Processes;
-    const bool needProcessEnum   = forceFull || procTableVisible || overlayNeedsProcs || previewNeedsProcs || !hwnd_;
+    const bool recorderVisible   = mainVisible && !settingsOpen_ && activeTab_ == MainTab::Recorder;
+    const bool needProcessEnum   = forceFull || procTableVisible || recorderVisible || isRecording || overlayNeedsProcs || previewNeedsProcs || !hwnd_;
 
     if (needProcessEnum) {
         collector_.Collect(rawProcs_, sysSnap_);
@@ -772,6 +778,11 @@ void MainWindow::RefreshTelemetry(bool forceFull) {
             for (const auto& p : rawProcs_) alive.insert(p.pid);
             std::erase_if(ecoPids_, [&](uint32_t pid) { return !alive.contains(pid); });
             std::erase_if(suspendedPids_, [&](uint32_t pid) { return !alive.contains(pid); });
+        }
+        if (isRecording) {
+            if (recorder_.OnTelemetryTick(grouper_, sysSnap_, GetTickCount64())) {
+                StopRecordingFlow(true);
+            }
         }
     } else {
         // Ultra-low-RAM & ultra-low-CPU background path when minimized to tray with overlay!
@@ -840,6 +851,10 @@ void MainWindow::RefreshTelemetry(bool forceFull) {
 }
 
 void MainWindow::RebuildRowsOnly() {
+    if (activeTab_ == MainTab::Recorder) {
+        recPickerScrollY_ = 0.0f;
+        return;
+    }
     if (activeTab_ == MainTab::Services) {
         filteredServiceIndices_.clear();
         for (size_t i = 0; i < services_.size(); ++i) {
@@ -1013,6 +1028,17 @@ void MainWindow::UpdateHoverTooltipState(float mx, float my) {
                           ust.currentVersion.c_str(), ust.latestTag.c_str());
             nextTip = tipBuf;
         }
+    } else if (!settingsOpen_ && activeTab_ == MainTab::Recorder && recHoveredHitIdx_ >= 0 &&
+               static_cast<size_t>(recHoveredHitIdx_) < recHits_.size()) {
+        int hid = recHits_[static_cast<size_t>(recHoveredHitIdx_)].id;
+        if (hid == 1) nextTip = I18n::Tr(I18n::S::RecTipStart);
+        else if (hid == 3) nextTip = I18n::Tr(I18n::S::RecTipDuration);
+        else if (hid == 4) nextTip = I18n::Tr(I18n::S::RecTipInterval);
+        else if (hid == 5) nextTip = I18n::Tr(I18n::S::RecTipAutoExport);
+        else if (hid == 6) nextTip = I18n::Tr(I18n::S::RecTipExportHtml);
+        else if (hid == 7) nextTip = I18n::Tr(I18n::S::RecTipExportPng);
+        else if (hid == 8) nextTip = I18n::Tr(I18n::S::RecTipExportCsv);
+        else if (hid == 9) nextTip = I18n::Tr(I18n::S::RecTipOpenDir);
     }
 
     if (nextTip != tooltipPendingText_) {
@@ -1158,6 +1184,8 @@ void MainWindow::DrawAllToCurrentTarget() {
 
     if (settingsOpen_) {
         RenderSettingsPage(W, navY + navH + 4.0f, H - statusH);
+    } else if (activeTab_ == MainTab::Recorder) {
+        RenderRecorderView(W, topCardY, contentY1);
     } else {
         RenderTopCards(W, topCardY, topCardH);
         if (activeTab_ == MainTab::Processes) {

@@ -368,6 +368,12 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
         AppendMenuW(hMenu, MF_STRING, CMD_CLEAR_WATCH, I18n::Tr(I18n::S::MenuClearPins));
     }
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    const bool isRecTarget = recorder_.HasTarget(groupKey);
+    AppendMenuW(hMenu, MF_STRING | (recorder_.IsActive() ? MF_GRAYED : 0), CMD_TOGGLE_RECORD_TARGET,
+                I18n::Tr(isRecTarget ? I18n::S::RecMenuRemoveTarget : I18n::S::RecMenuAddTarget));
+    AppendMenuW(hMenu, MF_STRING | (recorder_.IsActive() ? MF_GRAYED : 0), CMD_QUICK_RECORD_APP,
+                I18n::Tr(I18n::S::RecMenuQuickRecord));
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
     if (!settings_.flatProcessView && totalProcCount > 1) {
         AppendMenuW(hMenu, MF_STRING, CMD_TOGGLE_EXPAND,
@@ -478,6 +484,15 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
             RebuildRowsOnly();
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
+        break;
+    case CMD_TOGGLE_RECORD_TARGET:
+        if (!recorder_.IsActive()) {
+            recorder_.ToggleTarget(groupKey, groupDisplayName, targetExePath);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        break;
+    case CMD_QUICK_RECORD_APP:
+        QuickRecordGroup(groupKey, groupDisplayName, targetExePath);
         break;
     case CMD_TOGGLE_EXPAND:
         grouper_.ToggleExpandGroup(groupKey);
@@ -634,6 +649,12 @@ void MainWindow::ShowTrayContextMenu() {
     if (!hMenu) return;
 
     AppendMenuW(hMenu, MF_STRING, CMD_TRAY_SHOW_MAIN, I18n::Tr(I18n::S::TrayShowMain));
+    if (recorder_.IsActive()) {
+        std::wstring elStr = ResourceRecorder::FormatElapsedShort(recorder_.GetActiveElapsedSec(GetTickCount64()));
+        wchar_t stopBuf[128]{};
+        std::swprintf(stopBuf, 128, I18n::Tr(I18n::S::RecTrayStopFmt), elStr.c_str());
+        AppendMenuW(hMenu, MF_STRING, CMD_TRAY_STOP_RECORD, stopBuf);
+    }
     AppendMenuW(hMenu, MF_STRING, CMD_TRAY_TOGGLE_OVERLAY,
                 I18n::Tr(overlay_.IsVisible() ? I18n::S::TrayHideOv : I18n::S::TrayShowOv));
 
@@ -686,6 +707,12 @@ void MainWindow::ShowTrayContextMenu() {
     case CMD_TRAY_SETTINGS:
         RestoreFromTray();
         OpenSettingsPage(-1, false);
+        break;
+    case CMD_TRAY_STOP_RECORD:
+        StopRecordingFlow(false);
+        RestoreFromTray();
+        CloseSettingsPage();
+        SwitchTab(MainTab::Recorder);
         break;
     case CMD_TRAY_EXIT:
         DestroyWindow(hwnd_);

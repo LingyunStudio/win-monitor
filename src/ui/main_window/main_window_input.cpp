@@ -135,7 +135,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_TIMER:
-        if (wParam == kTimerRefresh && settings_.refreshIntervalMs > 0) {
+        if (wParam == kTimerRefresh && (settings_.refreshIntervalMs > 0 || recorder_.IsRecording())) {
             ULONGLONG now = GetTickCount64();
             if (releasesCopiedTick_ != 0 && (now - releasesCopiedTick_) >= 2200) {
                 releasesCopiedTick_ = 0;
@@ -145,6 +145,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (clearPinsConfirmTick_ != 0 && (now - clearPinsConfirmTick_) >= 3000) {
                 clearPinsConfirmTick_ = 0;
+            }
+            if (recToastTick_ != 0 && (now - recToastTick_) >= 3200) {
+                recToastTick_ = 0;
+                recToastText_.clear();
             }
             RefreshTelemetry();
         } else if (wParam == kTimerCaret) {
@@ -199,6 +203,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (clearPinsConfirmTick_ != 0) {
                 if ((now - clearPinsConfirmTick_) >= 3000) { clearPinsConfirmTick_ = 0; changed = true; }
+                else anyRemaining = true;
+            }
+            if (recToastTick_ != 0) {
+                if ((now - recToastTick_) >= 3200) { recToastTick_ = 0; recToastText_.clear(); changed = true; }
                 else anyRemaining = true;
             }
             if (!anyRemaining) KillTimer(hwnd_, kTimerUiFeedback);
@@ -280,6 +288,16 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
                 return TRUE;
             }
+            if (!settingsOpen_ && activeTab_ == MainTab::Recorder) {
+                if (recHoveredHitIdx_ >= 0) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+                if (recHoverSampleIdx_ >= 0) {
+                    SetCursor(LoadCursorW(nullptr, IDC_CROSS));
+                    return TRUE;
+                }
+            }
             if (settingsOpen_) {
                 if (HitRect(rcOpacitySlider_, mx, my) || HitRect(rcWidthSlider_, mx, my) ||
                     HitRect(rcCornerSlider_, mx, my) || HitRect(rcFontScaleSlider_, mx, my) ||
@@ -355,6 +373,13 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         }
+        if (activeTab_ == MainTab::Recorder) {
+            POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            ScreenToClient(hwnd_, &pt);
+            float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
+            HandleRecorderMouseWheel(delta, static_cast<float>(pt.x) / scale, static_cast<float>(pt.y) / scale);
+            return 0;
+        }
         if (activeTab_ != MainTab::Performance) {
             scrollY_ -= (static_cast<float>(delta) / 120.0f) * (GroupRowH() * 3.0f);
             ClampScrollOffset();
@@ -413,6 +438,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             else if (HitRect(rcTabPerf_, mx, my)) newBtn = 2;
             else if (HitRect(rcTabSvc_, mx, my)) newBtn = 11;
             else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
+            else if (HitRect(rcTabRecorder_, mx, my)) newBtn = 27;
             else if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) newBtn = 16;
             else if (HitRect(rcBtnOverlay_, mx, my)) newBtn = 4;
             else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
@@ -469,8 +495,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         int newCard = -1;
-        for (int i = 0; i < 4; ++i) {
-            if (HitRect(rcCards_[i], mx, my)) { newCard = i; break; }
+        if (activeTab_ != MainTab::Recorder) {
+            for (int i = 0; i < 4; ++i) {
+                if (HitRect(rcCards_[i], mx, my)) { newCard = i; break; }
+            }
         }
 
         int newBtn = -1;
@@ -478,6 +506,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         else if (HitRect(rcTabPerf_, mx, my)) newBtn = 2;
         else if (HitRect(rcTabSvc_, mx, my)) newBtn = 11;
         else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
+        else if (HitRect(rcTabRecorder_, mx, my)) newBtn = 27;
         else if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) newBtn = 16;
         else if (HitRect(rcBtnOnlyWatched_, mx, my)) newBtn = 3;
         else if (HitRect(rcBtnOverlay_, mx, my)) newBtn = 4;
@@ -490,9 +519,24 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         else if (HitRect(rcBtnKill_, mx, my)) newBtn = 8;
         else if (HitRect(rcBtnSecAction_, mx, my)) newBtn = 18;
         else if (HitRect(rcBtnOpenLoc_, mx, my)) newBtn = 14;
+        else if (HitRect(rcBtnRecordRow_, mx, my)) newBtn = 26;
         else if (HitRect(rcBtnRunTask_, mx, my)) newBtn = 15;
         else if (HitRect(rcBtnUpdateBadge_, mx, my)) newBtn = 17;
         else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
+
+        if (activeTab_ == MainTab::Recorder) {
+            HandleRecorderMouseMove(mx, my);
+            if (newBtn != hoveredBtnId_ || hoveredCard_ != -1 || hoveredRow_ != -1 || hoveredColHdr_ != -1) {
+                hoveredBtnId_ = newBtn;
+                hoveredCard_ = -1;
+                hoveredRow_ = -1;
+                hoveredColHdr_ = -1;
+                hoveredStartupPill_ = false;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
+            UpdateHoverTooltipState(mx, my);
+            return 0;
+        }
 
         int newColHdr = -1;
         if (newBtn == -1 && activeTab_ != MainTab::Performance && HitRect(rcTableHeader_, mx, my)) {
@@ -546,7 +590,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (hoveredCard_ != -1 || hoveredBtnId_ != -1 || hoveredRow_ != -1 ||
             hoveredColHdr_ != -1 || hoveredStartupPill_ || pressedBtnId_ != -1 ||
             hoveredSettingsHitIdx_ != -1 || hoveredOpacitySlider_ || hoveredWidthSlider_ ||
-            hoveredCornerSlider_ || hoveredFontScaleSlider_ || tooltipVisible_) {
+            hoveredCornerSlider_ || hoveredFontScaleSlider_ || tooltipVisible_ ||
+            recHoveredHitIdx_ != -1 || recHoverSampleIdx_ != -1) {
             hoveredCard_ = -1;
             hoveredBtnId_ = -1;
             pressedBtnId_ = -1;
@@ -558,6 +603,9 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             hoveredWidthSlider_ = false;
             hoveredCornerSlider_ = false;
             hoveredFontScaleSlider_ = false;
+            recHoveredHitIdx_ = -1;
+            recHoverSampleIdx_ = -1;
+            recHoverChartKind_ = -1;
             tooltipVisible_ = false;
             tooltipVisibleText_.clear();
             InvalidateRect(hwnd_, nullptr, FALSE);
@@ -596,6 +644,9 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (activeTab_ == MainTab::Performance) {
                 SwitchTab(MainTab::Processes);
+            } else if (activeTab_ == MainTab::Recorder && !recorder_.IsActive()) {
+                recPickerOpen_ = true;
+                recPickerScrollY_ = 0.0f;
             }
             size_t hitIdx = HitTestSearchTextIndex(mx);
             bool shiftDown = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -616,10 +667,11 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
 
-        if (HitRect(rcTabProc_, mx, my))    { CloseSettingsPage(); SwitchTab(MainTab::Processes); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
-        if (HitRect(rcTabPerf_, mx, my))    { CloseSettingsPage(); SwitchTab(MainTab::Performance); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
-        if (HitRect(rcTabSvc_, mx, my))     { CloseSettingsPage(); SwitchTab(MainTab::Services); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
-        if (HitRect(rcTabStartup_, mx, my)) { CloseSettingsPage(); SwitchTab(MainTab::Startup); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabProc_, mx, my))     { CloseSettingsPage(); SwitchTab(MainTab::Processes); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabPerf_, mx, my))     { CloseSettingsPage(); SwitchTab(MainTab::Performance); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabSvc_, mx, my))      { CloseSettingsPage(); SwitchTab(MainTab::Services); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabStartup_, mx, my))  { CloseSettingsPage(); SwitchTab(MainTab::Startup); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabRecorder_, mx, my)) { CloseSettingsPage(); SwitchTab(MainTab::Recorder); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
 
         if (HitRect(rcBtnOnlyWatched_, mx, my)) {
             CloseSettingsPage();
@@ -663,12 +715,21 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             else OpenSelectedFileLocation();
             return 0;
         }
+        if (HitRect(rcBtnRecordRow_, mx, my)) {
+            pressedBtnId_ = -1;
+            ToggleSelectedRowRecordTarget();
+            return 0;
+        }
         if (HitRect(rcBtnRunTask_, mx, my))  { pressedBtnId_ = -1; RunNewTaskDialog(); return 0; }
         if (HitRect(rcBtnUpdateBadge_, mx, my)) {
             OpenReleaseNotesDialog();
             return 0;
         }
         if (settingsOpen_) return 0;
+        if (activeTab_ == MainTab::Recorder) {
+            HandleRecorderMouseDown(mx, my);
+            return 0;
+        }
 
         for (int i = 0; i < 4; ++i) {
             if (HitRect(rcCards_[i], mx, my)) {
@@ -949,6 +1010,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             EnsureSearchCaretVisible();
             ResetCaretBlink();
             if (activeTab_ == MainTab::Performance) SwitchTab(MainTab::Processes);
+            else if (activeTab_ == MainTab::Recorder && !recorder_.IsActive()) {
+                recPickerOpen_ = true;
+                recPickerScrollY_ = 0.0f;
+            }
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         }
@@ -1115,7 +1180,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam == VK_NEXT)  { settingsScrollY_ = std::clamp(settingsScrollY_ + 200.0f, 0.0f, settingsMaxScrollY_); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
             return 0;
         }
-        if (activeTab_ != MainTab::Performance) {
+        if (activeTab_ != MainTab::Performance && activeTab_ != MainTab::Recorder) {
             auto syncProcSelectionKey = [&]() {
                 if (activeTab_ != MainTab::Processes) return;
                 if (selectedRow_ >= 0 && static_cast<size_t>(selectedRow_) < flatRows_.size()) {

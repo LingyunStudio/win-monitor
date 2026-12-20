@@ -50,11 +50,13 @@ enum class S : uint16_t {
     TabPerformance,
     TabServices,
     TabStartup,
+    TabRecorder,
 
     // Search Placeholders
     SearchProcesses,
     SearchServices,
     SearchStartup,
+    SearchRecorder,
 
     // Top Toolbar Buttons
     BtnOverlay,
@@ -421,6 +423,90 @@ enum class S : uint16_t {
     TipOverlayBtnSuppressed,
     BadgeHostFmt,          // "宿主: %s"
     CopyHostApp,           // "宿主应用: "
+
+    // Resource Recorder & Auto-Chart Report
+    RecStartBtn,
+    RecStopBtn,
+    RecPauseBtn,
+    RecResumeBtn,
+    RecDurationManual,
+    RecDuration1m,
+    RecDuration5m,
+    RecDuration15m,
+    RecDuration30m,
+    RecDuration60m,
+    RecAutoExportOn,
+    RecAutoExportOff,
+    RecBtnHtml,
+    RecBtnPng,
+    RecBtnCsv,
+    RecBtnFolder,
+    RecBtnHistoryFmt,      // "历史 (%zu)"
+    RecBtnAddApp,
+    RecBtnDonePick,
+    RecBtnImportPinnedFmt, // "导入钉选 (%zu)"
+    RecBtnClearTargets,
+    RecViewGrid,
+    RecViewCpu,
+    RecViewMem,
+    RecViewDisk,
+    RecViewExtra,
+    RecBaselineOn,
+    RecBaselineOff,
+    RecStatusRecFmt,       // "录制中 · %s · %zu 采样"
+    RecStatusRecTimedFmt,  // "录制中 · %s / %s · %zu 采样"
+    RecStatusPausedFmt,    // "已暂停 · %s · %zu 采样"
+    RecStatusDoneFmt,      // "已完成 · 时长 %s · %zu 采样"
+    RecStatusIdleFmt,      // "就绪 · 已选 %zu 个软件"
+    RecStatusIdleEmpty,    // "请选择要监测记录的软件"
+    RecChartCpuTitle,
+    RecChartMemTitle,
+    RecChartDiskTitle,
+    RecChartCommitTitle,
+    RecChartThreadsTitle,
+    RecChartHandlesTitle,
+    RecChartProcsTitle,
+    RecSubCommit,
+    RecSubThreads,
+    RecSubHandles,
+    RecSubProcs,
+    RecColApp,
+    RecColCpuAvgPeak,
+    RecColMemAvgPeak,
+    RecColMemDelta,
+    RecColDiskAvgPeak,
+    RecColPeakPth,
+    RecPickerTitle,
+    RecPickerHint,
+    RecBannerSavedFmt,     // "已自动生成图表报告：%s"
+    RecBannerOpenHtml,
+    RecBannerOpenPng,
+    RecBannerOpenDir,
+    RecMenuAddTarget,
+    RecMenuRemoveTarget,
+    RecMenuQuickRecord,
+    RecFooterBtn,
+    RecFooterAdded,
+    RecBadgeRecording,
+    RecTrayStopFmt,        // "停止录制并生成图表 (%s)"
+    RecBalloonTitle,
+    RecBalloonBodyFmt,     // "已完成 %s 录制并自动生成图表报告"
+    RecNeedTargetHint,
+    RecSysTotalLabel,
+    RecPeakFmt,            // "峰值 %s"
+    RecTipStart,
+    RecTipDuration,
+    RecTipInterval,
+    RecTipAutoExport,
+    RecTipExportHtml,
+    RecTipExportPng,
+    RecTipExportCsv,
+    RecTipOpenDir,
+    RecStatusBarFmt,       // "软件监测录制 · 已选 %zu 项 · 历史记录 %zu 份"
+    TipOvRecordStart,
+    TipOvRecordStop,
+    OvMenuRecordStart,
+    OvMenuRecordStop,
 
     Count
 };

@@ -230,7 +230,50 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     settings_.dashboardMetrics = { MetricKind::Cpu, MetricKind::Memory, MetricKind::Disk, MetricKind::Network };
     RebuildRowsOnly();
 
-    // 3c. English & Japanese Live i18n Preview Verification!
+    // 3c. Resource Recorder & Auto-Chart Report Preview (Light Picker, Light Charts, Dark Charts, PNG & HTML export!)
+    {
+        settingsOpen_ = false;
+        activeTab_ = MainTab::Recorder;
+        recorder_.LoadPreviewDemoSession(grouper_, sysSnap_, collector_.GetCpuBrandString());
+
+        // App Picker view
+        recPickerOpen_ = true;
+        renderMainTo(L"main_light_recorder_picker.bmp");
+
+        // 2x2 Charts + Auto-Saved Banner + Summary Table + Interactive Crosshair Tooltip (Light Mode)
+        recPickerOpen_ = false;
+        recBannerDismissed_ = false;
+        recChartFocus_ = RecorderChartFocus::Grid2x2;
+        recHoverSampleIdx_ = 88;
+        recHoverChartKind_ = 0;
+        recHoverMouseDip_ = D2D1::Point2F(310.0f, 225.0f);
+        renderMainTo(L"main_light_recorder_charts.bmp");
+
+        // Real standalone PNG, HTML & CSV exports from the demo session
+        if (const auto* demoSess = recorder_.GetViewedSession()) {
+            ResourceRecorder::ExportPngChartReport(d2dFactory_.Get(), dwriteFactory_.Get(), theme_, *demoSess, outDir + L"\\recorder_export_light.png");
+            ResourceRecorder::ExportHtmlReport(*demoSess, outDir + L"\\recorder_export_light.html", false);
+            ResourceRecorder::ExportCsvReport(*demoSess, outDir + L"\\recorder_export_demo.csv");
+        }
+
+        // Dark Mode (Obsidian Dark) Recorder Charts + Dark PNG export
+        settings_.themePreset = AppThemePreset::ObsidianDark;
+        settings_.isDarkTheme = true;
+        theme_ = ThemePalette::Resolve(settings_);
+        renderMainTo(L"main_dark_recorder_charts.bmp");
+        if (const auto* demoSess = recorder_.GetViewedSession()) {
+            ResourceRecorder::ExportPngChartReport(d2dFactory_.Get(), dwriteFactory_.Get(), theme_, *demoSess, outDir + L"\\recorder_export_dark.png");
+        }
+
+        // Restore Light mode and clear hover state
+        recHoverSampleIdx_ = -1;
+        recHoverChartKind_ = -1;
+        settings_.themePreset = AppThemePreset::PorcelainLight;
+        settings_.isDarkTheme = false;
+        theme_ = ThemePalette::Resolve(settings_);
+    }
+
+    // 3d. English & Japanese Live i18n Preview Verification!
     I18n::SetLanguage(AppLanguage::EnUS);
     settings_.language = AppLanguage::EnUS;
     settingsOpen_ = true;
@@ -275,6 +318,37 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     // 5. Verify new sleek vertical MiniCard, locked StandardCard, and narrow widths (70%)!
     renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::MiniCard,     L"overlay_mini_clean.bmp",      false);
     renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::MiniCard,     L"overlay_mini_pinned.bmp",     true);
+
+    // 5b. Verify MiniCard Hover Toolbar (with Record button) + Pinned Process Recording Dot (Idle & Recording)!
+    {
+        settings_.overlayStyle = OverlayStyle::LightTranslucent;
+        settings_.overlayLayout = OverlayLayout::MiniCard;
+        settings_.overlayOpacity = 78;
+        overlay_.ApplySettings(settings_);
+        overlay_.UpdateData(sysSnap_, watchedSnapshots_);
+        float ow = 0, oh = 0;
+        overlay_.ComputeDesiredDipSize(ow, oh);
+        const float hoverH = oh + 22.0f;
+
+        // Idle hover bar (showing Record icon button)
+        overlay_.SetRecordingState(false, false, {});
+        SaveDcRenderToBmp(d2dFactory_.Get(), static_cast<uint32_t>(ow + 20), static_cast<uint32_t>(hoverH + 20),
+                          outDir + L"\\overlay_mini_hover_idle.bmp", [&](ID2D1DCRenderTarget* dcRt) {
+            dcRt->Clear(ColorHex(0xFFFFFF));
+            overlay_.RenderPreviewAt(dcRt, 10.0f, 10.0f, ow, hoverH, true);
+        });
+
+        // Active recording hover bar (showing Stop icon + little crimson dot in front of pinned processes!)
+        std::unordered_set<std::wstring> recKeys;
+        for (const auto& w : watchedSnapshots_) recKeys.insert(w.groupKey);
+        overlay_.SetRecordingState(true, false, recKeys);
+        SaveDcRenderToBmp(d2dFactory_.Get(), static_cast<uint32_t>(ow + 20), static_cast<uint32_t>(hoverH + 20),
+                          outDir + L"\\overlay_mini_hover_recording.bmp", [&](ID2D1DCRenderTarget* dcRt) {
+            dcRt->Clear(ColorHex(0xFFFFFF));
+            overlay_.RenderPreviewAt(dcRt, 10.0f, 10.0f, ow, hoverH, true);
+        });
+        overlay_.SetRecordingState(false, false, {});
+    }
     overlay_.SetClickThrough(true);
     renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::StandardCard, L"overlay_standard_locked.bmp", true);
     overlay_.SetClickThrough(false);
