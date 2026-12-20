@@ -2,29 +2,34 @@
 
 **简体中文** | [繁體中文](docs/README.zh-TW.md) | [English](docs/README.en.md) | [日本語](docs/README.ja.md)
 
-[![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=1f2329)](https://github.com/LingyunStudio/win-monitor/releases/latest)
+[![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=2456bd)](https://github.com/LingyunStudio/win-monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
 
-基于 **C++20 + Win32 + Direct2D / DirectWrite** 打造的轻量级高性能 Windows 系统资源监视器。零第三方框架依赖，默认采用通透清爽的 **瓷白底色与深蓝强调色**，主界面稳态私有工作集内存约 **15 MB**，关闭至托盘后台常驻仅 **< 1 MB**，打开悬浮窗内存占用约**6MB**。
+WinMonitor 是一款适用于 Windows 10 / 11 x64 的轻量系统监视器。按应用查看 CPU、内存和磁盘占用，将常用应用钉选到桌面悬浮窗，或录制一段时间的资源变化，找出卡顿发生时的峰值。
 
-![WinMonitor 主界面与 3 种桌面悬浮窗样式](docs/images/winmonitor-showcase.png)
+**[下载 WinMonitor.exe](https://github.com/LingyunStudio/win-monitor/releases/latest/download/WinMonitor.exe)** · x64 · 885 KiB · [v1.6.0 更新日志](https://github.com/LingyunStudio/win-monitor/releases/tag/v1.6.0)
 
-## 快速下载与使用
+下载后双击运行，无需安装。使用旧版时，可在 **设置 → 常规** 中检查更新。程序使用 C++20、Win32 和 Direct2D / DirectWrite 构建，无需单独安装 VC++ 运行库或 .NET。
 
-- 前往 **[GitHub Releases 最新版本](https://github.com/LingyunStudio/win-monitor/releases/latest)** 下载 `WinMonitor.exe`（单文件约 885 KiB）。
-- **真正纯绿色免安装**：已静态链接运行时，无需安装 VC++ 运行库或 .NET，任意 64 位 Windows 10（1703+）/ Windows 11 电脑**双击即用**。
-- **内置在线自动更新 + Release Notes**：软件内自动检查 GitHub Releases（优先使用系统代理，无代理自动直连），支持当前版本与新版本对比、直接浏览更新日志（Release Notes）与一键下载替换重启，同时内置仓库 Releases 直达地址（支持一键打开与复制）。
+## 用 v1.6.0 录制应用资源占用
 
----
+1. 打开 **录制 → 选择软件**，勾选最多 8 个应用，点击 **完成选择**。也可以用 **导入钉选** 加入悬浮窗中的应用。
+2. 选择采样间隔（0.5、1、2 或 5 秒），点击 **开始录制**。例如，设为 5 分钟、每秒采样一次，然后复现一次卡顿。录制期间可以暂停和继续。
+3. 点击 **停止并生成**，或等待定时录制结束。在图表上移动鼠标，比较同一时刻各应用的 CPU、私有工作集和磁盘 I/O。打开 **系统基线** 可对照整机负载。
+4. 开启 **自动保存** 后，录制结束时会生成交互式 HTML 报告和 PNG 图片。点击 **报告目录** 查看文件，或选择 **导出 CSV** 分析采样数据。 报告默认保存在 `%USERPROFILE%\Documents\WinMonitor Reports`。
 
-## 界面预览
+**历史记录** 只保留本次运行中最近 12 次完成的录制。需要长期留存时，请在退出前保存报告。
 
-| 性能 2×2 实时图表（含多硬盘与 GPU） | 深色主题（午夜深蓝） |
+![录制页示例，使用演示数据](docs/images/recorder-light.png)
+
+## 实时监控与进程排序
+
+顶部监控栏和 **性能** 页共用四项指标。点击顶部的 CPU、内存或硬盘指标可直接按该项排序。彩条长度以当前筛选结果中的最大值为基准，便于比较各进程的相对占用。
+
+| 浅色主题 · CPU、内存、硬盘与 GPU | 午夜深蓝 · 网络上下行对比 |
 | :---: | :---: |
-| ![WinMonitor 性能视图](docs/images/main-performance-light.png) | ![WinMonitor 深色主题](docs/images/main-processes-dark.png) |
-
----
+| ![浅色主题 · CPU、内存、硬盘与 GPU](docs/images/main-performance-light.png) | ![午夜深蓝 · 网络上下行对比](docs/images/main-performance-dark.png) |
 
 ## 核心特性
 
@@ -41,6 +46,11 @@
 - **按需加载服务与启动项**：切换到 **服务** / **启动项** 标签时才动态查询，离开后自动释放内存；支持服务启停/重启与开机启动项一键启用/禁用。
 
 ### 3. 高可读性深色透明桌面悬浮窗 & 钉选监控
+
+| 标准卡片 | 紧凑横条 | 精简卡片 |
+| :---: | :---: | :---: |
+| ![标准卡片](docs/images/overlay-dark-glass.png) | ![紧凑横条](docs/images/overlay-compact-bar.png) | ![精简卡片](docs/images/overlay-mini-clean.png) |
+
 - **每像素 Alpha 预乘渲染 & 3 种鲜明布局**：通过 `UpdateLayeredWindow` 实现顺滑通透悬浮窗，提供 **深色透明（默认）**、**极暗通透**、**跟随主题**、**浅色透明** 4 种样式与 **标准卡片**、**紧凑横条**、**精简卡片（竖版无标题极简胶囊，悬停浮现快捷操作栏）** 3 种布局，不透明度支持 `35%–100%` 实时预览微调。
 - **窗口宽度自由调节 & 贴边智能锚定**：支持在 **设置 → 悬浮窗** 中通过滑块（`70%–140%`）或**直接拖动悬浮窗左右边缘**自由缩放宽度，窄幅下自动适配排版；当悬浮窗靠屏幕右边缘或底边缘放置时，锁定穿透或调整尺寸会自动保持贴边锚定不偏移。
 - **钉选监控、多屏全屏自动隐藏 & 状态记忆**：点击进程左侧图钉图标即可将 1 个或多个应用组钉选至悬浮窗，实时汇总整棵进程树的 CPU 与私有工作集内存；支持鼠标穿透模式（`Ctrl+Alt+U` 解锁）、全屏应用自动让路（多显示器独立感知当前显示器全屏状态）以及自动记忆悬浮窗开启状态并在重启/开机自启时恢复。
@@ -87,6 +97,8 @@
     │   ├── nt_queries_meta.cpp           # 进程静态元数据缓存与命令行角色归因
     │   ├── nt_queries_devices.cpp        # 多物理硬盘、网络接口与 D3DKMT GPU/显存
     │   ├── nt_queries_system.cpp         # 服务、启动项、优先级 / EcoQoS / 挂起控制
+    │   ├── resource_recorder.h / .cpp    # 录制会话与统计
+    │   ├── resource_recorder_export.cpp  # HTML、PNG 和 CSV 导出
     │   └── process_grouper.h / .cpp      # 4 层智能应用分组树、过滤、排序与钉选汇总
     ├── ui/
     │   ├── ui_drawing.h                  # 纯 Direct2D 矢量图标与原生控件原语
@@ -101,7 +113,8 @@
     │       ├── main_window_views.cpp     # 导航栏、四项实时指标、状态栏
     │       ├── main_window_process_table.cpp # 虚拟化进程树 / 平铺详情表格
     │       ├── main_window_tabs.cpp      # 性能 2×2 视图（多硬盘/GPU）、服务、启动项
-    │       ├── main_window_settings.cpp  # 原生 WinUI 3 设置页与 5 选 4 指标配置
+    │       ├── main_window_recorder.cpp  # 应用选择、趋势图与录制历史
+    │       ├── main_window_settings.cpp  # Direct2D 设置页与 5 选 4 指标配置
     │       ├── main_window_actions.cpp   # 进程/服务/启动项右键菜单、托盘菜单与动作
     │       ├── main_window_search.cpp    # DirectWrite 搜索框命中测试、选区与编辑
     │       ├── main_window_input.cpp     # 窗口消息分发、鼠标/键盘/光标交互
@@ -116,8 +129,11 @@
 
 环境要求：Windows 10 / 11 (x64)、CMake 3.20+、MSVC (Visual Studio Build Tools, C++20)。
 
+在 **x64 Native Tools Command Prompt for VS** 中运行以下命令。使用 `build.bat` 时，请先将脚本中的 Visual Studio 和 CMake 路径改为本机安装路径。
+
 ```bat
-build.bat
+cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
 ```
 
 编译产物位于 `build\WinMonitor.exe`（单文件约 885 KiB，静态链接 CRT，无需安装 VC++ 运行库，任意 64 位 Win10/11 电脑开箱即用）。

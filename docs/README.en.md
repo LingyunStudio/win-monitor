@@ -2,29 +2,34 @@
 
 [简体中文](../README.md) | [繁體中文](README.zh-TW.md) | **English** | [日本語](README.ja.md)
 
-[![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=1f2329)](https://github.com/LingyunStudio/win-monitor/releases/latest)
+[![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=2456bd)](https://github.com/LingyunStudio/win-monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
 
-A lightweight, high-performance native Windows system resource monitor built with **C++20 + Win32 + Direct2D / DirectWrite**. Zero third-party frameworks, a **porcelain white interface with deep blue accents**, ~**15 MB** active Private Working Set, **< 1 MB** when minimized to the system tray, and ~**6 MB** with the desktop overlay open.
+A lightweight system monitor for Windows 10 and 11 x64. Compare CPU, memory and disk usage by app, pin apps to a desktop overlay, or record a session to see what spiked during a slowdown. The default report folder is `%USERPROFILE%\Documents\WinMonitor Reports`.
 
-![WinMonitor Main Window & 3 Desktop Overlay Layouts](images/winmonitor-showcase.png)
+**[Download WinMonitor.exe](https://github.com/LingyunStudio/win-monitor/releases/latest/download/WinMonitor.exe)** · x64 · 885 KiB · [v1.6.0 release notes](https://github.com/LingyunStudio/win-monitor/releases/tag/v1.6.0)
 
-## Quick Download
+Double-click the downloaded file to run it. To update an existing copy, open **Settings → General**. WinMonitor uses C++20, Win32 and Direct2D / DirectWrite. No installer, separate VC++ Redistributable or .NET runtime is required.
 
-- Grab the latest standalone `WinMonitor.exe` (~885 KiB) from **[GitHub Releases](https://github.com/LingyunStudio/win-monitor/releases/latest)**.
-- **Zero-Dependency Portable Binary**: Statically linked CRT — no installer, no VC++ Redistributable, and no .NET required. Double-click to run on any 64-bit Windows 10 (1703+) or Windows 11 PC.
-- **Built-in Online Auto-Updater & Release Notes**: Automatically checks GitHub Releases (system proxy first, direct fallback), displays side-by-side `Current → New` version comparison and formatted Release Notes right inside Settings, and updates in-place with one click.
+## Record app resource usage in v1.6.0
 
----
+1. Open **Record → Pick Apps**, select up to 8 apps and click **Done**. You can also use **Import Pinned** to add apps from the overlay.
+2. Pick a sampling interval of 0.5, 1, 2 or 5 seconds and click **Start**. To investigate a slowdown, try a five-minute recording with one sample per second, then repeat the action that triggers it. You can pause and resume.
+3. Click **Stop & Chart** or let the timer finish. Hover over a chart to compare CPU, private working set and disk I/O at the same instant. Turn on **Sys Line** to compare against system activity.
+4. With **Auto-Save** on, WinMonitor saves an interactive HTML report and a PNG chart at the end of each recording. Click **Folder** to find them or **CSV** to export the samples.
 
-## Screenshots
+**History** holds the 12 most recent completed recordings from the current run. Save reports before quitting if you want to keep them.
 
-| 2×2 Performance View (Multi-Drive & GPU) | Midnight Navy Dark Theme |
+![Recording view with sample data](images/recorder-light.png)
+
+## Live metrics and process sorting
+
+The top bar and **Performance** tab share four configurable metrics. Click CPU, Memory or Storage in the top bar to sort processes by that metric. Bars scale to the largest value in the filtered results so you can compare relative usage.
+
+| Light theme with GPU activity | Midnight Navy with network traffic |
 | :---: | :---: |
-| ![WinMonitor Performance View](images/main-performance-light.png) | ![WinMonitor Dark Theme](images/main-processes-dark.png) |
-
----
+| ![Light theme with GPU activity](images/main-performance-light.png) | ![Midnight Navy with network traffic](images/main-performance-dark.png) |
 
 ## Key Features
 
@@ -41,6 +46,11 @@ A lightweight, high-performance native Windows system resource monitor built wit
 - **On-Demand Services & Startup Apps**: Lazily loaded only when viewing the **Services** or **Startup** tabs and freed immediately upon leaving; supports starting/stopping/restarting Windows services and toggling startup items.
 
 ### 3. Translucent Floating Overlay & Pinned App Monitoring
+
+| Standard card | Compact bar | Mini card |
+| :---: | :---: | :---: |
+| ![Standard card](images/overlay-dark-glass.png) | ![Compact bar](images/overlay-compact-bar.png) | ![Mini card](images/overlay-mini-clean.png) |
+
 - **Per-Pixel Premultiplied Alpha (`UpdateLayeredWindow`)**: Four calibrated styles (**Dark Glass**, **Sheer HUD**, **Theme**, **Light Glass**), three distinct layouts (**Standard Card**, **Compact Bar**, and a sleek headerless vertical **Mini Card** capsule with hover-only quick controls), plus live `35%–100%` opacity preview.
 - **Adjustable Width & Smart Edge Anchoring**: Resize overlay width (`70%–140%`) via the Settings slider or by **dragging the left/right edges** directly on the desktop, with responsive narrow-width typography. Nearest-edge anchoring keeps overlays flush against the right or bottom screen edge when locking click-through or resizing.
 - **Pinned Apps, Multi-Monitor Fullscreen Auto-Hide & State Memory**: Click the pin icon on any process group to monitor aggregated CPU & Private Working Set across its entire process tree directly inside the overlay, with click-through mode (`Ctrl+Alt+U` to unlock), per-monitor fullscreen auto-hide (remains hidden even when moving focus to another monitor), and automatic persistence of the overlay open state across restarts.
@@ -87,6 +97,8 @@ A lightweight, high-performance native Windows system resource monitor built wit
     │   ├── nt_queries_meta.cpp           # Static process metadata cache & command-line role parser
     │   ├── nt_queries_devices.cpp        # Multi-drive storage, network interfaces & D3DKMT GPU/VRAM
     │   ├── nt_queries_system.cpp         # Services, startup apps, Priority / EcoQoS / Suspend controls
+    │   ├── resource_recorder.h / .cpp    # Recording sessions and statistics
+    │   ├── resource_recorder_export.cpp  # HTML, PNG and CSV exports
     │   └── process_grouper.h / .cpp      # 4-layer grouping tree, filtering, sorting & pinned totals
     ├── ui/
     │   ├── ui_drawing.h                  # Pure Direct2D vector icons & native UI primitives
@@ -101,7 +113,8 @@ A lightweight, high-performance native Windows system resource monitor built wit
     │       ├── main_window_views.cpp     # Nav toolbar, live metrics bar & status bar
     │       ├── main_window_process_table.cpp # Virtualized grouped tree / flat details table
     │       ├── main_window_tabs.cpp      # 2×2 Performance (multi-drive & GPU), Services & Startup
-    │       ├── main_window_settings.cpp  # Native WinUI 3 settings page & 4-of-5 metric picker
+    │       ├── main_window_recorder.cpp  # App picker, charts and history
+    │       ├── main_window_settings.cpp  # Direct2D settings page & 4-of-5 metric picker
     │       ├── main_window_actions.cpp   # Process/Service/Startup/Tray context menus & actions
     │       ├── main_window_search.cpp    # DirectWrite search hit-testing, selection & editing
     │       ├── main_window_input.cpp     # Main window WndProc, mouse, keyboard & cursor handling
@@ -116,8 +129,11 @@ A lightweight, high-performance native Windows system resource monitor built wit
 
 Requirements: Windows 10 / 11 (x64), CMake 3.20+, MSVC (Visual Studio Build Tools, C++20).
 
+Run these commands in the **x64 Native Tools Command Prompt for VS**. If you use `build.bat`, adjust the Visual Studio and CMake paths in the script first.
+
 ```bat
-build.bat
+cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
 ```
 
 Output binary: `build\WinMonitor.exe` (~885 KiB standalone executable, statically linked CRT — zero VC++ Redistributable required, runs out of the box on any 64-bit Windows 10/11 PC).

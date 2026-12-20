@@ -2,29 +2,34 @@
 
 [简体中文](../README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | **日本語**
 
-[![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=1f2329)](https://github.com/LingyunStudio/win-monitor/releases/latest)
+[![Release](https://img.shields.io/github/v/release/LingyunStudio/win-monitor?label=Release&color=2456bd)](https://github.com/LingyunStudio/win-monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1f2329)
 ![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2F%20Direct2D-1f2329)
 
-**C++20 + Win32 + Direct2D / DirectWrite** のみで構築された、超軽量・高性能な Windows システムリソースモニターです。外部フレームワーク不使用、落ち着いた **白を基調に深い青をアクセントにしたネイティブ UI** を採用し、メイン画面表示時のプライベートワーキングセットは約 **15 MB**、タスクトレイ格納時は **1 MB 未満**、デスクトップオーバーレイ表示時でも約 **6 MB** で常駐します。
+Windows 10 / 11 x64 向けの軽量システムモニターです。アプリごとの CPU、メモリ、ディスク使用量を比較し、よく使うアプリをデスクトップにピン留めできます。負荷の推移を記録して、動作が重くなった時点の状況も確認できます。
 
-![WinMonitor メイン画面と 3 種類のデスクトップオーバーレイ](images/winmonitor-showcase.png)
+**[WinMonitor.exe をダウンロード](https://github.com/LingyunStudio/win-monitor/releases/latest/download/WinMonitor.exe)** · x64 · 885 KiB · [v1.6.0 のリリースノート](https://github.com/LingyunStudio/win-monitor/releases/tag/v1.6.0)
 
-## ダウンロード
+ダウンロードしたファイルをダブルクリックすると起動します。旧バージョンからの更新は **設定 → 一般** で確認できます。C++20、Win32、Direct2D / DirectWrite を使用しており、VC++ 再頒布可能パッケージや .NET の追加インストールは不要です。
 
-- **[GitHub Releases 最新版](https://github.com/LingyunStudio/win-monitor/releases/latest)** から `WinMonitor.exe`（約 885 KiB）をダウンロードしてください。
-- **依存関係ゼロのポータブル版**：CRT 静的リンク済みのため、VC++ 再頒布可能パッケージや .NET は不要です。64 ビット Windows 10 (1703+) / Windows 11 でそのまま実行できます。
-- **自動アップデート内蔵 + リリースノート表示**：システムプロキシ優先（未設定時は直接接続）で GitHub Releases を確認し、現在バージョンとの比較とリリースノート（Release Notes）を設定画面内で確認してワンクリック更新できます。
+## v1.6.0 でアプリの負荷を記録する
 
----
+1. **記録 → アプリ選択** で最大 8 個のアプリを選び、**選択完了** をクリックします。**ピン留め取込** でオーバーレイのアプリを追加することもできます。
+2. 記録間隔を 0.5、1、2、5 秒から選び、**記録開始** をクリックします。例えば、記録時間を 5 分、間隔を 1 秒に設定して、動作が重くなる操作を繰り返します。途中で一時停止や再開もできます。
+3. **停止・図表化** をクリックするか、設定した時間が経過するまで待ちます。グラフにマウスを合わせると、同じ時刻の CPU、プライベートワーキングセット、ディスク I/O を比較できます。**全体基準** でシステム全体の負荷も確認できます。
+4. **自動保存** をオンにすると、記録終了時にインタラクティブな HTML レポートと PNG 画像が保存されます。**保存先** からファイルを開けます。**CSV** で測定データを書き出すこともできます。 レポートの既定の保存先は `%USERPROFILE%\Documents\WinMonitor Reports` です。
 
-## スクリーンショット
+**履歴** には、今回の起動中に完了した直近 12 件の記録が残ります。後で見返す場合は、終了前にレポートを保存してください。
 
-| パフォーマンス 2×2 グラフ（マルチドライブ・GPU 対応） | ダークテーマ（ミッドナイト） |
+![サンプルデータを使った記録画面](images/recorder-light.png)
+
+## リアルタイム表示とプロセスの並べ替え
+
+上部のモニター欄と **パフォーマンス** タブには同じ 4 項目が表示されます。CPU、メモリ、ストレージをクリックすると、その項目でプロセスを並べ替えられます。棒の長さは絞り込み結果の最大値を基準にしています。
+
+| ライトテーマと GPU 使用率 | ダークテーマとネットワークの送受信 |
 | :---: | :---: |
-| ![WinMonitor パフォーマンス画面](images/main-performance-light.png) | ![WinMonitor ダークテーマ](images/main-processes-dark.png) |
-
----
+| ![ライトテーマと GPU 使用率](images/main-performance-light.png) | ![ダークテーマとネットワークの送受信](images/main-performance-dark.png) |
 
 ## 主な機能
 
@@ -41,6 +46,11 @@
 - **オンデマンドのサービス / スタートアップ管理**：該当タブを開いた時のみ取得し、タブ移動時にメモリを解放。サービスの開始/停止/再起動およびスタートアップの有効/無効切替に対応。
 
 ### 3. 高視認性ダーク透過オーバーレイ & ピン留め監視
+
+| 標準カード | コンパクトバー | ミニカード |
+| :---: | :---: | :---: |
+| ![標準カード](images/overlay-dark-glass.png) | ![コンパクトバー](images/overlay-compact-bar.png) | ![ミニカード](images/overlay-mini-clean.png) |
+
 - **ピクセル単位アルファ合成（`UpdateLayeredWindow`）**：**ダーク透過（標準）**・**極暗 HUD**・**テーマ連動**・**ライト透過** の 4 スタイルと **標準カード**・**コンパクトバー**・**ミニカード（タイトルなしの縦型極小カプセル、ホバー時のみ操作バー表示）** の 3 レイアウトを搭載。不透明度 `35%–100%` のリアルタイムプレビュー調整に対応。
 - **幅の自由調整 & 画面端スマートアンカー**：設定のスライダー（`70%–140%`）または**オーバーレイ左右端の直接ドラッグ**で幅を調整可能。画面右端・下端付近では、クリック透過ロックや幅変更時も端への密着を維持します。
 - **ピン留め監視・マルチモニター全画面自動非表示・表示状態の記憶**：プロセス左側のピンアイコンをクリックすると、アプリグループ全体の CPU・メモリ合算値をオーバーレイに常時表示できます。クリック透過モード（`Ctrl+Alt+U` で解除）、他モニター操作中も全画面状態を維持するマルチモニター対応の自動非表示、および再起動時のオーバーレイ表示状態の自動復元に対応しています。
@@ -70,8 +80,11 @@
 
 動作環境：Windows 10 / 11 (x64)、CMake 3.20+、MSVC (Visual Studio Build Tools, C++20)。
 
+**x64 Native Tools Command Prompt for VS** で以下を実行します。`build.bat` を使う場合は、先にスクリプト内の Visual Studio と CMake のパスを環境に合わせて変更してください。
+
 ```bat
-build.bat
+cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
 ```
 
 ビルド成果物：`build\WinMonitor.exe`（単一実行ファイル約 885 KiB、CRT 静的リンク済み・VC++ 再頒布可能パッケージ不要で 64 ビット Windows 10/11 ですぐに動作）。
