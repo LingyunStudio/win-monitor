@@ -3,6 +3,14 @@
 using namespace MwInternal;
 
 namespace {
+I18n::S TabLabel(MainTab tab) {
+    static constexpr I18n::S labels[] = {
+        I18n::S::TabProcesses, I18n::S::TabPerformance, I18n::S::TabServices,
+        I18n::S::TabStartup, I18n::S::TabRecorder
+    };
+    return labels[static_cast<size_t>(tab)];
+}
+
 void DrawTabIcon(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1StrokeStyle* stroke,
                  MainTab tab, float x, float y) {
     auto line = [&](float x0, float y0, float x1, float y1) {
@@ -53,13 +61,6 @@ void MainWindow::RenderSidebar(float railW, float topY, float H, bool compact) {
     const float itemH = 34.0f;
     const float itemGap = 3.0f;
 
-    const wchar_t* tabLabels[5] = {
-        I18n::Tr(I18n::S::TabProcesses),
-        I18n::Tr(I18n::S::TabPerformance),
-        I18n::Tr(I18n::S::TabServices),
-        I18n::Tr(I18n::S::TabStartup),
-        I18n::Tr(I18n::S::TabRecorder)
-    };
     const int ids[5] = { 1, 2, 11, 12, 27 };
     D2D1_RECT_F* tabs[5] = { &rcTabProc_, &rcTabPerf_, &rcTabSvc_, &rcTabStartup_, &rcTabRecorder_ };
 
@@ -106,7 +107,8 @@ void MainWindow::RenderSidebar(float railW, float topY, float H, bool compact) {
             fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(fg);
-            rt_->DrawTextW(tabLabels[i], static_cast<UINT32>(std::wcslen(tabLabels[i])), fmtNav_.Get(),
+            const auto label = I18n::Tr(TabLabel(tab));
+            rt_->DrawTextW(label, static_cast<UINT32>(std::wcslen(label)), fmtNav_.Get(),
                            D2D1::RectF(rc.left + 35.0f, rc.top, rc.right - (recording ? 20.0f : 8.0f), rc.bottom), brush_.Get());
         }
 
@@ -214,156 +216,83 @@ void MainWindow::RenderSidebar(float railW, float topY, float H, bool compact) {
 }
 
 void MainWindow::RenderNavToolbar(float contentL, float W, float barY, float barH) {
-    const float padR = 12.0f;
-    const float y0 = barY;
-    const float y1 = barY + barH;
-    const float midY = (y0 + y1) * 0.5f;
-    const float btnSz = barH; // 34x34 square icon buttons aligned with search box & sidebar items
-    const float btnGap = 5.0f;
-    const uint8_t langIdx = I18n::ActiveLangIndex();
-    float rx = W - padR;
+    using S = I18n::S;
+    const float y0 = barY, y1 = barY + barH, midY = barY + barH * 0.5f;
+    const auto title = I18n::Tr(settingsOpen_ ? S::TipSettings : TabLabel(activeTab_));
+    const float titleR = contentL + std::ceil(MeasureTextWidthDip(title, fmtPageTitle_.Get(), 240)) + 4;
+    fmtPageTitle_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    fmtPageTitle_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    brush_->SetColor(theme_.textPrimary);
+    rt_->DrawTextW(title, static_cast<UINT32>(std::wcslen(title)), fmtPageTitle_.Get(),
+                   D2D1::RectF(contentL, y0, titleR, y1), brush_.Get());
 
-    // 1. Far-right global utility cluster: [Overlay] [Unlock?] [Pinned] [Refresh Rate]
-    float rateW = (settings_.refreshIntervalMs == 0 && langIdx == 3) ? 66.0f : 58.0f;
-    rcBtnRefreshRate_ = D2D1::RectF(rx - rateW, y0, rx, y1);
-    rx = rcBtnRefreshRate_.left - btnGap;
+    rcBtnRunTask_ = rcBtnRefreshRate_ = rcBtnUnlockOverlay_ = rcBtnOverlay_ = {};
+    rcSearchBox_ = rcSearchClear_ = {};
+    if (settingsOpen_) return;
 
-    const size_t watchedCount = grouper_.GetWatchedCount();
-    wchar_t watchCountBuf[16]{};
-    float watchBtnW = btnSz;
-    if (watchedCount > 0) {
-        std::swprintf(watchCountBuf, 16, L"%zu", watchedCount);
-        watchBtnW = std::max(46.0f, std::ceil(MeasureTextWidthDip(watchCountBuf, fmtBadge_.Get(), 40.0f)) + 32.0f);
-    }
-    rcBtnOnlyWatched_ = D2D1::RectF(rx - watchBtnW, y0, rx, y1);
-    rx = rcBtnOnlyWatched_.left - btnGap;
-
-    if (overlay_.IsVisible() && overlay_.IsClickThrough()) {
-        rcBtnUnlockOverlay_ = D2D1::RectF(rx - btnSz, y0, rx, y1);
-        rx = rcBtnUnlockOverlay_.left - btnGap;
-    } else {
-        rcBtnUnlockOverlay_ = D2D1::RectF(0, 0, 0, 0);
-    }
-
-    rcBtnOverlay_ = D2D1::RectF(rx - btnSz, y0, rx, y1);
-
-    // Subtle hairline separator between Task Actions and Global Utilities
-    const float divX = std::floor(rcBtnOverlay_.left - 7.0f) + 0.5f;
-    brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawLine(D2D1::Point2F(divX, midY - 8.0f), D2D1::Point2F(divX, midY + 8.0f), brush_.Get(), 1.0f);
-    rx = divX - 7.5f;
-
-    // 2. Task & Row Action icon-only cluster (moved from bottom-right for clean top-level rhythm)
-    rcBtnRestart_   = D2D1::RectF(0, 0, 0, 0);
-    rcBtnKill_      = D2D1::RectF(0, 0, 0, 0);
-    rcBtnOpenLoc_   = D2D1::RectF(0, 0, 0, 0);
-    rcBtnRecordRow_ = D2D1::RectF(0, 0, 0, 0);
-    rcBtnSecAction_ = D2D1::RectF(0, 0, 0, 0);
-    rcBtnRunTask_   = D2D1::RectF(0, 0, 0, 0);
-
-    enum class ActionTone : uint8_t { Neutral, Danger, Accent, Green, Amber };
-    enum class ActionIcon : uint8_t { Kill, Restart, Folder, Record, Plus, Play, Ban };
-
-    auto drawActionIconBtn = [&](D2D1_RECT_F& outRc, int btnId, ActionTone tone, ActionIcon icon, bool activeToggle = false) {
-        outRc = D2D1::RectF(rx - btnSz, y0, rx, y1);
-        rx = outRc.left - btnGap;
-
-        const bool hov = (hoveredBtnId_ == btnId);
-        const bool prs = (pressedBtnId_ == btnId);
-        const bool hot = hov || prs;
-
-        D2D1_COLOR_F bg = theme_.bgSurface;
-        D2D1_COLOR_F fg = hot ? theme_.textPrimary : theme_.textSecondary;
-
-        if (tone == ActionTone::Danger) {
-            bg = hot ? theme_.red : theme_.redSoft;
-            fg = hot ? ColorHex(0xFFFFFF) : theme_.red;
-        } else if (tone == ActionTone::Accent) {
-            bg = hot ? theme_.accent : theme_.accentSoft;
-            fg = hot ? AccentContrastFg(theme_.accent) : theme_.accent;
-        } else if (tone == ActionTone::Green) {
-            bg = hot ? theme_.green : theme_.greenSoft;
-            fg = hot ? ColorHex(0xFFFFFF) : theme_.green;
-        } else if (tone == ActionTone::Amber) {
-            bg = hot ? theme_.amber : theme_.amberSoft;
-            fg = hot ? ColorHex(0xFFFFFF) : theme_.amber;
-        } else if (activeToggle) {
-            bg = theme_.accentSoft;
-            fg = theme_.accent;
-        } else if (prs) {
-            bg = theme_.bgRowSelected;
-        } else if (hov) {
-            bg = theme_.bgRowHover;
-        }
-
-        brush_->SetColor(bg);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(outRc, 8.0f, 8.0f), brush_.Get());
-
-        const float cx = (outRc.left + outRc.right) * 0.5f;
-        switch (icon) {
-        case ActionIcon::Kill:
-            UiDraw::DrawIconKillCircle(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 6.2f, fg);
-            break;
-        case ActionIcon::Restart:
-            UiDraw::DrawIconRestart(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), cx, midY, 6.0f, fg);
-            break;
-        case ActionIcon::Folder:
-            UiDraw::DrawIconFolder(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), cx, midY, 6.2f, fg);
-            break;
-        case ActionIcon::Record: {
-            const D2D1_COLOR_F ringCol = activeToggle ? theme_.accent : fg;
-            const D2D1_COLOR_F dotCol  = activeToggle ? theme_.accent : theme_.red;
-            brush_->SetColor(ringCol);
-            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), 5.8f, 5.8f), brush_.Get(), 1.35f);
-            brush_->SetColor(dotCol);
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), 2.5f, 2.5f), brush_.Get());
-            break;
-        }
-        case ActionIcon::Plus:
-            UiDraw::DrawIconPlus(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 5.2f, fg);
-            break;
-        case ActionIcon::Play:
-            UiDraw::DrawIconPlay(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), cx, midY, 5.8f, fg);
-            break;
-        case ActionIcon::Ban:
-            UiDraw::DrawIconBan(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 6.0f, fg);
-            break;
-        }
+    float rx = W - 12;
+    auto button = [&](D2D1_RECT_F& rc, int id, float width, bool active = false, bool amber = false) {
+        rc = D2D1::RectF(rx - width, y0, rx, y1);
+        rx = rc.left - 6;
+        const bool hot = hoveredBtnId_ == id || pressedBtnId_ == id;
+        brush_->SetColor(active ? (amber ? theme_.amberSoft : theme_.accentSoft) :
+            (pressedBtnId_ == id ? theme_.bgRowSelected : (hot ? theme_.bgRowHover : theme_.bgSurface)));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 7, 7), brush_.Get());
+        return active ? (amber ? theme_.amber : theme_.accent) : (hot ? theme_.textPrimary : theme_.textSecondary);
+    };
+    auto text = [&](D2D1_RECT_F rc, const wchar_t* label, D2D1_COLOR_F fg, float inset) {
+        rc.left += inset;
+        rc.right -= 4;
+        brush_->SetColor(fg);
+        fmtChildName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        fmtChildName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        rt_->DrawTextW(label, static_cast<UINT32>(std::wcslen(label)), fmtChildName_.Get(), rc, brush_.Get());
+    };
+    auto width = [&](const wchar_t* label) {
+        return std::ceil(MeasureTextWidthDip(label, fmtChildName_.Get(), 200));
     };
 
-    if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Processes &&
-        static_cast<size_t>(selectedRow_) < flatRows_.size()) {
-        if (IsSelectedRowExplorer()) {
-            drawActionIconBtn(rcBtnRestart_, 19, ActionTone::Accent, ActionIcon::Restart);
-        } else {
-            drawActionIconBtn(rcBtnKill_, 8, ActionTone::Danger, ActionIcon::Kill);
+    // The recorder owns its sampling interval. Avoid showing two different clocks.
+    if (activeTab_ != MainTab::Recorder) {
+        const bool paused = settings_.refreshIntervalMs == 0;
+        const auto rate = paused ? I18n::Tr(S::BtnPaused) : settings_.refreshIntervalMs == 500 ? L"0.5 s" :
+                          settings_.refreshIntervalMs == 1000 ? L"1.0 s" : L"2.0 s";
+        const auto fg = button(rcBtnRefreshRate_, 6, std::max(64.0f, width(rate) + (paused ? 20 : 35)), paused, true);
+        if (!paused) {
+            const float cx = rcBtnRefreshRate_.left + 15;
+            brush_->SetColor(fg);
+            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), 5.5f, 5.5f), brush_.Get(), 1.3f);
+            rt_->DrawLine(D2D1::Point2F(cx, midY - 3), D2D1::Point2F(cx, midY), brush_.Get(), 1.3f);
+            rt_->DrawLine(D2D1::Point2F(cx, midY), D2D1::Point2F(cx + 2.5f, midY + 1), brush_.Get(), 1.3f);
         }
-        drawActionIconBtn(rcBtnOpenLoc_, 14, ActionTone::Neutral, ActionIcon::Folder);
-        const bool queued = !selectedGroupKey_.empty() && recorder_.HasTarget(selectedGroupKey_);
-        drawActionIconBtn(rcBtnRecordRow_, 26, ActionTone::Neutral, ActionIcon::Record, queued);
-    } else if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Services &&
-               static_cast<size_t>(selectedRow_) < filteredServiceIndices_.size()) {
-        const bool running = (services_[filteredServiceIndices_[selectedRow_]].currentState == SERVICE_RUNNING);
-        drawActionIconBtn(rcBtnSecAction_, 18,
-                          running ? ActionTone::Danger : ActionTone::Green,
-                          running ? ActionIcon::Kill : ActionIcon::Play);
-    } else if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Startup &&
-               static_cast<size_t>(selectedRow_) < filteredStartupIndices_.size()) {
-        const auto& app = startupApps_[filteredStartupIndices_[selectedRow_]];
-        drawActionIconBtn(rcBtnSecAction_, 18,
-                          app.isEnabled ? ActionTone::Amber : ActionTone::Green,
-                          app.isEnabled ? ActionIcon::Ban : ActionIcon::Play);
-        if (!app.exePath.empty()) {
-            drawActionIconBtn(rcBtnOpenLoc_, 14, ActionTone::Neutral, ActionIcon::Folder);
-        }
+        text(rcBtnRefreshRate_, rate, fg, paused ? 4.0f : 22.0f);
     }
-    drawActionIconBtn(rcBtnRunTask_, 15, ActionTone::Neutral, ActionIcon::Plus);
+    if (overlay_.IsVisible() && overlay_.IsClickThrough()) {
+        const auto fg = button(rcBtnUnlockOverlay_, 9, barH, true, true);
+        UiDraw::DrawIconLock(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(),
+                             rcBtnUnlockOverlay_.left + barH / 2, midY, false, fg);
+    }
+    const auto overlayLabel = I18n::Tr(S::SetCatOverlay);
+    const auto overlayFg = button(rcBtnOverlay_, 4, width(overlayLabel) + 40, overlay_.IsVisible());
+    UiDraw::DrawIconOverlayPip(rt_, brush_.Get(), rcBtnOverlay_.left + 17, midY, 7.2f, 5.4f, overlayFg);
+    text(rcBtnOverlay_, overlayLabel, overlayFg, 24);
 
-    // 3. Left search box aligned cleanly with cards & table below
-    const float searchMaxRight = rx - 5.0f;
-    const float searchW = std::min(430.0f, std::max(140.0f, searchMaxRight - contentL));
-    rcSearchBox_ = D2D1::RectF(contentL, y0, contentL + searchW, y1);
+    if (activeTab_ == MainTab::Processes) {
+        const auto run = I18n::Tr(S::SetRunTaskLabel);
+        const auto fg = button(rcBtnRunTask_, 15, width(run) + 40);
+        UiDraw::DrawIconPlus(rt_, brush_.Get(), roundStroke_.Get(), rcBtnRunTask_.left + 16, midY, 5.2f, fg);
+        text(rcBtnRunTask_, run, fg, 24);
+    }
+    if (activeTab_ != MainTab::Performance) {
+        const float left = titleR + 18;
+        const float reserve = activeTab_ == MainTab::Recorder ? 216.0f : 12.0f;
+        RenderSearchBox(D2D1::RectF(left, y0, std::min(left + 350, rx - reserve), y1));
+    }
+}
 
+void MainWindow::RenderSearchBox(const D2D1_RECT_F& box) {
+    rcSearchBox_ = box;
+    const float y0 = box.top, y1 = box.bottom, midY = (y0 + y1) / 2;
     brush_->SetColor(theme_.bgSurface);
     rt_->FillRoundedRectangle(D2D1::RoundedRect(rcSearchBox_, 8.0f, 8.0f), brush_.Get());
     if (searchFocused_) {
@@ -479,86 +408,129 @@ void MainWindow::RenderNavToolbar(float contentL, float W, float barY, float bar
                                   hoveredBtnId_ == 16 ? theme_.textPrimary : theme_.textSecondary);
         }
     }
+}
 
-    auto drawIconBtnBg = [&](int id, const D2D1_RECT_F& rc, bool active, bool amberTone = false, bool idleFill = true) {
-        if (rc.right <= rc.left) return;
-        bool pressed = (pressedBtnId_ == id);
-        bool hovered = (hoveredBtnId_ == id);
-        if (active) {
-            brush_->SetColor(amberTone ? theme_.amberSoft : theme_.accentSoft);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), brush_.Get());
-        } else if (pressed) {
-            brush_->SetColor(theme_.bgRowSelected);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), brush_.Get());
-        } else if (hovered) {
-            brush_->SetColor(theme_.bgRowHover);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), brush_.Get());
-        } else if (idleFill) {
-            brush_->SetColor(theme_.bgSurface);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), brush_.Get());
+void MainWindow::RenderListActions(const D2D1_RECT_F& bar) {
+    using S = I18n::S;
+    const float midY = (bar.top + bar.bottom) * 0.5f;
+    brush_->SetColor(theme_.bgSurface);
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(bar, 10, 10), brush_.Get());
+    rt_->FillRectangle(D2D1::RectF(bar.left, midY, bar.right, bar.bottom), brush_.Get());
+
+    float rx = bar.right - 8;
+    const float gap = (bar.right - bar.left < 840) ? 2.0f : 6.0f;
+    auto divider = [&] {
+        brush_->SetColor(theme_.borderStrong);
+        const float x = std::floor(rx - 4) + 0.5f;
+        rt_->DrawLine(D2D1::Point2F(x, midY - 8), D2D1::Point2F(x, midY + 8), brush_.Get());
+        rx -= 8 + gap;
+    };
+    enum class Icon { View, Pin, Kill, Restart, Folder, Record, Play, Ban };
+    auto action = [&](D2D1_RECT_F& rc, int id, const wchar_t* label, Icon icon, bool active = false) {
+        const float iconW = 20.0f;
+        const float w = std::ceil(MeasureTextWidthDip(label, fmtChildName_.Get(), 220)) + iconW + 16;
+        rc = D2D1::RectF(rx - w, midY - 15, rx, midY + 15);
+        rx = rc.left - gap;
+        const bool hot = hoveredBtnId_ == id || pressedBtnId_ == id;
+        const bool danger = icon == Icon::Kill;
+        const auto fg = danger ? theme_.red : (active ? theme_.accent :
+                        (hot || id == 18 ? theme_.textPrimary : theme_.textSecondary));
+        if (hot || active) {
+            brush_->SetColor(danger ? theme_.redSoft : (active ? theme_.accentSoft : theme_.bgInput));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6, 6), brush_.Get());
+        }
+        fmtChildName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        fmtChildName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        brush_->SetColor(fg);
+        rt_->DrawTextW(label, static_cast<UINT32>(std::wcslen(label)), fmtChildName_.Get(),
+                       D2D1::RectF(rc.left + 8 + (icon == Icon::View ? 0 : iconW), rc.top, rc.right - 4, rc.bottom), brush_.Get());
+        const float cx = rc.left + 15;
+        switch (icon) {
+        case Icon::View:
+            UiDraw::DrawIconChevron(rt_, brush_.Get(), roundStroke_.Get(), rc.right - 13, midY, 3.5f, true, fg);
+            break;
+        case Icon::Pin:
+            UiDraw::DrawIconPin(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 1.2f, active, fg);
+            break;
+        case Icon::Kill:
+            UiDraw::DrawIconKillCircle(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 6.2f, fg);
+            break;
+        case Icon::Restart:
+            UiDraw::DrawIconRestart(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), cx, midY, 6, fg);
+            break;
+        case Icon::Folder:
+            UiDraw::DrawIconFolder(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), cx, midY, 6.2f, fg);
+            break;
+        case Icon::Record:
+            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), 5.8f, 5.8f), brush_.Get(), 1.3f);
+            brush_->SetColor(active ? theme_.accent : theme_.red);
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), 2.5f, 2.5f), brush_.Get());
+            break;
+        case Icon::Play:
+            UiDraw::DrawIconPlay(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), cx, midY, 5.8f, fg);
+            break;
+        case Icon::Ban:
+            UiDraw::DrawIconBan(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 6, fg);
+            break;
         }
     };
 
-    // Desktop Overlay Icon Button (borderless)
-    {
-        bool ovActive = overlay_.IsVisible();
-        drawIconBtnBg(4, rcBtnOverlay_, ovActive, false, true);
-        D2D1_COLOR_F fg = ovActive ? theme_.accent : ((hoveredBtnId_ == 4 || pressedBtnId_ == 4) ? theme_.textPrimary : theme_.textSecondary);
-        UiDraw::DrawIconOverlayPip(rt_, brush_.Get(),
-                                   (rcBtnOverlay_.left + rcBtnOverlay_.right) * 0.5f, midY, 7.2f, 5.4f, fg);
-    }
+    std::wstring_view target;
+    const size_t selected = static_cast<size_t>(selectedRow_);
+    size_t items = 0;
+    if (activeTab_ == MainTab::Processes) {
+        items = flatRows_.size();
+        action(rcBtnViewMode_, 13, I18n::Tr(settings_.flatProcessView ? S::PillFlatView : S::PillGroupView),
+               Icon::View);
+        wchar_t pinned[48]{};
+        std::swprintf(pinned, 48, I18n::Tr(S::BtnPinnedOnlyFmt), grouper_.GetWatchedCount());
+        action(rcBtnOnlyWatched_, 3, pinned, Icon::Pin, onlyWatchedFilter_);
 
-    // Contextual Unlock Click-Through Icon Button (borderless amber pill)
-    if (rcBtnUnlockOverlay_.right > rcBtnUnlockOverlay_.left) {
-        drawIconBtnBg(9, rcBtnUnlockOverlay_, true, true, true);
-        UiDraw::DrawIconLock(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(),
-                             (rcBtnUnlockOverlay_.left + rcBtnUnlockOverlay_.right) * 0.5f, midY, false, theme_.amber);
-    }
-
-    // Pinned Filter Icon Button (pure icon when 0; compact icon + count when > 0, borderless)
-    {
-        drawIconBtnBg(3, rcBtnOnlyWatched_, onlyWatchedFilter_, false, true);
-        D2D1_COLOR_F fg = onlyWatchedFilter_ ? theme_.accent :
-                          ((hoveredBtnId_ == 3 || pressedBtnId_ == 3) ? theme_.textPrimary : theme_.textSecondary);
-        if (watchedCount == 0) {
-            UiDraw::DrawIconPin(rt_, brush_.Get(), roundStroke_.Get(),
-                                (rcBtnOnlyWatched_.left + rcBtnOnlyWatched_.right) * 0.5f, midY, 1.25f, onlyWatchedFilter_, fg);
-        } else {
-            UiDraw::DrawIconPin(rt_, brush_.Get(), roundStroke_.Get(),
-                                rcBtnOnlyWatched_.left + 15.0f, midY, 1.18f, onlyWatchedFilter_, fg);
-            if (fmtBadge_) {
-                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(fg);
-                rt_->DrawTextW(watchCountBuf, static_cast<UINT32>(std::wcslen(watchCountBuf)), fmtBadge_.Get(),
-                               D2D1::RectF(rcBtnOnlyWatched_.left + 25.0f, y0, rcBtnOnlyWatched_.right - 4.0f, y1), brush_.Get());
-            }
+        const auto& groups = grouper_.GetFullGroups();
+        if (selected < items && flatRows_[selected].groupIndex < groups.size()) {
+            const auto& row = flatRows_[selected];
+            const auto& group = groups[row.groupIndex];
+            target = group.displayName;
+            if (!row.isGroupHeader && row.memberIndex < group.members.size())
+                target = group.members[row.memberIndex].imageName;
+            divider();
+            if (IsSelectedRowExplorer())
+                action(rcBtnRestart_, 19, I18n::Tr(S::BtnRestartTask), Icon::Restart);
+            else
+                action(rcBtnKill_, 8, I18n::Tr(S::BtnKillTask), Icon::Kill);
+            action(rcBtnOpenLoc_, 14, I18n::Tr(S::BtnOpenLoc), Icon::Folder);
+            const bool queued = recorder_.HasTarget(group.groupKey);
+            action(rcBtnRecordRow_, 26, I18n::Tr(queued ? S::RecFooterAdded : S::TabRecorder), Icon::Record, queued);
+        }
+    } else if (activeTab_ == MainTab::Services) {
+        items = filteredServiceIndices_.size();
+        if (selected < items) {
+            const auto& svc = services_[filteredServiceIndices_[selected]];
+            target = svc.serviceName;
+            const bool running = svc.currentState == SERVICE_RUNNING;
+            action(rcBtnSecAction_, 18, I18n::Tr(running ? S::BtnSvcStop : S::BtnSvcStart), running ? Icon::Kill : Icon::Play);
+        }
+    } else {
+        items = filteredStartupIndices_.size();
+        if (selected < items) {
+            const auto& app = startupApps_[filteredStartupIndices_[selected]];
+            target = app.name;
+            action(rcBtnSecAction_, 18, I18n::Tr(app.isEnabled ? S::BtnStDisable : S::BtnStEnable),
+                   app.isEnabled ? Icon::Ban : Icon::Play);
+            if (!app.exePath.empty()) action(rcBtnOpenLoc_, 14, I18n::Tr(S::BtnOpenLoc), Icon::Folder);
         }
     }
 
-    // Refresh Rate Pill (borderless)
-    {
-        const bool paused = (settings_.refreshIntervalMs == 0);
-        const wchar_t* rateStr = paused ? I18n::Tr(I18n::S::BtnPaused) :
-                                 (settings_.refreshIntervalMs == 500 ? L"0.5s" :
-                                 (settings_.refreshIntervalMs == 1000 ? L"1.0s" : L"2.0s"));
-        drawIconBtnBg(6, rcBtnRefreshRate_, paused, true, true);
-        if (fmtNav_) {
-            fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            D2D1_COLOR_F fg = paused ? theme_.amber : ((hoveredBtnId_ == 6 || pressedBtnId_ == 6) ? theme_.textPrimary : theme_.textSecondary);
-            brush_->SetColor(fg);
-            auto labelRc = rcBtnRefreshRate_;
-            if (!paused) {
-                const float cx = rcBtnRefreshRate_.left + 13.0f;
-                rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), 5.0f, 5.0f), brush_.Get(), 1.3f);
-                rt_->DrawLine(D2D1::Point2F(cx, midY - 3.0f), D2D1::Point2F(cx, midY), brush_.Get(), 1.3f);
-                rt_->DrawLine(D2D1::Point2F(cx, midY), D2D1::Point2F(cx + 2.0f, midY + 1.0f), brush_.Get(), 1.3f);
-                labelRc.left += 15.0f;
-            }
-            rt_->DrawTextW(rateStr, static_cast<UINT32>(std::wcslen(rateStr)), fmtNav_.Get(), labelRc, brush_.Get());
-        }
+    wchar_t count[64]{};
+    if (target.empty()) {
+        std::swprintf(count, 64, I18n::Tr(S::ListCountFmt), items);
+        target = count;
     }
+    fmtGroupName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    fmtGroupName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    brush_->SetColor(selected < items ? theme_.textPrimary : theme_.textSecondary);
+    rt_->DrawTextW(target.data(), static_cast<UINT32>(target.size()), fmtGroupName_.Get(),
+                   D2D1::RectF(bar.left + 14, bar.top, rx - 8, bar.bottom), brush_.Get());
 }
 
 void MainWindow::RenderTopCards(float contentL, float W, float topY, float cardH) {
@@ -674,10 +646,9 @@ void MainWindow::RenderTopCards(float contentL, float W, float topY, float cardH
             brush_->SetColor(theme_.borderSubtle);
             rt_->DrawLine(D2D1::Point2F(x, rc.top + 12), D2D1::Point2F(x, rc.bottom - 12), brush_.Get());
         }
-        if (hoveredCard_ == i || spec.isActiveSort) {
-            auto tint = spec.color;
-            tint.a = (theme_.isDark ? 0.09f : 0.045f) + (hoveredCard_ == i ? 0.055f : 0.0f);
-            brush_->SetColor(tint);
+        cardDetails_[i] = spec.subVal;
+        if (hoveredCard_ == i) {
+            brush_->SetColor(theme_.bgRowHover);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(
                 D2D1::RectF(rc.left + 4, rc.top + 4, rc.right - 4, rc.bottom - 4), 7, 7), brush_.Get());
         }
@@ -685,15 +656,13 @@ void MainWindow::RenderTopCards(float contentL, float W, float topY, float cardH
         const float left = x + inset;
         const float right = rc.right - inset;
         const float cy = topY + cardH * 0.5f;
-        const float titleY = topY + (cardH < 82 ? 15.0f : 18.0f);
-        UiDraw::DrawMetricIcon(rt_, brush_.Get(), roundStroke_.Get(), settings_.dashboardMetrics[i],
-                               left + 7, titleY, spec.color);
-        label(spec.title, fmtCardTitle_.Get(), left + 21, right, titleY, theme_.textSecondary);
-        float titleEnd = left + 21 + MeasureTextWidthDip(spec.title, fmtCardTitle_.Get(), cardW);
+        const float titleY = cy - 13;
+        label(spec.title, fmtChildName_.Get(), left, right, titleY, theme_.textSecondary);
+        float titleEnd = left + MeasureTextWidthDip(spec.title, fmtChildName_.Get(), cardW);
         if (spec.isActiveSort) {
             UiDraw::DrawIconArrowVertical(rt_, brush_.Get(), roundStroke_.Get(),
-                                          titleEnd + 10, titleY, 4.0f, sortDesc_, spec.color);
-            titleEnd += 16;
+                                          titleEnd + 9, titleY, 4, sortDesc_, spec.color);
+            titleEnd += 15;
         }
 
         // Reserve space for the entire reading, even in fixed KB/s mode.
@@ -704,15 +673,14 @@ void MainWindow::RenderTopCards(float contentL, float W, float topY, float cardH
         if (unit.starts_with(L' ')) unit.remove_prefix(1);
         const float numberW = MeasureTextWidthDip(number, fmtCardValue_.Get(), cardW);
         const float unitX = left + numberW + 4;
-        label(number, fmtCardValue_.Get(), left, right, cy - 1, theme_.textPrimary);
-        label(unit, fmtGroupName_.Get(), unitX, right, cy + 3, theme_.textSecondary);
-        label(spec.subVal, fmtCardSub_.Get(), left, right, rc.bottom - (cardH < 82 ? 13.0f : 15.0f), theme_.textMuted);
+        label(number, fmtCardValue_.Get(), left, right, cy + 9, theme_.textPrimary);
+        label(unit, fmtChildName_.Get(), unitX, right, cy + 12, theme_.textSecondary);
 
-        const float valueEnd = unitX + MeasureTextWidthDip(unit, fmtGroupName_.Get(), cardW);
-        const float chartLeft = std::max({ x + cardW * 0.48f, titleEnd + 10, valueEnd + 10 });
+        const float valueEnd = unitX + MeasureTextWidthDip(unit, fmtChildName_.Get(), cardW);
+        const float chartLeft = std::max({ x + cardW * 0.50f, titleEnd + 10, valueEnd + 10 });
         if (right - chartLeft >= 34) {
-            DrawSparkline(D2D1::RectF(chartLeft, titleY - 2, right - 4, rc.bottom - 26),
-                          *spec.hist, histHead_, spec.fixedScale, spec.color, 0.24f);
+            DrawSparkline(D2D1::RectF(chartLeft, cy - 16, right - 4, cy + 16),
+                          *spec.hist, histHead_, spec.fixedScale, spec.color, 0.16f);
         }
     }
 }

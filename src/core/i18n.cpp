@@ -11,7 +11,7 @@ const wchar_t* Tr(S id) noexcept {
         { L"启动项", L"啟動項目", L"Startup", L"スタートアップ" },
         { L"录制", L"錄製", L"Record", L"記録" },
 
-        { L"搜索进程、PID 或角色（支持逗号多词）", L"搜尋處理程序、PID 或角色（支援逗號多詞）", L"Search process, PID, or role (comma-separated)", L"プロセス、PID、役割を検索（カンマ区切り）" },
+        { L"搜索进程、PID 或角色", L"搜尋處理程序、PID 或角色", L"Search process, PID or role", L"プロセス、PID、役割を検索" },
         { L"搜索服务名称或描述", L"搜尋服務名稱或描述", L"Search service name or description", L"サービス名または説明を検索" },
         { L"搜索启动项名称或路径", L"搜尋啟動項目名稱或路徑", L"Search startup app or path", L"スタートアップ名またはパスを検索" },
         { L"搜索要监测录制的软件名称", L"搜尋要監測錄製的軟體名稱", L"Filter apps to record...", L"記録するアプリを検索..." },
@@ -572,6 +572,7 @@ const wchar_t* Tr(S id) noexcept {
         { L"显示桌面悬浮窗", L"顯示桌面懸浮窗", L"Show Overlay", L"オーバーレイを表示" },
         { L"解锁悬浮窗穿透", L"解鎖懸浮窗穿透", L"Unlock Click-Through", L"クリック透過を解除" },
         { L"锁定悬浮窗穿透", L"鎖定懸浮窗穿透", L"Lock Click-Through", L"クリック透過をロック" },
+        { L"共 %zu 项", L"共 %zu 項", L"Items (%zu)", L"%zu 件" },
     };
 
     static_assert(kTable[static_cast<size_t>(S::Count) - 1][0] != nullptr, "I18n table size mismatch");

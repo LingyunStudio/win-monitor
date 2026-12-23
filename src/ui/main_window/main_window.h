@@ -80,6 +80,8 @@ private:
     void Render();
     void DrawAllToCurrentTarget();
     void RenderSidebar(float railW, float topY, float H, bool compact);
+    void RenderListActions(const D2D1_RECT_F& bar);
+    void RenderSearchBox(const D2D1_RECT_F& box);
     void RenderNavToolbar(float contentL, float W, float barY, float barH);
     void RenderTopCards(float contentL, float W, float topY, float cardH);
     void RenderProcessTable(float contentL, float W, float tableTop, float tableBottom);
@@ -204,6 +206,7 @@ private:
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1StrokeStyle> roundStroke_;
 
+    ComPtr<IDWriteTextFormat> fmtPageTitle_;
     ComPtr<IDWriteTextFormat> fmtNav_;
     ComPtr<IDWriteTextFormat> fmtCardTitle_;
     ComPtr<IDWriteTextFormat> fmtCardValue_;
@@ -351,6 +354,7 @@ private:
 
     // Interactive layout rectangles (DIPs)
     std::array<D2D1_RECT_F, 4> rcCards_{};
+    std::array<std::wstring, 4> cardDetails_{};
     D2D1_RECT_F rcTabProc_{};
     D2D1_RECT_F rcTabPerf_{};
     D2D1_RECT_F rcTabSvc_{};
@@ -364,7 +368,6 @@ private:
     D2D1_RECT_F rcBtnRefreshRate_{};
     D2D1_RECT_F rcBtnSettings_{};
     D2D1_RECT_F rcBtnTheme_{};
-    D2D1_RECT_F rcBtnExpandAll_{};
     D2D1_RECT_F rcBtnViewMode_{};
     D2D1_RECT_F rcBtnRunTask_{};
     D2D1_RECT_F rcBtnRecordRow_{};

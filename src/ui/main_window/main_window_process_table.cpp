@@ -4,7 +4,7 @@ using namespace MwInternal;
 
 void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, float tableBottom) {
     const float padR = 12.0f;
-    const float hdrH = settings_.compactTableRows ? 34.0f : 38.0f;
+    const float hdrH = settings_.compactTableRows ? 30.0f : 34.0f;
     const float scrollW = 8.0f;
 
     D2D1_RECT_F rcContainer = D2D1::RectF(contentL, tableTop, W - padR, tableBottom);
@@ -64,11 +64,10 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
         if (!fmtColHeader_) return;
         bool isSorted = sortable && (sortCol_ == col);
         bool isHov = sortable && (hoveredColHdr_ == hdrIdx);
-        if (isSorted || isHov) {
-            auto tint = isSorted ? sortColor : theme_.textSecondary;
-            tint.a = (theme_.isDark ? 0.13f : 0.075f) + (isHov ? 0.04f : 0.0f);
-            brush_->SetColor(tint);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0 + 2.0f, tableTop + 4.0f, x1 - 2.0f, tableTop + hdrH - 4.0f), 4.5f, 4.5f), brush_.Get());
+        if (isHov) {
+            brush_->SetColor(theme_.bgRowHover);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(x0 + 2, tableTop + 3, x1 - 2, tableTop + hdrH - 3), 4, 4), brush_.Get());
         }
         fmtColHeader_->SetTextAlignment(align);
         fmtColHeader_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -92,34 +91,7 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
 
     drawColHdr(-1, cols_.watchLeft, cols_.watchRight, I18n::Tr(I18n::S::ColPin), SortColumn::Name, false, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    float inlineRight = cols_.nameRight - 6.0f;
-    auto headerButton = [&](D2D1_RECT_F& rc, int id, const wchar_t* label, bool active) {
-        const float width = std::ceil(MeasureTextWidthDip(label, fmtBadge_.Get(), 110)) + 16;
-        if (inlineRight - width < cols_.nameLeft + 54.0f) {
-            rc = {};
-            return;
-        }
-        const bool highlighted = active || hoveredBtnId_ == id;
-        rc = D2D1::RectF(inlineRight - width, tableTop + 6, inlineRight, tableTop + hdrH - 6);
-        inlineRight = rc.left - 5;
-        brush_->SetColor(highlighted ? theme_.accentSoft : theme_.bgInput);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6, 6), brush_.Get());
-        if (fmtBadge_) {
-            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(highlighted ? theme_.accent : theme_.textSecondary);
-            rt_->DrawTextW(label, static_cast<UINT32>(std::wcslen(label)), fmtBadge_.Get(), rc, brush_.Get());
-        }
-    };
-    if (!settings_.flatProcessView) {
-        headerButton(rcBtnExpandAll_, 5, I18n::Tr(allExpanded_ ? I18n::S::PillCollapseAll : I18n::S::PillExpandAll), false);
-    } else {
-        rcBtnExpandAll_ = {};
-    }
-    headerButton(rcBtnViewMode_, 13, I18n::Tr(settings_.flatProcessView ? I18n::S::PillFlatView : I18n::S::PillGroupView),
-                 settings_.flatProcessView);
-
-    drawColHdr(0, cols_.nameLeft, inlineRight,
+    drawColHdr(0, cols_.nameLeft, cols_.nameRight,
                I18n::Tr(settings_.flatProcessView ? I18n::S::ColProcRole : I18n::S::ColGroupRole),
                SortColumn::Name, true, DWRITE_TEXT_ALIGNMENT_LEADING);
 
@@ -269,7 +241,7 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
             const float width = (barRight - barLeft) * ratio;
             if (width >= 1) {
                 auto fill = sortColor;
-                fill.a = theme_.isDark ? 0.19f : 0.12f;
+                fill.a = theme_.isDark ? 0.16f : 0.09f;
                 brush_->SetColor(fill);
                 const float radius = std::min(width * 0.5f, 4.0f);
                 rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(

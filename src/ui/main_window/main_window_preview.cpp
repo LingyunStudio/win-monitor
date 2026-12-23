@@ -134,6 +134,30 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     activeTab_ = MainTab::Processes;
     settingsOpen_ = false;
     renderMainTo(L"main_light.bmp");
+    {
+        // Exercise list toolbars without depending on local service or startup entries.
+        const int savedRow = selectedRow_;
+        selectedRow_ = -1;
+        renderMainTo(L"main_light_unselected.bmp");
+        selectedRow_ = 0;
+        activeTab_ = MainTab::Services;
+        services_ = { { L"AudioSrv", L"Windows Audio", 2584, SERVICE_RUNNING },
+                      { L"WSearch", L"Windows Search", 0, SERVICE_STOPPED } };
+        filteredServiceIndices_ = { 0, 1 };
+        renderMainTo(L"main_light_services.bmp");
+        services_.clear();
+        filteredServiceIndices_.clear();
+
+        activeTab_ = MainTab::Startup;
+        startupApps_ = { { L"WinMonitor", L"WinMonitor.exe --autostart", L"WinMonitor.exe", false, true },
+                         { L"Notes", L"Notes.exe", L"Notes.exe", false, false } };
+        filteredStartupIndices_ = { 0, 1 };
+        renderMainTo(L"main_light_startup.bmp");
+        startupApps_.clear();
+        filteredStartupIndices_.clear();
+        activeTab_ = MainTab::Processes;
+        selectedRow_ = savedRow;
+    }
 
     // 1a. Collapsed Icon-Only Sidebar (56 DIP) + Resized Table Columns & Active Drag Guide
     {
@@ -322,6 +346,7 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
         recHoverChartKind_ = 0;
         recHoverMouseDip_ = D2D1::Point2F(310.0f, 225.0f);
         renderMainTo(L"main_light_recorder_charts.bmp");
+        renderMainTo(L"main_light_recorder_narrow.bmp", 880, 540);
 
         // Real standalone PNG, HTML & CSV exports from the demo session
         if (const auto* demoSess = recorder_.GetViewedSession()) {
@@ -353,6 +378,7 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     settingsOpen_ = true;
     settingsCategory_ = 2;
     renderMainTo(L"main_en_settings_display.bmp");
+    renderMainTo(L"main_en_settings_narrow.bmp", 880, 540);
     settingsOpen_ = false;
     activeTab_ = MainTab::Processes;
     renderMainTo(L"main_en_procs.bmp");

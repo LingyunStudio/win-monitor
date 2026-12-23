@@ -466,14 +466,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 else if (HitRect(rcTabSvc_, mx, my)) newBtn = 11;
                 else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
                 else if (HitRect(rcTabRecorder_, mx, my)) newBtn = 27;
-                else if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) newBtn = 16;
-                else if (HitRect(rcBtnOverlay_, mx, my)) newBtn = 4;
-                else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
-                else if (HitRect(rcBtnOnlyWatched_, mx, my)) newBtn = 3;
-                else if (HitRect(rcBtnRefreshRate_, mx, my)) newBtn = 6;
                 else if (HitRect(rcBtnSettings_, mx, my)) newBtn = 10;
                 else if (HitRect(rcBtnTheme_, mx, my)) newBtn = 7;
-                else if (HitRect(rcBtnRunTask_, mx, my)) newBtn = 15;
                 else if (HitRect(rcBtnUpdateBadge_, mx, my)) newBtn = 17;
                 else if (HitRect(rcSettingsCats_[0], mx, my)) newBtn = 20;
                 else if (HitRect(rcSettingsCats_[1], mx, my)) newBtn = 21;
@@ -547,7 +541,6 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             else if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) newBtn = 16;
             else if (HitRect(rcBtnOnlyWatched_, mx, my)) newBtn = 3;
             else if (HitRect(rcBtnOverlay_, mx, my)) newBtn = 4;
-            else if (activeTab_ == MainTab::Processes && HitRect(rcBtnExpandAll_, mx, my)) newBtn = 5;
             else if (activeTab_ == MainTab::Processes && HitRect(rcBtnViewMode_, mx, my)) newBtn = 13;
             else if (HitRect(rcBtnRefreshRate_, mx, my)) newBtn = 6;
             else if (HitRect(rcBtnTheme_, mx, my)) newBtn = 7;
@@ -584,8 +577,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         int newColHdr = -1;
         if (!newSbSplit && newColDiv == -1 && newBtn == -1 && activeTab_ != MainTab::Performance && HitRect(rcTableHeader_, mx, my)) {
             if (activeTab_ == MainTab::Processes) {
-                float nameSortRight = (rcBtnViewMode_.right > rcBtnViewMode_.left) ? rcBtnViewMode_.left : cols_.nameRight;
-                if (mx >= cols_.nameLeft && mx < nameSortRight) newColHdr = 0;
+                if (mx >= cols_.nameLeft && mx < cols_.nameRight) newColHdr = 0;
                 else if (mx >= cols_.pidLeft && mx < cols_.pidRight) newColHdr = 1;
                 else if (mx >= cols_.cpuLeft && mx < cols_.cpuRight) newColHdr = 2;
                 else if (mx >= cols_.memLeft && mx < cols_.memRight) newColHdr = 3;
@@ -699,12 +691,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         bool wasSearchFocused = searchFocused_;
         searchFocused_ = HitRect(rcSearchBox_, mx, my);
         if (searchFocused_) {
-            if (settingsOpen_) {
-                CloseSettingsPage();
-            }
-            if (activeTab_ == MainTab::Performance) {
-                SwitchTab(MainTab::Processes);
-            } else if (activeTab_ == MainTab::Recorder && !recorder_.IsActive()) {
+            if (activeTab_ == MainTab::Recorder && !recorder_.IsActive()) {
                 recPickerOpen_ = true;
                 recPickerScrollY_ = 0.0f;
             }
@@ -869,18 +856,34 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
 
-        // Processes Tab Header Actions
-        if (HitRect(rcBtnExpandAll_, mx, my)) {
-            allExpanded_ = !allExpanded_;
-            if (allExpanded_) grouper_.ExpandAll();
-            else grouper_.CollapseAll();
-            RebuildRowsOnly();
-            InvalidateRect(hwnd_, nullptr, FALSE);
-            return 0;
-        }
         if (HitRect(rcBtnViewMode_, mx, my)) {
-            settings_.flatProcessView = !settings_.flatProcessView;
-            ApplySettingsToAll(true);
+            using S = I18n::S;
+            enum : UINT { Grouped = 1, Flat, Expand, Compact };
+            const bool flat = settings_.flatProcessView;
+            std::vector<UiMenuItem> menu = {
+                UiMenuItem::Action(Grouped, I18n::Tr(S::PillGroupView), MenuIcon::None, {}, true, !flat),
+                UiMenuItem::Action(Flat, I18n::Tr(S::PillFlatView), MenuIcon::None, {}, true, flat),
+                UiMenuItem::Separator(),
+                UiMenuItem::Action(Expand, I18n::Tr(allExpanded_ ? S::PillCollapseAll : S::PillExpandAll),
+                                   allExpanded_ ? MenuIcon::Collapse : MenuIcon::Expand, {}, !flat),
+                UiMenuItem::Action(Compact, I18n::Tr(S::DensityCompact), MenuIcon::None, {}, true, settings_.compactTableRows)
+            };
+            const float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
+            POINT pt{ static_cast<LONG>(rcBtnViewMode_.left * scale), static_cast<LONG>((rcBtnViewMode_.bottom + 4) * scale) };
+            ClientToScreen(hwnd_, &pt);
+            pressedBtnId_ = -1;
+            const UINT cmd = UiContextMenu::Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, menu, pt.x, pt.y);
+            if (cmd == Expand && !flat) {
+                allExpanded_ = !allExpanded_;
+                if (allExpanded_) grouper_.ExpandAll();
+                else grouper_.CollapseAll();
+                RebuildRowsOnly();
+            } else if (cmd == Grouped || cmd == Flat || cmd == Compact) {
+                if (cmd == Compact) settings_.compactTableRows = !settings_.compactTableRows;
+                else settings_.flatProcessView = (cmd == Flat);
+                ApplySettingsToAll(true);
+            }
+            InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         }
 
@@ -896,8 +899,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             };
             SortColumn extraSort = (settings_.extraColumn == ExtraColumnMode::Handles) ? SortColumn::Handles :
                                    (settings_.extraColumn == ExtraColumnMode::Commit ? SortColumn::Commit : SortColumn::Threads);
-            float nameSortRight = (rcBtnViewMode_.right > rcBtnViewMode_.left) ? rcBtnViewMode_.left : cols_.nameRight;
-            if (mx >= cols_.nameLeft && mx < nameSortRight) toggleSort(SortColumn::Name);
+            if (mx >= cols_.nameLeft && mx < cols_.nameRight) toggleSort(SortColumn::Name);
             else if (mx >= cols_.pidLeft && mx < cols_.pidRight) toggleSort(SortColumn::Pid);
             else if (mx >= cols_.cpuLeft && mx < cols_.cpuRight) toggleSort(SortColumn::Cpu);
             else if (mx >= cols_.memLeft && mx < cols_.memRight) toggleSort(SortColumn::Memory);
@@ -1087,14 +1089,13 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (ctrl && wParam == 'F') {
-            CloseSettingsPage();
+            if (settingsOpen_ || activeTab_ == MainTab::Performance) return 0;
             searchFocused_ = true;
             searchSelAnchor_ = 0;
             searchCaret_ = searchText_.size();
             EnsureSearchCaretVisible();
             ResetCaretBlink();
-            if (activeTab_ == MainTab::Performance) SwitchTab(MainTab::Processes);
-            else if (activeTab_ == MainTab::Recorder && !recorder_.IsActive()) {
+            if (activeTab_ == MainTab::Recorder && !recorder_.IsActive()) {
                 recPickerOpen_ = true;
                 recPickerScrollY_ = 0.0f;
             }

@@ -531,6 +531,7 @@ enum class S : uint16_t {
     TrayToggleOvShow,
     TrayUnlockOvShort,
     TrayLockOvShort,
+    ListCountFmt,
 
     Count
 };

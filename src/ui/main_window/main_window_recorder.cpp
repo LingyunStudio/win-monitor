@@ -27,7 +27,6 @@ enum RecHitId : int {
     REC_FOURTH_METRIC     = 18,
     REC_BANNER_OPEN_HTML  = 19,
     REC_BANNER_OPEN_PNG   = 20,
-    REC_BANNER_OPEN_DIR   = 21,
     REC_BANNER_CLOSE      = 22,
     REC_PICKER_ROW        = 23,
     REC_STATS_ROW         = 24
@@ -631,24 +630,38 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         lx = rcAe.right + 10.0f;
     }
 
-    // Right side export & history buttons (right-to-left)
-    float rx = rcCtrl.right - 10.0f;
-    auto pushRightPill = [&](int id, int val, const wchar_t* lbl, bool active, bool enabled) {
-        float w = std::max(56.0f, (fmtBadge_ ? MeasureTextWidthDip(lbl, fmtBadge_.Get(), 110.0f) : 46.0f) + 16.0f);
-        D2D1_RECT_F rc = D2D1::RectF(rx - w, bY0, rx, bY1);
-        drawPill(id, val, rc, lbl, active, enabled);
-        rx = rc.left - 6.0f;
+    // History and saved reports belong to the page, independent of the active session.
+    float pageRight = rcBtnOverlay_.left - 6;
+    auto pageButton = [&](int id, const wchar_t* text) {
+        const float w = std::ceil(MeasureTextWidthDip(text, fmtChildName_.Get(), 180)) + 22;
+        const auto rc = D2D1::RectF(pageRight - w, rcBtnOverlay_.top, pageRight, rcBtnOverlay_.bottom);
+        pageRight = rc.left - 6;
+        const bool hot = addHit(id, 0, rc) == recHoveredHitIdx_;
+        brush_->SetColor(hot ? theme_.bgRowHover : theme_.bgSurface);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 7, 7), brush_.Get());
+        fmtChildName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        fmtChildName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        brush_->SetColor(hot ? theme_.textPrimary : theme_.textSecondary);
+        rt_->DrawTextW(text, static_cast<UINT32>(std::wcslen(text)), fmtChildName_.Get(), rc, brush_.Get());
     };
-
-    pushRightPill(REC_OPEN_FOLDER, 0, I18n::Tr(I18n::S::RecBtnFolder), false, true);
-    pushRightPill(REC_EXPORT_CSV,  0, I18n::Tr(I18n::S::RecBtnCsv),    false, hasSamples);
-    pushRightPill(REC_EXPORT_PNG,  0, I18n::Tr(I18n::S::RecBtnPng),    false, hasSamples);
-    pushRightPill(REC_EXPORT_HTML, 0, I18n::Tr(I18n::S::RecBtnHtml),   hasSamples, hasSamples);
-
+    pageButton(REC_OPEN_FOLDER, I18n::Tr(I18n::S::RecBtnFolder));
     if (!isActive && !recorder_.GetHistorySessions().empty()) {
         wchar_t hBuf[32]{};
         std::swprintf(hBuf, 32, I18n::Tr(I18n::S::RecBtnHistoryFmt), recorder_.GetHistorySessions().size());
-        pushRightPill(REC_HISTORY_MENU, 0, hBuf, false, true);
+        pageButton(REC_HISTORY_MENU, hBuf);
+    }
+
+    float rx = rcCtrl.right - 10;
+    if (hasSamples && !showPicker) {
+        auto exportButton = [&](int id, I18n::S label) {
+            const auto text = I18n::Tr(label);
+            const float w = std::ceil(MeasureTextWidthDip(text, fmtBadge_.Get(), 120)) + 20;
+            drawPill(id, 0, D2D1::RectF(rx - w, bY0, rx, bY1), text, false, true, false, false, false);
+            rx -= w + 4;
+        };
+        exportButton(REC_EXPORT_CSV, I18n::S::RecBtnCsv);
+        exportButton(REC_EXPORT_PNG, I18n::S::RecBtnPng);
+        exportButton(REC_EXPORT_HTML, I18n::S::RecBtnHtml);
     }
 
     // Center status text (only if enough space between lx and rx)
@@ -872,7 +885,6 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
             bx = rc.left - 6.0f;
         };
 
-        drawBanBtn(REC_BANNER_OPEN_DIR, I18n::Tr(I18n::S::RecBannerOpenDir));
         if (!sess->exportedPngPath.empty()) {
             drawBanBtn(REC_BANNER_OPEN_PNG, I18n::Tr(I18n::S::RecBannerOpenPng));
         }
@@ -1478,7 +1490,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     const float stW = std::max(360.0f, c5R - c0);
 
     float wPth   = (settings_.recColPthW   > 0) ? static_cast<float>(settings_.recColPthW)   : std::clamp(stW * 0.14f, 110.0f, 160.0f);
-    float wDisk  = (settings_.recColDiskW  > 0) ? static_cast<float>(settings_.recColDiskW)  : std::clamp(stW * 0.16f, 120.0f, 180.0f);
+    float wDisk  = (settings_.recColDiskW  > 0) ? static_cast<float>(settings_.recColDiskW)  : std::clamp(stW * 0.16f, 146.0f, 180.0f);
     float wDelta = (settings_.recColDeltaW > 0) ? static_cast<float>(settings_.recColDeltaW) : std::clamp(stW * 0.11f, 84.0f,  120.0f);
     float wMem   = (settings_.recColMemW   > 0) ? static_cast<float>(settings_.recColMemW)   : std::clamp(stW * 0.18f, 130.0f, 200.0f);
     float wCpu   = (settings_.recColCpuW   > 0) ? static_cast<float>(settings_.recColCpuW)   : std::clamp(stW * 0.14f, 108.0f, 155.0f);
@@ -1870,10 +1882,6 @@ bool MainWindow::HandleRecorderMouseDown(float mx, float my) {
             if (const auto* s = recorder_.GetViewedSession(); s && !s->exportedPngPath.empty()) {
                 ShellExecuteW(hwnd_, L"open", s->exportedPngPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
-            return true;
-
-        case REC_BANNER_OPEN_DIR:
-            OpenReportsDirectory();
             return true;
 
         case REC_BANNER_CLOSE:

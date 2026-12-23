@@ -71,15 +71,16 @@ bool MainWindow::CreateTextFormats() {
         }
     };
 
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    13.0f, fmtNav_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.5f, fmtCardTitle_);
-    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      24.0f, fmtCardValue_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    11.5f, fmtCardSub_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.3f, fmtColHeader_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.2f, fmtGroupName_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    12.0f, fmtChildName_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.8f, fmtMetric_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.2f, fmtBadge_);
+    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 20.0f, fmtPageTitle_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    14.0f, fmtNav_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0f, fmtCardTitle_);
+    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f, fmtCardValue_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    12.0f, fmtCardSub_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    12.0f, fmtColHeader_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    14.0f, fmtGroupName_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    13.0f, fmtChildName_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    13.0f, fmtMetric_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    12.0f, fmtBadge_);
     return true;
 }
 
@@ -481,6 +482,8 @@ void MainWindow::RestoreFromTray() {
 }
 
 void MainWindow::OpenSettingsPage(int category, bool scrollToBottom) {
+    searchFocused_ = false;
+    if (hwnd_) KillTimer(hwnd_, kTimerCaret);
     settingsOpen_ = true;
     settings_.launchAtStartup = IsLaunchAtStartupEnabled();
     if (category >= 0 && category <= 3) {
@@ -532,11 +535,17 @@ void MainWindow::DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, 
     brush_->SetColor(theme_.bgSurface);
     rt_->FillRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get());
     brush_->SetColor(theme_.bgElevated);
-    rt_->FillRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(rcContainer.left, rcContainer.top, rcContainer.right, rcContainer.top + hdrH + 6.0f), 10.0f, 10.0f),
-        brush_.Get());
-    brush_->SetColor(theme_.bgSurface);
-    rt_->FillRectangle(D2D1::RectF(rcContainer.left, rcContainer.top + hdrH, rcContainer.right, rcContainer.top + hdrH + 8.0f), brush_.Get());
+    if (activeTab_ == MainTab::Recorder) {
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
+            rcContainer.left, rcContainer.top, rcContainer.right, rcContainer.top + hdrH + 6), 10, 10), brush_.Get());
+        brush_->SetColor(theme_.bgSurface);
+        rt_->FillRectangle(D2D1::RectF(rcContainer.left, rcContainer.top + hdrH,
+                                      rcContainer.right, rcContainer.top + hdrH + 8), brush_.Get());
+    } else {
+        // List headers meet the action strip above them with a straight edge.
+        rt_->FillRectangle(D2D1::RectF(rcContainer.left, rcContainer.top,
+                                      rcContainer.right, rcContainer.top + hdrH), brush_.Get());
+    }
     brush_->SetColor(theme_.borderSubtle);
     rt_->DrawLine(D2D1::Point2F(rcContainer.left, rcContainer.top + hdrH),
                   D2D1::Point2F(rcContainer.right, rcContainer.top + hdrH), brush_.Get(), 1.0f);
@@ -1034,6 +1043,8 @@ void MainWindow::UpdateHoverTooltipState(float mx, float my) {
     }
     if (!nextTip.empty()) {
         // Keep collapsed sidebar tab tooltip
+    } else if (hoveredCard_ >= 0 && hoveredCard_ < 4 && HitRect(rcCards_[hoveredCard_], mx, my)) {
+        nextTip = cardDetails_[hoveredCard_];
     } else if (hoveredBtnId_ == 10) nextTip = I18n::Tr(I18n::S::TipSettings);
     else if (hoveredBtnId_ == 7) nextTip = I18n::Tr(theme_.isDark ? I18n::S::TipThemeToLight : I18n::S::TipThemeToDark);
     else if (hoveredBtnId_ == 6) nextTip = I18n::Tr(I18n::S::TipRefreshRate);
@@ -1233,7 +1244,8 @@ float MainWindow::ResolveEffectiveSidebarWidth(float winW) const noexcept {
         return 56.0f;
     }
     const float maxAllowed = winW - 760.0f;
-    if (maxAllowed < 116.0f) {
+    const float minExpanded = I18n::ActiveLangIndex() >= 2 ? 136.0f : 116.0f;
+    if (maxAllowed < minExpanded) {
         return 56.0f; // Narrow window auto-compacts to clean icon-only rail
     }
     return std::clamp(static_cast<float>(settings_.sidebarWidthDip), 116.0f, std::min(240.0f, maxAllowed));
@@ -1441,29 +1453,38 @@ void MainWindow::DrawAllToCurrentTarget() {
     const float railW     = ResolveEffectiveSidebarWidth(W);
     railCollapsed_        = (railW <= 78.0f);
     const float contentL  = railW + 8.0f;
-    const float topCardY  = navY + navH + 10.0f;
-    const float topCardH  = H < 600.0f ? 78.0f : 86.0f;
-    const float statusH   = 26.0f;
-    const float contentY0 = topCardY + topCardH + 10.0f;
-    const float contentY1 = std::max(contentY0 + 60.0f, H - statusH);
+    const float contentTop = navY + navH + 10.0f;
+    const float statusH = 26.0f;
+    const float contentBottom = H - statusH;
 
+    // Clear per-page hit areas before laying out the visible controls.
+    rcCards_ = {};
+    rcBtnViewMode_ = rcBtnOnlyWatched_ = {};
+    rcBtnRestart_ = rcBtnKill_ = rcBtnRecordRow_ = rcBtnOpenLoc_ = rcBtnSecAction_ = {};
     RenderSidebar(railW, navY, H, railCollapsed_);
     RenderNavToolbar(contentL, W, navY, navH);
 
     if (settingsOpen_) {
-        RenderSettingsPage(contentL, W, navY + navH + 10.0f, H - statusH);
+        RenderSettingsPage(contentL, W, contentTop, contentBottom);
     } else if (activeTab_ == MainTab::Recorder) {
-        RenderRecorderView(contentL, W, topCardY, contentY1);
+        RenderRecorderView(contentL, W, contentTop, contentBottom);
+    } else if (activeTab_ == MainTab::Performance) {
+        RenderPerformanceView(contentL, W, contentTop, contentBottom);
     } else {
-        RenderTopCards(contentL, W, topCardY, topCardH);
+        float listTop = contentTop;
         if (activeTab_ == MainTab::Processes) {
-            RenderProcessTable(contentL, W, contentY0, contentY1);
-        } else if (activeTab_ == MainTab::Performance) {
-            RenderPerformanceView(contentL, W, contentY0, contentY1);
+            const float cardH = H < 600.0f ? 58.0f : 66.0f;
+            RenderTopCards(contentL, W, contentTop, cardH);
+            listTop += cardH + 10.0f;
+        }
+        const float headerTop = listTop + (settings_.compactTableRows ? 36.0f : 42.0f);
+        RenderListActions(D2D1::RectF(contentL, listTop, W - 12.0f, headerTop));
+        if (activeTab_ == MainTab::Processes) {
+            RenderProcessTable(contentL, W, headerTop, contentBottom);
         } else if (activeTab_ == MainTab::Services) {
-            RenderServicesView(contentL, W, contentY0, contentY1);
+            RenderServicesView(contentL, W, headerTop, contentBottom);
         } else {
-            RenderStartupView(contentL, W, contentY0, contentY1);
+            RenderStartupView(contentL, W, headerTop, contentBottom);
         }
     }
 

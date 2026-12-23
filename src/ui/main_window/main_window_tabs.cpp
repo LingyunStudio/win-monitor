@@ -17,7 +17,14 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
         rt_->FillRoundedRectangle(D2D1::RoundedRect(
             D2D1::RectF(rc.left + 14, rc.top + 14, rc.left + 17, rc.top + 26), 1.5f, 1.5f), brush_.Get());
 
-        const float statWidth = std::ceil(MeasureTextWidthDip(rightStat, fmtMetric_.Get(), cellW * 0.5f));
+        // Leave enough room for long localized headings and memory capacities.
+        auto* valueFmt = fmtPageTitle_.Get();
+        const float titleWidth = MeasureTextWidthDip(title, fmtGroupName_.Get(), cellW);
+        float statWidth = std::ceil(MeasureTextWidthDip(rightStat, valueFmt, cellW));
+        if (statWidth + titleWidth + 52 > cellW) {
+            valueFmt = fmtMetric_.Get();
+            statWidth = std::ceil(MeasureTextWidthDip(rightStat, valueFmt, cellW));
+        }
         const float statLeft = rc.right - 16 - statWidth;
         if (fmtGroupName_) {
             fmtGroupName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -26,15 +33,13 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
             rt_->DrawTextW(title, static_cast<UINT32>(std::wcslen(title)), fmtGroupName_.Get(),
                            D2D1::RectF(rc.left + 24.0f, rc.top + 8.0f, statLeft - 8, rc.top + 32.0f), brush_.Get());
         }
-        if (fmtMetric_) {
-            fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-            fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(col);
-            rt_->DrawTextW(rightStat.c_str(), static_cast<UINT32>(rightStat.size()), fmtMetric_.Get(),
-                           D2D1::RectF(statLeft, rc.top + 8.0f, rc.right - 14.0f, rc.top + 32.0f), brush_.Get());
-        }
+        valueFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+        valueFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        brush_->SetColor(col);
+        rt_->DrawTextW(rightStat.c_str(), static_cast<UINT32>(rightStat.size()), valueFmt,
+                       D2D1::RectF(statLeft, rc.top + 4, rc.right - 14, rc.top + 36), brush_.Get());
 
-        outChartRc = D2D1::RectF(rc.left + 14.0f, rc.top + 36.0f, rc.right - 14.0f, rc.bottom - bottomReserve);
+        outChartRc = D2D1::RectF(rc.left + 14.0f, rc.top + 42.0f, rc.right - 14.0f, rc.bottom - bottomReserve);
         brush_->SetColor(theme_.bgRowAlt);
         rt_->FillRectangle(outChartRc, brush_.Get());
         brush_->SetColor(theme_.borderSubtle);
@@ -112,7 +117,8 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
         if (kind == MetricKind::Memory) {
             D2D1_RECT_F rcChart{};
             D2D1_RECT_F rc = drawPanelFrame(px, py, I18n::Tr(I18n::S::PerfMemTitle),
-                                            FormatBytesMemory(sysSnap_.memUsedBytes) + L" / " + FormatBytesMemory(sysSnap_.memTotalBytes),
+                                            FormatBytesMemory(sysSnap_.memUsedBytes) + L" / " + FormatBytesMemory(sysSnap_.memTotalBytes) +
+                                            L"  ·  " + FormatPercent(sysSnap_.memUsagePercent, settings_.showDecimals),
                                             theme_.purple, rcChart, 62.0f);
             DrawSparkline(rcChart, histMem_, histHead_, 100.0f, theme_.purple, 0.20f);
 

@@ -22,7 +22,7 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
     rcSettingsScrollTrack_ = D2D1::RectF(0, 0, 0, 0);
     rcSettingsScrollThumb_ = D2D1::RectF(0, 0, 0, 0);
     rcSettingsClose_       = D2D1::RectF(0, 0, 0, 0);
-    rcSettingsPanel_       = D2D1::RectF(contentL, topY, W, bottomY);
+    rcSettingsPanel_       = D2D1::RectF(contentL, 0, W, bottomY);
 
     settingsCategory_ = std::clamp(settingsCategory_, 0, 3);
     const ULONGLONG nowTick = GetTickCount64();
@@ -48,11 +48,11 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
     const float catBarH  = 34.0f;
     const float catBarY1 = catBarY0 + catBarH;
 
-    // Right-aligned Reset Defaults button on the category bar
+    // Reset belongs to the whole page, separate from the category tabs.
     {
         const wchar_t* resetLbl = I18n::Tr(resetPending ? I18n::S::BtnClickConfirm : I18n::S::SetResetDefaults);
         float rw = std::max(98.0f, std::ceil(MeasureTextWidthDip(resetLbl, fmtNav_.Get(), 160.0f)) + 24.0f);
-        rcSettingsReset_ = D2D1::RectF(xR - rw, catBarY0 + 2.0f, xR, catBarY1 - 2.0f);
+        rcSettingsReset_ = D2D1::RectF(xR - rw, 12, xR, topY - 12);
         bool hov     = (hoveredBtnId_ == 24);
         bool pressed = (pressedBtnId_ == 24);
         if (resetPending) {
@@ -69,6 +69,8 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
         }
     }
 
+    brush_->SetColor(theme_.borderStrong);
+    rt_->DrawLine(D2D1::Point2F(xL, catBarY1 - 0.5f), D2D1::Point2F(xR, catBarY1 - 0.5f), brush_.Get());
     float catX = xL;
     for (int i = 0; i < 4; ++i) {
         float lblW = std::ceil(MeasureTextWidthDip(catLabels[i], fmtNav_.Get(), 160.0f));
@@ -78,20 +80,19 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
         bool active = (settingsCategory_ == i);
         bool hov    = (hoveredBtnId_ == 20 + i);
 
+        if (hov) {
+            brush_->SetColor(theme_.bgRowHover);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 6, 6), brush_.Get());
+        }
         if (active) {
             brush_->SetColor(theme_.accent);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 8.0f, 8.0f), brush_.Get());
-        } else if (hov) {
-            brush_->SetColor(theme_.bgRowHover);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 8.0f, 8.0f), brush_.Get());
-        } else {
-            brush_->SetColor(theme_.bgSurface);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 8.0f, 8.0f), brush_.Get());
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(rcItem.left + 8, rcItem.bottom - 3, rcItem.right - 8, rcItem.bottom), 1.5f, 1.5f), brush_.Get());
         }
 
         float icX = rcItem.left + 18.0f;
         float icY = (rcItem.top + rcItem.bottom) * 0.5f;
-        D2D1_COLOR_F icCol = active ? AccentContrastFg(theme_.accent) : (hov ? theme_.textPrimary : theme_.textSecondary);
+        D2D1_COLOR_F icCol = active ? theme_.accent : (hov ? theme_.textPrimary : theme_.textSecondary);
         if (i == 0) {
             UiDraw::DrawIconGlassStyle(rt_, brush_.Get(), icX, icY, 5.2f, icCol);
         } else if (i == 1) {
@@ -127,11 +128,11 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
     };
 
     auto drawGroupLabel = [&](const wchar_t* title) {
-        if (fmtColHeader_) {
-            fmtColHeader_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            fmtColHeader_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (fmtCardTitle_) {
+            fmtCardTitle_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            fmtCardTitle_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(theme_.textSecondary);
-            rt_->DrawTextW(title, static_cast<UINT32>(std::wcslen(title)), fmtColHeader_.Get(),
+            rt_->DrawTextW(title, static_cast<UINT32>(std::wcslen(title)), fmtCardTitle_.Get(),
                            D2D1::RectF(xL + 2.0f, y, xR, y + 20.0f), brush_.Get());
         }
         y += 24.0f;
