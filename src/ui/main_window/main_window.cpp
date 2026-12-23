@@ -86,6 +86,9 @@ bool MainWindow::CreateTextFormats() {
 bool MainWindow::Create(HINSTANCE hInst, int nCmdShow, bool startInTray) {
     hInst_ = hInst;
     LoadAppSettings(settings_);
+    if (settings_.sidebarWidthDip >= 116) {
+        sidebarLastExpandedW_ = static_cast<float>(settings_.sidebarWidthDip);
+    }
     SyncLaunchAtStartupPathIfEnabled();
     settings_.launchAtStartup = IsLaunchAtStartupEnabled();
     I18n::SetLanguage(settings_.language);
@@ -491,6 +494,9 @@ void MainWindow::OpenSettingsPage(int category, bool scrollToBottom) {
     }
     grouper_.CollectWatchedSnapshots(watchedSnapshots_);
     overlay_.UpdateData(sysSnap_, watchedSnapshots_);
+    // Also clear any active column/sidebar hover on tab switch
+    hoveredColDivider_ = -1;
+    draggingColDivider_ = -1;
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -505,6 +511,9 @@ void MainWindow::CloseSettingsPage() {
             SetTimer(hwnd_, kTimerRestoreWarmup, 260, nullptr);
         }
     }
+    // Also clear any active column/sidebar hover on tab switch
+    hoveredColDivider_ = -1;
+    draggingColDivider_ = -1;
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -743,6 +752,9 @@ void MainWindow::SwitchTab(MainTab tab) {
         }
     }
 
+    // Also clear any active column/sidebar hover on tab switch
+    hoveredColDivider_ = -1;
+    draggingColDivider_ = -1;
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -1013,13 +1025,46 @@ float MainWindow::MeasureTextWidthDip(std::wstring_view text, IDWriteTextFormat*
 
 void MainWindow::UpdateHoverTooltipState(float mx, float my) {
     std::wstring nextTip;
-    if (hoveredBtnId_ == 10) nextTip = I18n::Tr(I18n::S::TipSettings);
+    if (railCollapsed_) {
+        if (hoveredBtnId_ == 1)       nextTip = I18n::Tr(I18n::S::TabProcesses);
+        else if (hoveredBtnId_ == 2)  nextTip = I18n::Tr(I18n::S::TabPerformance);
+        else if (hoveredBtnId_ == 11) nextTip = I18n::Tr(I18n::S::TabServices);
+        else if (hoveredBtnId_ == 12) nextTip = I18n::Tr(I18n::S::TabStartup);
+        else if (hoveredBtnId_ == 27) nextTip = I18n::Tr(I18n::S::TabRecorder);
+    }
+    if (!nextTip.empty()) {
+        // Keep collapsed sidebar tab tooltip
+    } else if (hoveredBtnId_ == 10) nextTip = I18n::Tr(I18n::S::TipSettings);
     else if (hoveredBtnId_ == 7) nextTip = I18n::Tr(theme_.isDark ? I18n::S::TipThemeToLight : I18n::S::TipThemeToDark);
     else if (hoveredBtnId_ == 6) nextTip = I18n::Tr(I18n::S::TipRefreshRate);
     else if (hoveredBtnId_ == 4) {
         nextTip = I18n::Tr(overlay_.IsFullscreenSuppressed() ? I18n::S::TipOverlayBtnSuppressed : I18n::S::TipOverlayBtn);
     }
+    else if (hoveredBtnId_ == 9) nextTip = I18n::Tr(I18n::S::TrayUnlockOv);
     else if (hoveredBtnId_ == 3) nextTip = I18n::Tr(I18n::S::TipPinnedOnly);
+    else if (hoveredBtnId_ == 15) {
+        std::wstring_view runTxt = I18n::Tr(I18n::S::BtnRunTask);
+        if (runTxt.starts_with(L"+ ")) runTxt.remove_prefix(2);
+        nextTip.assign(runTxt);
+    }
+    else if (hoveredBtnId_ == 26) {
+        const bool queued = !selectedGroupKey_.empty() && recorder_.HasTarget(selectedGroupKey_);
+        nextTip = I18n::Tr(queued ? I18n::S::RecFooterAdded : I18n::S::RecFooterBtn);
+    }
+    else if (hoveredBtnId_ == 14) nextTip = I18n::Tr(I18n::S::MenuOpenFileLoc);
+    else if (hoveredBtnId_ == 8)  nextTip = std::wstring(I18n::Tr(I18n::S::BtnKillTask)) + L" (Del)";
+    else if (hoveredBtnId_ == 19) nextTip = I18n::Tr(I18n::S::BtnRestartTask);
+    else if (hoveredBtnId_ == 18) {
+        if (activeTab_ == MainTab::Services && selectedRow_ >= 0 &&
+            static_cast<size_t>(selectedRow_) < filteredServiceIndices_.size()) {
+            const bool running = (services_[filteredServiceIndices_[selectedRow_]].currentState == SERVICE_RUNNING);
+            nextTip = I18n::Tr(running ? I18n::S::BtnSvcStop : I18n::S::BtnSvcStart);
+        } else if (activeTab_ == MainTab::Startup && selectedRow_ >= 0 &&
+                   static_cast<size_t>(selectedRow_) < filteredStartupIndices_.size()) {
+            const bool en = startupApps_[filteredStartupIndices_[selectedRow_]].isEnabled;
+            nextTip = I18n::Tr(en ? I18n::S::BtnStDisable : I18n::S::BtnStEnable);
+        }
+    }
     else if (hoveredBtnId_ == 17) {
         UpdateStatus ust = updater_.GetStatus();
         if (ust.phase == UpdatePhase::Available && !ust.latestTag.empty()) {
@@ -1074,8 +1119,6 @@ void MainWindow::RenderTooltip(float W, float H) {
     rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rc.left, rc.top + 2.0f, rc.right, rc.bottom + 2.5f), 6.0f, 6.0f), brush_.Get());
     brush_->SetColor(theme_.isDark ? ColorHex(0x2B303A) : ColorHex(0x1F2329));
     rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6.0f, 6.0f), brush_.Get());
-    brush_->SetColor(theme_.isDark ? theme_.borderStrong : ColorHex(0xFFFFFF, 0.12f));
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(rc, 6.0f, 6.0f), brush_.Get(), 1.0f);
 
     fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
     fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -1185,41 +1228,246 @@ float MainWindow::DrawDualSparkline(
     return peak;
 }
 
+float MainWindow::ResolveEffectiveSidebarWidth(float winW) const noexcept {
+    if (settings_.sidebarWidthDip <= 85) {
+        return 56.0f;
+    }
+    const float maxAllowed = winW - 760.0f;
+    if (maxAllowed < 116.0f) {
+        return 56.0f; // Narrow window auto-compacts to clean icon-only rail
+    }
+    return std::clamp(static_cast<float>(settings_.sidebarWidthDip), 116.0f, std::min(240.0f, maxAllowed));
+}
+
+int MainWindow::HitTestColumnDivider(float mx, float my) const noexcept {
+    if (settingsOpen_) return -1;
+    constexpr float kGrabTol = 5.0f;
+    auto checkList = [&](const D2D1_RECT_F& hdr, const float* xs, int count) -> int {
+        if (hdr.bottom <= hdr.top || my < hdr.top || my > hdr.bottom) return -1;
+        for (int i = 0; i < count; ++i) {
+            if (std::fabs(mx - xs[i]) <= kGrabTol) return i;
+        }
+        return -1;
+    };
+
+    if (activeTab_ == MainTab::Processes) {
+        const float xs[6] = { cols_.watchRight, cols_.pidLeft, cols_.cpuLeft, cols_.memLeft, cols_.diskLeft, cols_.extraLeft };
+        return checkList(rcTableHeader_, xs, 6);
+    }
+    if (activeTab_ == MainTab::Services) {
+        const float xs[3] = { svcCols_.c0R, svcCols_.c1R, svcCols_.c2R };
+        return checkList(rcTableHeader_, xs, 3);
+    }
+    if (activeTab_ == MainTab::Startup) {
+        const float xs[3] = { stCols_.c0R, stCols_.c1R, stCols_.c2R };
+        return checkList(rcTableHeader_, xs, 3);
+    }
+    if (activeTab_ == MainTab::Recorder) {
+        const float xs[5] = {
+            recStatsCols_.edges[1], recStatsCols_.edges[2], recStatsCols_.edges[3],
+            recStatsCols_.edges[4], recStatsCols_.edges[5]
+        };
+        return checkList(recStatsCols_.hdrRect, xs, 5);
+    }
+    return -1;
+}
+
+void MainWindow::BeginColumnDividerDrag(int divIdx, float mx) {
+    draggingColDivider_ = divIdx;
+    draggingColTab_ = activeTab_;
+    colDragStartMouseX_ = mx;
+    colDragStartW_.fill(0.0f);
+
+    if (activeTab_ == MainTab::Processes) {
+        colDragStartW_[0] = cols_.watchRight - cols_.watchLeft;
+        colDragStartW_[1] = cols_.nameRight  - cols_.nameLeft;
+        colDragStartW_[2] = cols_.pidRight   - cols_.pidLeft;
+        colDragStartW_[3] = cols_.cpuRight   - cols_.cpuLeft;
+        colDragStartW_[4] = cols_.memRight   - cols_.memLeft;
+        colDragStartW_[5] = cols_.diskRight  - cols_.diskLeft;
+        colDragStartW_[6] = cols_.extraRight - cols_.extraLeft;
+    } else if (activeTab_ == MainTab::Services) {
+        colDragStartW_[0] = svcCols_.c0R - svcCols_.c0L;
+        colDragStartW_[1] = svcCols_.c1R - svcCols_.c1L;
+        colDragStartW_[2] = svcCols_.c2R - svcCols_.c2L;
+        colDragStartW_[3] = svcCols_.c3R - svcCols_.c3L;
+    } else if (activeTab_ == MainTab::Startup) {
+        colDragStartW_[0] = stCols_.c0R - stCols_.c0L;
+        colDragStartW_[1] = stCols_.c1R - stCols_.c1L;
+        colDragStartW_[2] = stCols_.c2R - stCols_.c2L;
+        colDragStartW_[3] = stCols_.c3R - stCols_.c3L;
+    } else if (activeTab_ == MainTab::Recorder) {
+        for (int i = 0; i < 6; ++i) {
+            colDragStartW_[i] = recStatsCols_.edges[i + 1] - recStatsCols_.edges[i];
+        }
+    }
+}
+
+void MainWindow::UpdateColumnDividerDrag(float mx) {
+    if (draggingColDivider_ < 0) return;
+
+    auto applyCascade = [&](float* w, const float* minW, const float* maxW, int count, int div, float dx) {
+        if (div < 0 || div + 1 >= count || std::fabs(dx) < 0.01f) return;
+        if (dx > 0.0f) {
+            float maxGrow = std::max(0.0f, maxW[div] - w[div]);
+            float availRight = 0.0f;
+            for (int i = div + 1; i < count; ++i) availRight += std::max(0.0f, w[i] - minW[i]);
+            float actual = std::min({ dx, maxGrow, availRight });
+            w[div] += actual;
+            float rem = actual;
+            for (int i = div + 1; i < count && rem > 0.01f; ++i) {
+                float take = std::min(rem, std::max(0.0f, w[i] - minW[i]));
+                w[i] -= take;
+                rem -= take;
+            }
+        } else {
+            float want = -dx;
+            float maxGrow = std::max(0.0f, maxW[div + 1] - w[div + 1]);
+            float availLeft = 0.0f;
+            for (int i = div; i >= 0; --i) availLeft += std::max(0.0f, w[i] - minW[i]);
+            float actual = std::min({ want, maxGrow, availLeft });
+            w[div + 1] += actual;
+            float rem = actual;
+            for (int i = div; i >= 0 && rem > 0.01f; --i) {
+                float take = std::min(rem, std::max(0.0f, w[i] - minW[i]));
+                w[i] -= take;
+                rem -= take;
+            }
+        }
+    };
+
+    const float dx = mx - colDragStartMouseX_;
+    std::array<float, 7> w = colDragStartW_;
+    auto roundU16 = [](float v) -> uint16_t { return static_cast<uint16_t>(std::max(1.0f, std::round(v))); };
+
+    if (draggingColTab_ == MainTab::Processes) {
+        static constexpr float kMin[7] = { 36.0f, 160.0f, 52.0f, 64.0f, 86.0f, 72.0f, 60.0f };
+        static constexpr float kMax[7] = { 84.0f, 2400.0f, 200.0f, 240.0f, 300.0f, 240.0f, 240.0f };
+        applyCascade(w.data(), kMin, kMax, 7, draggingColDivider_, dx);
+        settings_.procColWatchW = roundU16(w[0]);
+        settings_.procColPidW   = roundU16(w[2]);
+        settings_.procColCpuW   = roundU16(w[3]);
+        settings_.procColMemW   = roundU16(w[4]);
+        settings_.procColDiskW  = roundU16(w[5]);
+        settings_.procColExtraW = roundU16(w[6]);
+    } else if (draggingColTab_ == MainTab::Services) {
+        static constexpr float kMin[4] = { 100.0f, 140.0f, 52.0f, 76.0f };
+        static constexpr float kMax[4] = { 460.0f, 2400.0f, 180.0f, 220.0f };
+        applyCascade(w.data(), kMin, kMax, 4, draggingColDivider_, dx);
+        settings_.svcColNameW   = roundU16(w[0]);
+        settings_.svcColPidW    = roundU16(w[2]);
+        settings_.svcColStatusW = roundU16(w[3]);
+    } else if (draggingColTab_ == MainTab::Startup) {
+        static constexpr float kMin[4] = { 100.0f, 140.0f, 64.0f, 74.0f };
+        static constexpr float kMax[4] = { 460.0f, 2400.0f, 200.0f, 220.0f };
+        applyCascade(w.data(), kMin, kMax, 4, draggingColDivider_, dx);
+        settings_.stColNameW   = roundU16(w[0]);
+        settings_.stColScopeW  = roundU16(w[2]);
+        settings_.stColStatusW = roundU16(w[3]);
+    } else if (draggingColTab_ == MainTab::Recorder) {
+        static constexpr float kMin[6] = { 110.0f, 84.0f, 100.0f, 72.0f, 96.0f, 88.0f };
+        static constexpr float kMax[6] = { 2400.0f, 260.0f, 300.0f, 220.0f, 280.0f, 260.0f };
+        applyCascade(w.data(), kMin, kMax, 6, draggingColDivider_, dx);
+        settings_.recColCpuW   = roundU16(w[1]);
+        settings_.recColMemW   = roundU16(w[2]);
+        settings_.recColDeltaW = roundU16(w[3]);
+        settings_.recColDiskW  = roundU16(w[4]);
+        settings_.recColPthW   = roundU16(w[5]);
+    }
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::ResetActiveTableColumnWidths() {
+    if (activeTab_ == MainTab::Processes) {
+        settings_.procColWatchW = 44;
+        settings_.procColPidW   = 74;
+        settings_.procColCpuW   = 92;
+        settings_.procColMemW   = 130;
+        settings_.procColDiskW  = 102;
+        settings_.procColExtraW = 0;
+    } else if (activeTab_ == MainTab::Services) {
+        settings_.svcColNameW   = 220;
+        settings_.svcColPidW    = 76;
+        settings_.svcColStatusW = 108;
+    } else if (activeTab_ == MainTab::Startup) {
+        settings_.stColNameW    = 220;
+        settings_.stColScopeW   = 90;
+        settings_.stColStatusW  = 102;
+    } else if (activeTab_ == MainTab::Recorder) {
+        settings_.recColCpuW    = 0;
+        settings_.recColMemW    = 0;
+        settings_.recColDeltaW  = 0;
+        settings_.recColDiskW   = 0;
+        settings_.recColPthW    = 0;
+    }
+    SaveAppSettings(settings_);
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::DrawActiveColumnDividerOverlay(
+    const D2D1_RECT_F& hdrRc,
+    const D2D1_RECT_F& bodyRc,
+    const float* divXs,
+    int divCount) {
+    const int activeDiv = (draggingColDivider_ >= 0 && draggingColTab_ == activeTab_)
+        ? draggingColDivider_
+        : hoveredColDivider_;
+    if (activeDiv < 0 || activeDiv >= divCount) return;
+
+    const float x = std::floor(divXs[activeDiv]) + 0.5f;
+    const bool dragging = (draggingColDivider_ >= 0 && draggingColTab_ == activeTab_);
+    if (dragging && bodyRc.bottom > bodyRc.top) {
+        D2D1_COLOR_F guide = theme_.accent;
+        guide.a = theme_.isDark ? 0.36f : 0.28f;
+        brush_->SetColor(guide);
+        rt_->DrawLine(D2D1::Point2F(x, bodyRc.top), D2D1::Point2F(x, bodyRc.bottom), brush_.Get(), 1.0f);
+    }
+    brush_->SetColor(dragging ? theme_.accent : theme_.borderStrong);
+    rt_->FillRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(x - 1.25f, hdrRc.top + 7.0f, x + 1.25f, hdrRc.bottom - 7.0f), 1.25f, 1.25f),
+        brush_.Get());
+}
+
 void MainWindow::DrawAllToCurrentTarget() {
     rt_->Clear(theme_.bgWindow);
 
     D2D1_SIZE_F sz = rt_->GetSize();
     const float W = sz.width;
     const float H = sz.height;
+    lastClientW_ = W;
 
-    const float navY      = 6.0f;
-    const float navH      = 44.0f;
-    const float topCardY  = navY + navH + 6.0f;
-    const float topCardH  = H < 600.0f ? 84.0f : 96.0f;
-    const float statusH   = 48.0f;
+    const float navY      = 10.0f;
+    const float navH      = 34.0f;
+    const float railW     = ResolveEffectiveSidebarWidth(W);
+    railCollapsed_        = (railW <= 78.0f);
+    const float contentL  = railW + 8.0f;
+    const float topCardY  = navY + navH + 10.0f;
+    const float topCardH  = H < 600.0f ? 78.0f : 86.0f;
+    const float statusH   = 26.0f;
     const float contentY0 = topCardY + topCardH + 10.0f;
     const float contentY1 = std::max(contentY0 + 60.0f, H - statusH);
 
-    RenderNavToolbar(W, navY, navH);
+    RenderSidebar(railW, navY, H, railCollapsed_);
+    RenderNavToolbar(contentL, W, navY, navH);
 
     if (settingsOpen_) {
-        RenderSettingsPage(W, navY + navH + 4.0f, H - statusH);
+        RenderSettingsPage(contentL, W, navY + navH + 10.0f, H - statusH);
     } else if (activeTab_ == MainTab::Recorder) {
-        RenderRecorderView(W, topCardY, contentY1);
+        RenderRecorderView(contentL, W, topCardY, contentY1);
     } else {
-        RenderTopCards(W, topCardY, topCardH);
+        RenderTopCards(contentL, W, topCardY, topCardH);
         if (activeTab_ == MainTab::Processes) {
-            RenderProcessTable(W, contentY0, contentY1);
+            RenderProcessTable(contentL, W, contentY0, contentY1);
         } else if (activeTab_ == MainTab::Performance) {
-            RenderPerformanceView(W, contentY0, contentY1);
+            RenderPerformanceView(contentL, W, contentY0, contentY1);
         } else if (activeTab_ == MainTab::Services) {
-            RenderServicesView(W, contentY0, contentY1);
+            RenderServicesView(contentL, W, contentY0, contentY1);
         } else {
-            RenderStartupView(W, contentY0, contentY1);
+            RenderStartupView(contentL, W, contentY0, contentY1);
         }
     }
 
-    RenderStatusBar(W, H - statusH, H);
+    RenderStatusBar(contentL, W, H - statusH, H);
     RenderTooltip(W, H);
 }
 

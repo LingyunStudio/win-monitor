@@ -96,10 +96,10 @@ const wchar_t* Tr(S id) noexcept {
         { L"已禁用", L"已停用", L"Disabled", L"無効" },
 
         { L"路径: ", L"路徑: ", L"Path: ", L"パス: " },
-        { L"设置已自动保存  ·  按 Esc 或点击上方标签返回",
-          L"設定已自動儲存  ·  按 Esc 或點擊上方標籤返回",
-          L"Settings saved automatically  ·  Press Esc or select a tab to return",
-          L"設定は自動保存されます  ·  Esc または上部タブで戻る" },
+        { L"设置已自动保存  ·  按 Esc 或点击左侧导航返回",
+          L"設定已自動儲存  ·  按 Esc 或點擊左側導覽返回",
+          L"Settings saved automatically  ·  Press Esc or select a sidebar tab to return",
+          L"設定は自動保存されます  ·  Esc または左メニューで戻る" },
         { L"服务 %zu 项  ·  筛选 %zu 项", L"服務 %zu 項  ·  篩選 %zu 項", L"%zu services  ·  %zu shown", L"サービス %zu 件  ·  表示 %zu 件" },
         { L"启动项 %zu 项  ·  点击右侧状态可启用或禁用",
           L"啟動項目 %zu 項  ·  點擊右側狀態可啟用或停用",
@@ -551,7 +551,7 @@ const wchar_t* Tr(S id) noexcept {
         { L"搜索", L"搜尋", L"Search", L"検索" },
 
         // Redesigned Context Menu Strings (Issue #11)
-        { L"结束全部 %u 个进程", L"結束全部 %u 個處理程序", L"End All %u Processes", L"全 %u プロセスを終了" },
+        { L"结束此组 (%u 个进程)", L"結束此組 (%u 個處理程序)", L"End This Group (%u)", L"このグループを終了 (%u)" },
         { L"结束进程", L"結束處理程序", L"End Process", L"プロセスを終了" },
         { L"暂停进程", L"暫停處理程序", L"Suspend Process", L"プロセスを一時停止" },
         { L"效率模式", L"效率模式", L"Efficiency Mode", L"効率モード" },

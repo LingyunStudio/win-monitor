@@ -486,9 +486,7 @@ void ReleaseNotesDialog::DrawToTarget(ID2D1RenderTarget* rt, float W, float H) {
         rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 1.2f, rcCard.right - 0.5f, rcCard.bottom + 1.2f), 8.0f, 8.0f), brush_.Get());
     }
     brush_->SetColor(theme_.bgSurface);
-    rt->FillRoundedRectangle(D2D1::RoundedRect(rcCard, 8.0f, 8.0f), brush_.Get());
-    brush_->SetColor(theme_.borderSubtle);
-    rt->DrawRoundedRectangle(D2D1::RoundedRect(rcCard, 8.0f, 8.0f), brush_.Get(), 1.0f);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(rcCard, 10.0f, 10.0f), brush_.Get());
 
     const float textPadX = 16.0f;
     const float textPadY = 14.0f;
@@ -549,14 +547,10 @@ void ReleaseNotesDialog::DrawToTarget(ID2D1RenderTarget* rt, float W, float H) {
             D2D1_COLOR_F bg = theme_.accent;
             bg.a = prs ? 0.78f : (hov ? 0.90f : 1.0f);
             brush_->SetColor(bg);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 6.0f, 6.0f), brush_.Get());
-            brush_->SetColor(theme_.accent);
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 6.0f, 6.0f), brush_.Get(), 1.0f);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), brush_.Get());
         } else {
             brush_->SetColor(prs ? theme_.bgRowSelected : (hov ? theme_.bgRowHover : theme_.bgSurface));
-            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 6.0f, 6.0f), brush_.Get());
-            brush_->SetColor(hov ? theme_.accentBorder : theme_.borderStrong);
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 6.0f, 6.0f), brush_.Get(), 1.0f);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), brush_.Get());
         }
         if (fmtBtn_) {
             fmtBtn_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);

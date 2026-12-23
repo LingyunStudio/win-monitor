@@ -12,24 +12,24 @@ constexpr wchar_t kMenuClassName[] = L"WinMonitor_ThemedMenuWnd";
 constexpr UINT_PTR kTimerSubmenuOpen  = 101;
 constexpr UINT_PTR kTimerSubmenuClose = 102;
 
-// Comfortable modern Fluent-2 spacing & typography (directly solving cramped small menu items)
+// Crisp modern Fluent-2 / Linear compact menu density
 constexpr float kShadowPad      = 10.0f;
-constexpr float kCornerRadius   = 10.0f;
-constexpr float kPadTop         = 6.0f;
-constexpr float kPadBottom      = 6.0f;
-constexpr float kItemInsetX     = 5.0f;
-constexpr float kItemH          = 34.0f;
-constexpr float kItemGap        = 2.0f;
-constexpr float kSepH           = 11.0f;
-constexpr float kIconColW       = 36.0f; // Center at cardLeft + 22, label starts at cardLeft + 40
-constexpr float kNoIconPadL     = 14.0f;
-constexpr float kLabelPadR      = 14.0f;
-constexpr float kShortcutGap    = 22.0f;
-constexpr float kSubArrowW      = 16.0f;
-constexpr float kMinCardW       = 216.0f;
-constexpr float kMaxCardW       = 420.0f;
-constexpr float kLabelFontDip   = 13.2f;
-constexpr float kShortFontDip   = 11.8f;
+constexpr float kCornerRadius   = 9.0f;
+constexpr float kPadTop         = 4.0f;
+constexpr float kPadBottom      = 4.0f;
+constexpr float kItemInsetX     = 4.0f;
+constexpr float kItemH          = 28.0f;
+constexpr float kItemGap        = 1.0f;
+constexpr float kSepH           = 7.0f;
+constexpr float kIconColW       = 32.0f; // Center at cardLeft + 19.5, label starts at cardLeft + 35
+constexpr float kNoIconPadL     = 12.0f;
+constexpr float kLabelPadR      = 12.0f;
+constexpr float kShortcutGap    = 18.0f;
+constexpr float kSubArrowW      = 14.0f;
+constexpr float kMinCardW       = 198.0f;
+constexpr float kMaxCardW       = 400.0f;
+constexpr float kLabelFontDip   = 12.6f;
+constexpr float kShortFontDip   = 11.4f;
 
 struct MenuLayoutMetrics {
     float cardW = kMinCardW;
@@ -101,7 +101,7 @@ MenuLayoutMetrics ComputeMenuLayout(
         }
     }
 
-    const float leftPad = m.hasIconCol ? (kIconColW + 4.0f) : kNoIconPadL;
+    const float leftPad = m.hasIconCol ? (kIconColW + 3.0f) : kNoIconPadL;
     float maxRowW = kMinCardW;
     float y = kPadTop;
 
@@ -149,7 +149,7 @@ void DrawMenuIconGlyph(
     float cx, float cy,
     const D2D1_COLOR_F& color,
     bool filledPin = false) {
-    constexpr float r = 6.8f;
+    constexpr float r = 6.0f;
     switch (icon) {
     case MenuIcon::KillCircle: UiDraw::DrawIconKillCircle(rt, brush, roundStroke, cx, cy, r, color); break;
     case MenuIcon::Pause:      UiDraw::DrawIconPause(rt, brush, cx, cy, r, color); break;
@@ -157,23 +157,23 @@ void DrawMenuIconGlyph(
     case MenuIcon::EcoLeaf:    UiDraw::DrawIconEcoLeaf(rt, factory, brush, roundStroke, cx, cy, r, color); break;
     case MenuIcon::Gauge:      UiDraw::DrawIconGauge(rt, factory, brush, roundStroke, cx, cy, r, color); break;
     case MenuIcon::Restart:    UiDraw::DrawIconRestart(rt, factory, brush, roundStroke, cx, cy, r, color); break;
-    case MenuIcon::Pin:        UiDraw::DrawIconPin(rt, brush, roundStroke, cx, cy, 1.32f, filledPin, color); break;
+    case MenuIcon::Pin:        UiDraw::DrawIconPin(rt, brush, roundStroke, cx, cy, 1.22f, filledPin, color); break;
     case MenuIcon::RecordDot:
         brush->SetColor(color);
-        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 6.2f, 6.2f), brush, 1.38f);
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.7f, 2.7f), brush);
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 5.4f, 5.4f), brush, 1.32f);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.3f, 2.3f), brush);
         break;
-    case MenuIcon::StopSquare: UiDraw::DrawIconStopSquare(rt, brush, cx, cy, 4.4f, color); break;
-    case MenuIcon::Expand:     UiDraw::DrawIconChevron(rt, brush, roundStroke, cx, cy, 4.2f, false, color); break;
-    case MenuIcon::Collapse:   UiDraw::DrawIconChevron(rt, brush, roundStroke, cx, cy, 4.2f, true, color); break;
+    case MenuIcon::StopSquare: UiDraw::DrawIconStopSquare(rt, brush, cx, cy, 4.0f, color); break;
+    case MenuIcon::Expand:     UiDraw::DrawIconChevron(rt, brush, roundStroke, cx, cy, 3.8f, false, color); break;
+    case MenuIcon::Collapse:   UiDraw::DrawIconChevron(rt, brush, roundStroke, cx, cy, 3.8f, true, color); break;
     case MenuIcon::Folder:     UiDraw::DrawIconFolder(rt, factory, brush, roundStroke, cx, cy, r, color); break;
     case MenuIcon::Copy:       UiDraw::DrawIconCopy(rt, brush, roundStroke, cx, cy, r, color); break;
     case MenuIcon::Info:       UiDraw::DrawIconInfo(rt, brush, roundStroke, cx, cy, r, color); break;
-    case MenuIcon::OverlayPip: UiDraw::DrawIconOverlayPip(rt, brush, cx, cy, 6.6f, 5.0f, color); break;
+    case MenuIcon::OverlayPip: UiDraw::DrawIconOverlayPip(rt, brush, cx, cy, 5.9f, 4.4f, color); break;
     case MenuIcon::Lock:       UiDraw::DrawIconLock(rt, factory, brush, roundStroke, cx, cy, true, color); break;
     case MenuIcon::Unlock:     UiDraw::DrawIconLock(rt, factory, brush, roundStroke, cx, cy, false, color); break;
-    case MenuIcon::Settings:   UiDraw::DrawIconSettings(rt, factory, brush, roundStroke, cx, cy, 6.6f, color); break;
-    case MenuIcon::Style:      UiDraw::DrawIconGlassStyle(rt, brush, cx, cy, 5.6f, color); break;
+    case MenuIcon::Settings:   UiDraw::DrawIconSettings(rt, factory, brush, roundStroke, cx, cy, 5.9f, color); break;
+    case MenuIcon::Style:      UiDraw::DrawIconGlassStyle(rt, brush, cx, cy, 5.0f, color); break;
     case MenuIcon::Layout:     UiDraw::DrawIconLayout(rt, brush, cx, cy, r, color); break;
     case MenuIcon::Power:      UiDraw::DrawIconPower(rt, factory, brush, roundStroke, cx, cy, r, color); break;
     case MenuIcon::Ban:        UiDraw::DrawIconBan(rt, brush, roundStroke, cx, cy, r, color); break;
@@ -200,35 +200,28 @@ void DrawMenuCardToTarget(
 
     const D2D1_RECT_F rcCard = D2D1::RectF(cardL, cardT, cardL + lay.cardW, cardT + lay.cardH);
 
-    // 1. Soft multi-pass elevation drop shadow
+    // 1. Soft multi-pass elevation drop shadow (defines borderless floating card on all 4 sides)
     struct ShadowPass { float spread; float dy; float lightA; float darkA; };
     constexpr ShadowPass kPasses[3] = {
-        { 5.5f, 3.8f, 0.032f, 0.14f },
-        { 3.0f, 2.2f, 0.048f, 0.18f },
-        { 1.2f, 1.0f, 0.055f, 0.22f }
+        { 6.0f, 3.2f, 0.036f, 0.16f },
+        { 3.2f, 1.8f, 0.056f, 0.22f },
+        { 1.2f, 0.6f, 0.072f, 0.26f }
     };
     for (const auto& sp : kPasses) {
         brush->SetColor(ColorHex(0x000000, theme.isDark ? sp.darkA : sp.lightA));
         D2D1_RECT_F sr = D2D1::RectF(
-            rcCard.left - sp.spread, rcCard.top - sp.spread * 0.55f + sp.dy,
-            rcCard.right + sp.spread, rcCard.bottom + sp.spread * 0.85f + sp.dy);
+            rcCard.left - sp.spread, rcCard.top - sp.spread * 0.72f + sp.dy,
+            rcCard.right + sp.spread, rcCard.bottom + sp.spread * 0.88f + sp.dy);
         rt->FillRoundedRectangle(D2D1::RoundedRect(sr, kCornerRadius + sp.spread * 0.45f, kCornerRadius + sp.spread * 0.45f), brush);
     }
 
-    // 2. Opaque themed card surface & subtle crisp border
+    // 2. Opaque borderless themed card surface
     brush->SetColor(theme.bgSurface);
     rt->FillRoundedRectangle(D2D1::RoundedRect(rcCard, kCornerRadius, kCornerRadius), brush);
 
-    D2D1_COLOR_F borderCol = theme.borderStrong;
-    borderCol.a = theme.isDark ? 0.26f : 0.18f;
-    brush->SetColor(borderCol);
-    rt->DrawRoundedRectangle(D2D1::RoundedRect(
-        D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 0.5f, rcCard.right - 0.5f, rcCard.bottom - 0.5f),
-        kCornerRadius, kCornerRadius), brush, 1.0f);
-
     // 3. Menu items & separators
-    const float iconCenterX = cardL + 22.0f;
-    const float labelL = cardL + (lay.hasIconCol ? (kIconColW + 4.0f) : kNoIconPadL);
+    const float iconCenterX = cardL + 19.5f;
+    const float labelL = cardL + (lay.hasIconCol ? (kIconColW + 3.0f) : kNoIconPadL);
     const float rightLimit = rcCard.right - kLabelPadR;
 
     for (size_t i = 0; i < items.size(); ++i) {
@@ -240,7 +233,7 @@ void DrawMenuCardToTarget(
         if (it.isSeparator) {
             float sy = std::floor(midY) + 0.5f;
             brush->SetColor(theme.borderSubtle);
-            rt->DrawLine(D2D1::Point2F(rcCard.left + 1.0f, sy), D2D1::Point2F(rcCard.right - 1.0f, sy), brush, 1.0f);
+            rt->DrawLine(D2D1::Point2F(rcCard.left + 8.0f, sy), D2D1::Point2F(rcCard.right - 8.0f, sy), brush, 1.0f);
             continue;
         }
 
@@ -254,7 +247,7 @@ void DrawMenuCardToTarget(
             } else {
                 brush->SetColor(theme.bgRowHover);
             }
-            rt->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 6.5f, 6.5f), brush);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 5.5f, 5.5f), brush);
         }
 
         D2D1_COLOR_F fg = theme.textPrimary;

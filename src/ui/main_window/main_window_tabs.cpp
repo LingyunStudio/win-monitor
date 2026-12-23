@@ -2,10 +2,10 @@
 
 using namespace MwInternal;
 
-void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom) {
-    const float padX = 16.0f;
-    const float gap = 12.0f;
-    const float cellW = (W - padX * 2.0f - gap) * 0.5f;
+void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, float viewBottom) {
+    const float padR = 12.0f;
+    const float gap = 10.0f;
+    const float cellW = (W - contentL - padR - gap) * 0.5f;
     const float cellH = (viewBottom - viewTop - gap) * 0.5f;
 
     auto drawPanelFrame = [&](float x, float y, const wchar_t* title, const std::wstring& rightStat,
@@ -46,7 +46,6 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
             float gx = outChartRc.left + (outChartRc.right - outChartRc.left) * (static_cast<float>(g) / 6);
             rt_->DrawLine(D2D1::Point2F(gx, outChartRc.top), D2D1::Point2F(gx, outChartRc.bottom), brush_.Get());
         }
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(rc, 10, 10), brush_.Get());
         return rc;
     };
 
@@ -224,9 +223,7 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
                     D2D1_RECT_F dRc = D2D1::RectF(dx0, dy0, dx0 + itemW, dy0 + itemH);
 
                     brush_->SetColor(theme_.bgElevated);
-                    rt_->FillRoundedRectangle(D2D1::RoundedRect(dRc, 4.5f, 4.5f), brush_.Get());
-                    brush_->SetColor(theme_.borderSubtle);
-                    rt_->DrawRoundedRectangle(D2D1::RoundedRect(dRc, 4.5f, 4.5f), brush_.Get(), 1.0f);
+                    rt_->FillRoundedRectangle(D2D1::RoundedRect(dRc, 5.0f, 5.0f), brush_.Get());
 
                     if (drv.activePercent > 0.5) {
                         float fw = std::max(3.0f, (itemW - 6.0f) * static_cast<float>(std::clamp(drv.activePercent / 100.0, 0.0, 1.0)));
@@ -246,16 +243,20 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
                                   FormatCompactRate(drv.writeBytesPerSec).c_str());
 
                     if (fmtBadge_) {
+                        const float rateW = std::ceil(MeasureTextWidthDip(drvRate, fmtBadge_.Get(), itemW * 0.68f));
+                        const float rateL = std::max(dx0 + 54.0f, dRc.right - 7.0f - rateW - 4.0f);
+                        const float tagR  = std::max(dx0 + 24.0f, rateL - 6.0f);
+
                         fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                         fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                         brush_->SetColor(theme_.textPrimary);
                         rt_->DrawTextW(drvTag, static_cast<UINT32>(std::wcslen(drvTag)), fmtBadge_.Get(),
-                                       D2D1::RectF(dx0 + 7.0f, dy0, dx0 + itemW * 0.48f, dy0 + itemH - 1.0f), brush_.Get());
+                                       D2D1::RectF(dx0 + 7.0f, dy0, tagR, dy0 + itemH - 1.0f), brush_.Get());
 
                         fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                         brush_->SetColor((drv.readBytesPerSec + drv.writeBytesPerSec) >= 1024.0 ? theme_.green : theme_.textMuted);
                         rt_->DrawTextW(drvRate, static_cast<UINT32>(std::wcslen(drvRate)), fmtBadge_.Get(),
-                                       D2D1::RectF(dx0 + itemW * 0.44f, dy0, dRc.right - 7.0f, dy0 + itemH - 1.0f), brush_.Get());
+                                       D2D1::RectF(rateL, dy0, dRc.right - 7.0f, dy0 + itemH - 1.0f), brush_.Get());
                     }
                 }
             }
@@ -406,29 +407,55 @@ void MainWindow::RenderPerformanceView(float W, float viewTop, float viewBottom)
         }
     };
 
-    renderMetricPanel(settings_.dashboardMetrics[0], padX,               viewTop);
-    renderMetricPanel(settings_.dashboardMetrics[1], padX + cellW + gap, viewTop);
-    renderMetricPanel(settings_.dashboardMetrics[2], padX,               viewTop + cellH + gap);
-    renderMetricPanel(settings_.dashboardMetrics[3], padX + cellW + gap, viewTop + cellH + gap);
+    renderMetricPanel(settings_.dashboardMetrics[0], contentL,               viewTop);
+    renderMetricPanel(settings_.dashboardMetrics[1], contentL + cellW + gap, viewTop);
+    renderMetricPanel(settings_.dashboardMetrics[2], contentL,               viewTop + cellH + gap);
+    renderMetricPanel(settings_.dashboardMetrics[3], contentL + cellW + gap, viewTop + cellH + gap);
 }
 
-void MainWindow::RenderServicesView(float W, float viewTop, float viewBottom) {
-    const float padX = 16.0f;
+void MainWindow::RenderServicesView(float contentL, float W, float viewTop, float viewBottom) {
+    const float padR = 12.0f;
     const float hdrH = 34.0f;
     const float scrollW = 8.0f;
 
-    D2D1_RECT_F rcContainer = D2D1::RectF(padX, viewTop, W - padX, viewBottom);
-    rcTableHeader_ = D2D1::RectF(padX, viewTop, W - padX, viewTop + hdrH);
-    rcTableBody_   = D2D1::RectF(padX, viewTop + hdrH, W - padX - scrollW - 4.0f, viewBottom);
-    rcScrollTrack_ = D2D1::RectF(W - padX - scrollW - 2.0f, viewTop + hdrH + 4.0f, W - padX - 2.0f, viewBottom - 4.0f);
+    D2D1_RECT_F rcContainer = D2D1::RectF(contentL, viewTop, W - padR, viewBottom);
+    rcTableHeader_ = D2D1::RectF(contentL, viewTop, W - padR, viewTop + hdrH);
+    rcTableBody_   = D2D1::RectF(contentL, viewTop + hdrH, W - padR - scrollW - 4.0f, viewBottom);
+    rcScrollTrack_ = D2D1::RectF(W - padR - scrollW - 2.0f, viewTop + hdrH + 4.0f, W - padR - 2.0f, viewBottom - 4.0f);
     ClampScrollOffset();
     DrawTableCardShell(rcContainer, hdrH, false);
 
-    float cNameL = padX + 14.0f, cNameR = padX + 230.0f;
-    float cPidR  = rcTableBody_.right - 108.0f;
-    float cPidL  = cPidR - 72.0f;
-    float cStL   = cPidR + 8.0f;
-    float cDescL = cNameR + 10.0f, cDescR = cPidL - 8.0f;
+    const float tableL = rcTableBody_.left;
+    const float tableR = rcTableBody_.right;
+    const float tableW = std::max(320.0f, tableR - tableL);
+    float wName   = std::clamp(static_cast<float>(settings_.svcColNameW),   100.0f, 460.0f);
+    float wPid    = std::clamp(static_cast<float>(settings_.svcColPidW),    52.0f,  180.0f);
+    float wStatus = std::clamp(static_cast<float>(settings_.svcColStatusW), 76.0f,  220.0f);
+    const float minDescW = 140.0f;
+    if (tableW - (wName + wPid + wStatus) < minDescW) {
+        float deficit = minDescW - (tableW - (wName + wPid + wStatus));
+        float* ptrs[3] = { &wName, &wPid, &wStatus };
+        const float mins[3] = { 100.0f, 52.0f, 76.0f };
+        float slack = 0.0f;
+        for (int k = 0; k < 3; ++k) slack += std::max(0.0f, *ptrs[k] - mins[k]);
+        if (slack > 0.5f) {
+            float ratio = std::min(1.0f, deficit / slack);
+            for (int k = 0; k < 3; ++k) *ptrs[k] -= std::max(0.0f, *ptrs[k] - mins[k]) * ratio;
+        }
+    }
+    svcCols_.c0L = tableL;
+    svcCols_.c0R = svcCols_.c0L + wName;
+    svcCols_.c3R = tableR;
+    svcCols_.c3L = svcCols_.c3R - wStatus;
+    svcCols_.c2R = svcCols_.c3L;
+    svcCols_.c2L = svcCols_.c2R - wPid;
+    svcCols_.c1L = svcCols_.c0R;
+    svcCols_.c1R = std::max(svcCols_.c1L + 60.0f, svcCols_.c2L);
+
+    float cNameL = svcCols_.c0L + 14.0f, cNameR = svcCols_.c0R - 6.0f;
+    float cDescL = svcCols_.c1L + 8.0f,  cDescR = svcCols_.c1R - 8.0f;
+    float cPidL  = svcCols_.c2L + 4.0f,  cPidR  = svcCols_.c2R - 8.0f;
+    float cStL   = svcCols_.c3L;
 
     if (fmtColHeader_) {
         auto drawSvcHdr = [&](int hdrIdx, float x0, float x1, const wchar_t* txt, ServiceSortColumn col, DWRITE_TEXT_ALIGNMENT align) {
@@ -534,30 +561,55 @@ void MainWindow::RenderServicesView(float W, float viewTop, float viewBottom) {
     }
     rt_->PopAxisAlignedClip();
 
-    // Scrollbar
+    // Scrollbar & Active Column Resize Handle
     DrawVerticalScrollbar();
-
-    brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get(), 1.0f);
+    const float svcDivXs[3] = { svcCols_.c0R, svcCols_.c1R, svcCols_.c2R };
+    DrawActiveColumnDividerOverlay(rcTableHeader_, rcTableBody_, svcDivXs, 3);
 }
 
-void MainWindow::RenderStartupView(float W, float viewTop, float viewBottom) {
-    const float padX = 16.0f;
+void MainWindow::RenderStartupView(float contentL, float W, float viewTop, float viewBottom) {
+    const float padR = 12.0f;
     const float hdrH = 34.0f;
     const float scrollW = 8.0f;
 
-    D2D1_RECT_F rcContainer = D2D1::RectF(padX, viewTop, W - padX, viewBottom);
-    rcTableHeader_ = D2D1::RectF(padX, viewTop, W - padX, viewTop + hdrH);
-    rcTableBody_   = D2D1::RectF(padX, viewTop + hdrH, W - padX - scrollW - 4.0f, viewBottom);
-    rcScrollTrack_ = D2D1::RectF(W - padX - scrollW - 2.0f, viewTop + hdrH + 4.0f, W - padX - 2.0f, viewBottom - 4.0f);
+    D2D1_RECT_F rcContainer = D2D1::RectF(contentL, viewTop, W - padR, viewBottom);
+    rcTableHeader_ = D2D1::RectF(contentL, viewTop, W - padR, viewTop + hdrH);
+    rcTableBody_   = D2D1::RectF(contentL, viewTop + hdrH, W - padR - scrollW - 4.0f, viewBottom);
+    rcScrollTrack_ = D2D1::RectF(W - padR - scrollW - 2.0f, viewTop + hdrH + 4.0f, W - padR - 2.0f, viewBottom - 4.0f);
     ClampScrollOffset();
     DrawTableCardShell(rcContainer, hdrH, false);
 
-    float cNameL = padX + 14.0f, cNameR = padX + 230.0f;
-    float cStL   = rcTableBody_.right - 96.0f;
-    float cScopeR = cStL - 8.0f;
-    float cScopeL = cScopeR - 86.0f;
-    float cCmdL  = cNameR + 10.0f, cCmdR = cScopeL - 10.0f;
+    const float tableL = rcTableBody_.left;
+    const float tableR = rcTableBody_.right;
+    const float tableW = std::max(320.0f, tableR - tableL);
+    float wName   = std::clamp(static_cast<float>(settings_.stColNameW),   100.0f, 460.0f);
+    float wScope  = std::clamp(static_cast<float>(settings_.stColScopeW),  64.0f,  200.0f);
+    float wStatus = std::clamp(static_cast<float>(settings_.stColStatusW), 74.0f,  220.0f);
+    const float minCmdW = 140.0f;
+    if (tableW - (wName + wScope + wStatus) < minCmdW) {
+        float deficit = minCmdW - (tableW - (wName + wScope + wStatus));
+        float* ptrs[3] = { &wName, &wScope, &wStatus };
+        const float mins[3] = { 100.0f, 64.0f, 74.0f };
+        float slack = 0.0f;
+        for (int k = 0; k < 3; ++k) slack += std::max(0.0f, *ptrs[k] - mins[k]);
+        if (slack > 0.5f) {
+            float ratio = std::min(1.0f, deficit / slack);
+            for (int k = 0; k < 3; ++k) *ptrs[k] -= std::max(0.0f, *ptrs[k] - mins[k]) * ratio;
+        }
+    }
+    stCols_.c0L = tableL;
+    stCols_.c0R = stCols_.c0L + wName;
+    stCols_.c3R = tableR;
+    stCols_.c3L = stCols_.c3R - wStatus;
+    stCols_.c2R = stCols_.c3L;
+    stCols_.c2L = stCols_.c2R - wScope;
+    stCols_.c1L = stCols_.c0R;
+    stCols_.c1R = std::max(stCols_.c1L + 60.0f, stCols_.c2L);
+
+    float cNameL  = stCols_.c0L + 14.0f, cNameR  = stCols_.c0R - 6.0f;
+    float cCmdL   = stCols_.c1L + 8.0f,  cCmdR   = stCols_.c1R - 8.0f;
+    float cScopeL = stCols_.c2L + 4.0f,  cScopeR = stCols_.c2R - 4.0f;
+    float cStL    = stCols_.c3L;
 
     if (fmtColHeader_) {
         auto drawStHdr = [&](int hdrIdx, float x0, float x1, const wchar_t* txt, StartupSortColumn col, DWRITE_TEXT_ALIGNMENT align) {
@@ -582,7 +634,7 @@ void MainWindow::RenderStartupView(float W, float viewTop, float viewBottom) {
         drawStHdr(0, cNameL, cNameR, I18n::Tr(I18n::S::StColName), StartupSortColumn::Name, DWRITE_TEXT_ALIGNMENT_LEADING);
         drawStHdr(1, cCmdL,  cCmdR,  I18n::Tr(I18n::S::StColCmd), StartupSortColumn::Command, DWRITE_TEXT_ALIGNMENT_LEADING);
         drawStHdr(2, cScopeL, cScopeR, I18n::Tr(I18n::S::StColScope), StartupSortColumn::Scope, DWRITE_TEXT_ALIGNMENT_CENTER);
-        drawStHdr(3, cStL - 12.0f, rcTableBody_.right - 6.0f, I18n::Tr(I18n::S::StColStatus), StartupSortColumn::Status, DWRITE_TEXT_ALIGNMENT_CENTER);
+        drawStHdr(3, cStL, rcTableBody_.right - 6.0f, I18n::Tr(I18n::S::StColStatus), StartupSortColumn::Status, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
     rt_->PushAxisAlignedClip(rcTableBody_, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -664,8 +716,7 @@ void MainWindow::RenderStartupView(float W, float viewTop, float viewBottom) {
     rt_->PopAxisAlignedClip();
 
     DrawVerticalScrollbar();
-
-    brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get(), 1.0f);
+    const float stDivXs[3] = { stCols_.c0R, stCols_.c1R, stCols_.c2R };
+    DrawActiveColumnDividerOverlay(rcTableHeader_, rcTableBody_, stDivXs, 3);
 }
 

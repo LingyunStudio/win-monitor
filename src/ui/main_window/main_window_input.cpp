@@ -273,6 +273,11 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_SETCURSOR:
         if (LOWORD(lParam) == HTCLIENT) {
+            if (draggingSidebarSplitter_ || draggingColDivider_ >= 0 ||
+                hoveredSidebarSplitter_ || hoveredColDivider_ >= 0) {
+                SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                return TRUE;
+            }
             POINT pt{};
             GetCursorPos(&pt);
             ScreenToClient(hwnd_, &pt);
@@ -395,6 +400,26 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         float mx = 0.0f, my = 0.0f;
         clientToDip(lParam, mx, my);
 
+        if (draggingSidebarSplitter_) {
+            const float rawW = sidebarDragStartW_ + (mx - sidebarDragStartMouseX_);
+            const float maxSb = std::min(240.0f, lastClientW_ - 760.0f);
+            const uint16_t nextW = (rawW < 86.0f || maxSb < 116.0f)
+                ? 56u
+                : static_cast<uint16_t>(std::clamp(std::round(rawW), 116.0f, maxSb));
+            if (nextW >= 116) {
+                sidebarLastExpandedW_ = static_cast<float>(nextW);
+            }
+            if (nextW != settings_.sidebarWidthDip) {
+                settings_.sidebarWidthDip = nextW;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
+            return 0;
+        }
+        if (draggingColDivider_ >= 0) {
+            UpdateColumnDividerDrag(mx);
+            return 0;
+        }
+
         if (draggingSearchSel_) {
             size_t newIdx = HitTestSearchTextIndex(mx);
             if (newIdx != searchCaret_) {
@@ -433,49 +458,57 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (settingsOpen_) {
+            bool newSbSplit = HitRect(rcSidebarSplitter_, mx, my);
             int newBtn = -1;
-            if (HitRect(rcTabProc_, mx, my)) newBtn = 1;
-            else if (HitRect(rcTabPerf_, mx, my)) newBtn = 2;
-            else if (HitRect(rcTabSvc_, mx, my)) newBtn = 11;
-            else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
-            else if (HitRect(rcTabRecorder_, mx, my)) newBtn = 27;
-            else if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) newBtn = 16;
-            else if (HitRect(rcBtnOverlay_, mx, my)) newBtn = 4;
-            else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
-            else if (HitRect(rcBtnOnlyWatched_, mx, my)) newBtn = 3;
-            else if (HitRect(rcBtnRefreshRate_, mx, my)) newBtn = 6;
-            else if (HitRect(rcBtnSettings_, mx, my)) newBtn = 10;
-            else if (HitRect(rcBtnTheme_, mx, my)) newBtn = 7;
-            else if (HitRect(rcBtnRunTask_, mx, my)) newBtn = 15;
-            else if (HitRect(rcBtnUpdateBadge_, mx, my)) newBtn = 17;
-            else if (HitRect(rcSettingsCats_[0], mx, my)) newBtn = 20;
-            else if (HitRect(rcSettingsCats_[1], mx, my)) newBtn = 21;
-            else if (HitRect(rcSettingsCats_[2], mx, my)) newBtn = 22;
-            else if (HitRect(rcSettingsCats_[3], mx, my)) newBtn = 23;
-            else if (HitRect(rcSettingsReset_, mx, my)) newBtn = 24;
-            else if (HitRect(rcSettingsClose_, mx, my)) newBtn = 25;
+            if (!newSbSplit) {
+                if (HitRect(rcTabProc_, mx, my)) newBtn = 1;
+                else if (HitRect(rcTabPerf_, mx, my)) newBtn = 2;
+                else if (HitRect(rcTabSvc_, mx, my)) newBtn = 11;
+                else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
+                else if (HitRect(rcTabRecorder_, mx, my)) newBtn = 27;
+                else if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) newBtn = 16;
+                else if (HitRect(rcBtnOverlay_, mx, my)) newBtn = 4;
+                else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
+                else if (HitRect(rcBtnOnlyWatched_, mx, my)) newBtn = 3;
+                else if (HitRect(rcBtnRefreshRate_, mx, my)) newBtn = 6;
+                else if (HitRect(rcBtnSettings_, mx, my)) newBtn = 10;
+                else if (HitRect(rcBtnTheme_, mx, my)) newBtn = 7;
+                else if (HitRect(rcBtnRunTask_, mx, my)) newBtn = 15;
+                else if (HitRect(rcBtnUpdateBadge_, mx, my)) newBtn = 17;
+                else if (HitRect(rcSettingsCats_[0], mx, my)) newBtn = 20;
+                else if (HitRect(rcSettingsCats_[1], mx, my)) newBtn = 21;
+                else if (HitRect(rcSettingsCats_[2], mx, my)) newBtn = 22;
+                else if (HitRect(rcSettingsCats_[3], mx, my)) newBtn = 23;
+                else if (HitRect(rcSettingsReset_, mx, my)) newBtn = 24;
+                else if (HitRect(rcSettingsClose_, mx, my)) newBtn = 25;
+            }
 
             int newSetHit = -1;
-            for (size_t i = 0; i < settingsHits_.size(); ++i) {
-                if (HitRect(settingsHits_[i].rect, mx, my)) {
-                    newSetHit = static_cast<int>(i);
-                    break;
+            if (!newSbSplit) {
+                for (size_t i = 0; i < settingsHits_.size(); ++i) {
+                    if (HitRect(settingsHits_[i].rect, mx, my)) {
+                        newSetHit = static_cast<int>(i);
+                        break;
+                    }
                 }
             }
-            bool newHovOp = HitRect(rcOpacitySlider_, mx, my);
-            bool newHovWd = HitRect(rcWidthSlider_, mx, my);
-            bool newHovCr = HitRect(rcCornerSlider_, mx, my);
-            bool newHovFs = HitRect(rcFontScaleSlider_, mx, my);
+            bool newHovOp = !newSbSplit && HitRect(rcOpacitySlider_, mx, my);
+            bool newHovWd = !newSbSplit && HitRect(rcWidthSlider_, mx, my);
+            bool newHovCr = !newSbSplit && HitRect(rcCornerSlider_, mx, my);
+            bool newHovFs = !newSbSplit && HitRect(rcFontScaleSlider_, mx, my);
 
             if (newBtn != hoveredBtnId_ || newSetHit != hoveredSettingsHitIdx_ ||
                 newHovOp != hoveredOpacitySlider_ || newHovWd != hoveredWidthSlider_ ||
-                newHovCr != hoveredCornerSlider_ || newHovFs != hoveredFontScaleSlider_) {
+                newHovCr != hoveredCornerSlider_ || newHovFs != hoveredFontScaleSlider_ ||
+                newSbSplit != hoveredSidebarSplitter_ || hoveredColDivider_ != -1) {
                 hoveredBtnId_ = newBtn;
                 hoveredSettingsHitIdx_ = newSetHit;
                 hoveredOpacitySlider_ = newHovOp;
                 hoveredWidthSlider_ = newHovWd;
                 hoveredCornerSlider_ = newHovCr;
                 hoveredFontScaleSlider_ = newHovFs;
+                hoveredSidebarSplitter_ = newSbSplit;
+                hoveredColDivider_ = -1;
                 InvalidateRect(hwnd_, nullptr, FALSE);
             }
             UpdateHoverTooltipState(mx, my);
@@ -494,44 +527,54 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
 
+        const bool newSbSplit = HitRect(rcSidebarSplitter_, mx, my);
+        const int newColDiv = newSbSplit ? -1 : HitTestColumnDivider(mx, my);
+
         int newCard = -1;
-        if (activeTab_ != MainTab::Recorder) {
+        if (!newSbSplit && newColDiv == -1 && activeTab_ != MainTab::Recorder) {
             for (int i = 0; i < 4; ++i) {
                 if (HitRect(rcCards_[i], mx, my)) { newCard = i; break; }
             }
         }
 
         int newBtn = -1;
-        if (HitRect(rcTabProc_, mx, my)) newBtn = 1;
-        else if (HitRect(rcTabPerf_, mx, my)) newBtn = 2;
-        else if (HitRect(rcTabSvc_, mx, my)) newBtn = 11;
-        else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
-        else if (HitRect(rcTabRecorder_, mx, my)) newBtn = 27;
-        else if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) newBtn = 16;
-        else if (HitRect(rcBtnOnlyWatched_, mx, my)) newBtn = 3;
-        else if (HitRect(rcBtnOverlay_, mx, my)) newBtn = 4;
-        else if (activeTab_ == MainTab::Processes && HitRect(rcBtnExpandAll_, mx, my)) newBtn = 5;
-        else if (activeTab_ == MainTab::Processes && HitRect(rcBtnViewMode_, mx, my)) newBtn = 13;
-        else if (HitRect(rcBtnRefreshRate_, mx, my)) newBtn = 6;
-        else if (HitRect(rcBtnTheme_, mx, my)) newBtn = 7;
-        else if (HitRect(rcBtnSettings_, mx, my)) newBtn = 10;
-        else if (HitRect(rcBtnRestart_, mx, my)) newBtn = 19;
-        else if (HitRect(rcBtnKill_, mx, my)) newBtn = 8;
-        else if (HitRect(rcBtnSecAction_, mx, my)) newBtn = 18;
-        else if (HitRect(rcBtnOpenLoc_, mx, my)) newBtn = 14;
-        else if (HitRect(rcBtnRecordRow_, mx, my)) newBtn = 26;
-        else if (HitRect(rcBtnRunTask_, mx, my)) newBtn = 15;
-        else if (HitRect(rcBtnUpdateBadge_, mx, my)) newBtn = 17;
-        else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
+        if (!newSbSplit && newColDiv == -1) {
+            if (HitRect(rcTabProc_, mx, my)) newBtn = 1;
+            else if (HitRect(rcTabPerf_, mx, my)) newBtn = 2;
+            else if (HitRect(rcTabSvc_, mx, my)) newBtn = 11;
+            else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
+            else if (HitRect(rcTabRecorder_, mx, my)) newBtn = 27;
+            else if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) newBtn = 16;
+            else if (HitRect(rcBtnOnlyWatched_, mx, my)) newBtn = 3;
+            else if (HitRect(rcBtnOverlay_, mx, my)) newBtn = 4;
+            else if (activeTab_ == MainTab::Processes && HitRect(rcBtnExpandAll_, mx, my)) newBtn = 5;
+            else if (activeTab_ == MainTab::Processes && HitRect(rcBtnViewMode_, mx, my)) newBtn = 13;
+            else if (HitRect(rcBtnRefreshRate_, mx, my)) newBtn = 6;
+            else if (HitRect(rcBtnTheme_, mx, my)) newBtn = 7;
+            else if (HitRect(rcBtnSettings_, mx, my)) newBtn = 10;
+            else if (HitRect(rcBtnRestart_, mx, my)) newBtn = 19;
+            else if (HitRect(rcBtnKill_, mx, my)) newBtn = 8;
+            else if (HitRect(rcBtnSecAction_, mx, my)) newBtn = 18;
+            else if (HitRect(rcBtnOpenLoc_, mx, my)) newBtn = 14;
+            else if (HitRect(rcBtnRecordRow_, mx, my)) newBtn = 26;
+            else if (HitRect(rcBtnRunTask_, mx, my)) newBtn = 15;
+            else if (HitRect(rcBtnUpdateBadge_, mx, my)) newBtn = 17;
+            else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
+        }
 
         if (activeTab_ == MainTab::Recorder) {
-            HandleRecorderMouseMove(mx, my);
-            if (newBtn != hoveredBtnId_ || hoveredCard_ != -1 || hoveredRow_ != -1 || hoveredColHdr_ != -1) {
+            if (!newSbSplit && newColDiv == -1) {
+                HandleRecorderMouseMove(mx, my);
+            }
+            if (newBtn != hoveredBtnId_ || hoveredCard_ != -1 || hoveredRow_ != -1 || hoveredColHdr_ != -1 ||
+                newSbSplit != hoveredSidebarSplitter_ || newColDiv != hoveredColDivider_) {
                 hoveredBtnId_ = newBtn;
                 hoveredCard_ = -1;
                 hoveredRow_ = -1;
                 hoveredColHdr_ = -1;
                 hoveredStartupPill_ = false;
+                hoveredSidebarSplitter_ = newSbSplit;
+                hoveredColDivider_ = newColDiv;
                 InvalidateRect(hwnd_, nullptr, FALSE);
             }
             UpdateHoverTooltipState(mx, my);
@@ -539,9 +582,9 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         int newColHdr = -1;
-        if (newBtn == -1 && activeTab_ != MainTab::Performance && HitRect(rcTableHeader_, mx, my)) {
+        if (!newSbSplit && newColDiv == -1 && newBtn == -1 && activeTab_ != MainTab::Performance && HitRect(rcTableHeader_, mx, my)) {
             if (activeTab_ == MainTab::Processes) {
-                float nameSortRight = (rcBtnViewMode_.right > rcBtnViewMode_.left) ? rcBtnViewMode_.left : (cols_.nameRight - 130.0f);
+                float nameSortRight = (rcBtnViewMode_.right > rcBtnViewMode_.left) ? rcBtnViewMode_.left : cols_.nameRight;
                 if (mx >= cols_.nameLeft && mx < nameSortRight) newColHdr = 0;
                 else if (mx >= cols_.pidLeft && mx < cols_.pidRight) newColHdr = 1;
                 else if (mx >= cols_.cpuLeft && mx < cols_.cpuRight) newColHdr = 2;
@@ -549,35 +592,32 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 else if (mx >= cols_.diskLeft && mx < cols_.diskRight) newColHdr = 4;
                 else if (mx >= cols_.extraLeft && mx <= cols_.extraRight) newColHdr = 5;
             } else if (activeTab_ == MainTab::Services) {
-                float cNameR = 16.0f + 230.0f;
-                float cPidR  = rcTableBody_.right - 108.0f;
-                float cPidL  = cPidR - 72.0f;
-                if (mx >= 16.0f && mx < cNameR) newColHdr = 0;
-                else if (mx >= cNameR && mx < cPidL) newColHdr = 1;
-                else if (mx >= cPidL && mx < cPidR) newColHdr = 2;
-                else if (mx >= cPidR && mx <= rcTableBody_.right) newColHdr = 3;
+                if (mx >= svcCols_.c0L && mx < svcCols_.c0R) newColHdr = 0;
+                else if (mx >= svcCols_.c1L && mx < svcCols_.c1R) newColHdr = 1;
+                else if (mx >= svcCols_.c2L && mx < svcCols_.c2R) newColHdr = 2;
+                else if (mx >= svcCols_.c3L && mx <= svcCols_.c3R) newColHdr = 3;
             } else if (activeTab_ == MainTab::Startup) {
-                float cNameR  = 16.0f + 230.0f;
-                float cStL    = rcTableBody_.right - 96.0f;
-                float cScopeL = cStL - 8.0f - 86.0f;
-                if (mx >= 16.0f && mx < cNameR) newColHdr = 0;
-                else if (mx >= cNameR && mx < cScopeL) newColHdr = 1;
-                else if (mx >= cScopeL && mx < cStL) newColHdr = 2;
-                else if (mx >= cStL && mx <= rcTableBody_.right) newColHdr = 3;
+                if (mx >= stCols_.c0L && mx < stCols_.c0R) newColHdr = 0;
+                else if (mx >= stCols_.c1L && mx < stCols_.c1R) newColHdr = 1;
+                else if (mx >= stCols_.c2L && mx < stCols_.c2R) newColHdr = 2;
+                else if (mx >= stCols_.c3L && mx <= stCols_.c3R) newColHdr = 3;
             }
         }
 
-        int newRow = (activeTab_ != MainTab::Performance && HitRect(rcTableBody_, mx, my))
+        int newRow = (!newSbSplit && newColDiv == -1 && activeTab_ != MainTab::Performance && HitRect(rcTableBody_, mx, my))
             ? hitRowAtDipY(my) : -1;
-        bool newStartupPill = (activeTab_ == MainTab::Startup && newRow >= 0 && mx >= rcTableBody_.right - 96.0f);
+        bool newStartupPill = (activeTab_ == MainTab::Startup && newRow >= 0 && mx >= stCols_.c3L);
 
         if (newCard != hoveredCard_ || newBtn != hoveredBtnId_ || newRow != hoveredRow_ ||
-            newColHdr != hoveredColHdr_ || newStartupPill != hoveredStartupPill_) {
+            newColHdr != hoveredColHdr_ || newStartupPill != hoveredStartupPill_ ||
+            newSbSplit != hoveredSidebarSplitter_ || newColDiv != hoveredColDivider_) {
             hoveredCard_ = newCard;
             hoveredBtnId_ = newBtn;
             hoveredRow_ = newRow;
             hoveredColHdr_ = newColHdr;
             hoveredStartupPill_ = newStartupPill;
+            hoveredSidebarSplitter_ = newSbSplit;
+            hoveredColDivider_ = newColDiv;
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
         UpdateHoverTooltipState(mx, my);
@@ -591,13 +631,16 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             hoveredColHdr_ != -1 || hoveredStartupPill_ || pressedBtnId_ != -1 ||
             hoveredSettingsHitIdx_ != -1 || hoveredOpacitySlider_ || hoveredWidthSlider_ ||
             hoveredCornerSlider_ || hoveredFontScaleSlider_ || tooltipVisible_ ||
-            recHoveredHitIdx_ != -1 || recHoverSampleIdx_ != -1) {
+            recHoveredHitIdx_ != -1 || recHoverSampleIdx_ != -1 ||
+            hoveredSidebarSplitter_ || hoveredColDivider_ != -1) {
             hoveredCard_ = -1;
             hoveredBtnId_ = -1;
             pressedBtnId_ = -1;
             hoveredRow_ = -1;
             hoveredColHdr_ = -1;
             hoveredStartupPill_ = false;
+            hoveredSidebarSplitter_ = false;
+            hoveredColDivider_ = -1;
             hoveredSettingsHitIdx_ = -1;
             hoveredOpacitySlider_ = false;
             hoveredWidthSlider_ = false;
@@ -623,8 +666,25 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         float mx = 0.0f, my = 0.0f;
         clientToDip(lParam, mx, my);
 
+        if (HitRect(rcSidebarSplitter_, mx, my)) {
+            draggingSidebarSplitter_ = true;
+            sidebarDragStartMouseX_ = mx;
+            sidebarDragStartW_ = ResolveEffectiveSidebarWidth(lastClientW_);
+            SetCapture(hwnd_);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return 0;
+        }
+
         if (settingsOpen_) {
             if (HandleSettingsMouseDown(mx, my)) return 0;
+        } else {
+            int hitDiv = HitTestColumnDivider(mx, my);
+            if (hitDiv >= 0) {
+                BeginColumnDividerDrag(hitDiv, mx);
+                SetCapture(hwnd_);
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
         }
 
         if (!searchText_.empty() && HitRect(rcSearchClear_, mx, my)) {
@@ -769,13 +829,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     SortFilteredServices();
                     InvalidateRect(hwnd_, nullptr, FALSE);
                 };
-                float cNameR = 16.0f + 230.0f;
-                float cPidR  = rcTableBody_.right - 108.0f;
-                float cPidL  = cPidR - 72.0f;
-                if (mx >= 16.0f && mx < cNameR) toggleSvcSort(ServiceSortColumn::Name);
-                else if (mx >= cNameR && mx < cPidL) toggleSvcSort(ServiceSortColumn::Description);
-                else if (mx >= cPidL && mx < cPidR) toggleSvcSort(ServiceSortColumn::Pid);
-                else if (mx >= cPidR && mx <= rcTableBody_.right) toggleSvcSort(ServiceSortColumn::Status);
+                if (mx >= svcCols_.c0L && mx < svcCols_.c0R) toggleSvcSort(ServiceSortColumn::Name);
+                else if (mx >= svcCols_.c1L && mx < svcCols_.c1R) toggleSvcSort(ServiceSortColumn::Description);
+                else if (mx >= svcCols_.c2L && mx < svcCols_.c2R) toggleSvcSort(ServiceSortColumn::Pid);
+                else if (mx >= svcCols_.c3L && mx <= svcCols_.c3R) toggleSvcSort(ServiceSortColumn::Status);
                 return 0;
             }
             if (HitRect(rcTableBody_, mx, my)) {
@@ -793,20 +850,17 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     SortFilteredStartupApps();
                     InvalidateRect(hwnd_, nullptr, FALSE);
                 };
-                float cNameR  = 16.0f + 230.0f;
-                float cStL    = rcTableBody_.right - 96.0f;
-                float cScopeL = cStL - 8.0f - 86.0f;
-                if (mx >= 16.0f && mx < cNameR) toggleStSort(StartupSortColumn::Name);
-                else if (mx >= cNameR && mx < cScopeL) toggleStSort(StartupSortColumn::Command);
-                else if (mx >= cScopeL && mx < cStL) toggleStSort(StartupSortColumn::Scope);
-                else if (mx >= cStL && mx <= rcTableBody_.right) toggleStSort(StartupSortColumn::Status);
+                if (mx >= stCols_.c0L && mx < stCols_.c0R) toggleStSort(StartupSortColumn::Name);
+                else if (mx >= stCols_.c1L && mx < stCols_.c1R) toggleStSort(StartupSortColumn::Command);
+                else if (mx >= stCols_.c2L && mx < stCols_.c2R) toggleStSort(StartupSortColumn::Scope);
+                else if (mx >= stCols_.c3L && mx <= stCols_.c3R) toggleStSort(StartupSortColumn::Status);
                 return 0;
             }
             if (HitRect(rcTableBody_, mx, my)) {
                 int idx = hitRowAtDipY(my);
                 selectedRow_ = idx;
                 if (idx >= 0 && static_cast<size_t>(idx) < filteredStartupIndices_.size() &&
-                    mx >= rcTableBody_.right - 96.0f) {
+                    mx >= stCols_.c3L) {
                     ToggleSelectedStartupEnabled();
                     return 0;
                 }
@@ -842,7 +896,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             };
             SortColumn extraSort = (settings_.extraColumn == ExtraColumnMode::Handles) ? SortColumn::Handles :
                                    (settings_.extraColumn == ExtraColumnMode::Commit ? SortColumn::Commit : SortColumn::Threads);
-            float nameSortRight = (rcBtnViewMode_.right > rcBtnViewMode_.left) ? rcBtnViewMode_.left : (cols_.nameRight - 130.0f);
+            float nameSortRight = (rcBtnViewMode_.right > rcBtnViewMode_.left) ? rcBtnViewMode_.left : cols_.nameRight;
             if (mx >= cols_.nameLeft && mx < nameSortRight) toggleSort(SortColumn::Name);
             else if (mx >= cols_.pidLeft && mx < cols_.pidRight) toggleSort(SortColumn::Pid);
             else if (mx >= cols_.cpuLeft && mx < cols_.cpuRight) toggleSort(SortColumn::Cpu);
@@ -927,11 +981,41 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (msg == WM_LBUTTONUP) ReleaseCapture();
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
+        if (draggingSidebarSplitter_) {
+            draggingSidebarSplitter_ = false;
+            if (msg == WM_LBUTTONUP) ReleaseCapture();
+            SaveAppSettings(settings_);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        if (draggingColDivider_ >= 0) {
+            draggingColDivider_ = -1;
+            if (msg == WM_LBUTTONUP) ReleaseCapture();
+            SaveAppSettings(settings_);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
         return 0;
 
     case WM_LBUTTONDBLCLK: {
         float mx = 0.0f, my = 0.0f;
         clientToDip(lParam, mx, my);
+        if (HitRect(rcSidebarSplitter_, mx, my)) {
+            if (settings_.sidebarWidthDip <= 85) {
+                const float maxSb = std::min(240.0f, lastClientW_ - 760.0f);
+                if (maxSb >= 116.0f) {
+                    settings_.sidebarWidthDip = static_cast<uint16_t>(std::clamp(std::round(sidebarLastExpandedW_), 116.0f, maxSb));
+                }
+            } else {
+                sidebarLastExpandedW_ = static_cast<float>(settings_.sidebarWidthDip);
+                settings_.sidebarWidthDip = 56;
+            }
+            SaveAppSettings(settings_);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return 0;
+        }
+        if (!settingsOpen_ && HitTestColumnDivider(mx, my) >= 0) {
+            ResetActiveTableColumnWidths();
+            return 0;
+        }
         if (HitRect(rcSearchBox_, mx, my) && !(!searchText_.empty() && HitRect(rcSearchClear_, mx, my))) {
             searchFocused_ = true;
             if (!searchText_.empty()) {

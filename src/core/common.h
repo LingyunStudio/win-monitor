@@ -209,6 +209,26 @@ struct AppSettings {
     uint32_t       recordDurationSec     = 0;    // 0 = manual, or 60 / 300 / 900 / 1800 / 3600
     bool           recordAutoExport      = true; // Auto-generate HTML & PNG report files when recording stops
     bool           recordShowSysBaseline = false;
+
+    // Resizable Sidebar & Table Column Widths (DIP; 0 = default)
+    uint16_t       sidebarWidthDip       = 136;  // 56 (icon-only) or 116..240
+    uint16_t       procColWatchW         = 44;
+    uint16_t       procColPidW           = 74;
+    uint16_t       procColCpuW           = 92;
+    uint16_t       procColMemW           = 130;
+    uint16_t       procColDiskW          = 102;
+    uint16_t       procColExtraW         = 0;    // 0 = auto (92 Commit, 72 Threads/Handles)
+    uint16_t       svcColNameW           = 220;
+    uint16_t       svcColPidW            = 76;
+    uint16_t       svcColStatusW         = 108;
+    uint16_t       stColNameW            = 220;
+    uint16_t       stColScopeW           = 90;
+    uint16_t       stColStatusW          = 102;
+    uint16_t       recColCpuW            = 0;
+    uint16_t       recColMemW            = 0;
+    uint16_t       recColDeltaW          = 0;
+    uint16_t       recColDiskW           = 0;
+    uint16_t       recColPthW            = 0;
 };
 
 inline std::wstring GetSettingsIniPath(bool ensureDir = false) {
@@ -306,6 +326,33 @@ inline void LoadAppSettings(AppSettings& s) {
     }
 
     {
+        int sbW = getInt(L"Layout", L"SidebarW", 136);
+        s.sidebarWidthDip = (sbW <= 85) ? 56u : static_cast<uint16_t>(std::clamp(sbW, 116, 240));
+        s.procColWatchW   = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"ProcWatchW", 44),  36, 84));
+        s.procColPidW     = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"ProcPidW",   74),  52, 200));
+        s.procColCpuW     = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"ProcCpuW",   92),  64, 240));
+        s.procColMemW     = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"ProcMemW",   130), 86, 300));
+        s.procColDiskW    = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"ProcDiskW",  102), 72, 240));
+        int exW           = getInt(L"Layout", L"ProcExtraW", 0);
+        s.procColExtraW   = (exW <= 0) ? 0u : static_cast<uint16_t>(std::clamp(exW, 60, 240));
+        s.svcColNameW     = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"SvcNameW",   220), 100, 460));
+        s.svcColPidW      = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"SvcPidW",    76),  52, 180));
+        s.svcColStatusW   = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"SvcStatusW", 108), 76, 220));
+        s.stColNameW      = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"StNameW",    220), 100, 460));
+        s.stColScopeW     = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"StScopeW",   90),  64, 200));
+        s.stColStatusW    = static_cast<uint16_t>(std::clamp(getInt(L"Layout", L"StStatusW",  102), 74, 220));
+        auto loadOptCol = [&](const wchar_t* k, int lo, int hi) -> uint16_t {
+            int v = getInt(L"Layout", k, 0);
+            return (v <= 0) ? 0u : static_cast<uint16_t>(std::clamp(v, lo, hi));
+        };
+        s.recColCpuW      = loadOptCol(L"RecCpuW",   84, 260);
+        s.recColMemW      = loadOptCol(L"RecMemW",   100, 300);
+        s.recColDeltaW    = loadOptCol(L"RecDeltaW", 72, 220);
+        s.recColDiskW     = loadOptCol(L"RecDiskW",  96, 280);
+        s.recColPthW      = loadOptCol(L"RecPthW",   88, 260);
+    }
+
+    {
         std::array<MetricKind, 4> loaded{};
         bool seen[5]{};
         bool valid = true;
@@ -382,6 +429,25 @@ inline void SaveAppSettings(const AppSettings& s) {
     setInt(L"Recorder", L"DurationSec", static_cast<int>(s.recordDurationSec));
     setInt(L"Recorder", L"AutoExport", s.recordAutoExport ? 1 : 0);
     setInt(L"Recorder", L"ShowSysBaseline", s.recordShowSysBaseline ? 1 : 0);
+
+    setInt(L"Layout", L"SidebarW",   static_cast<int>(s.sidebarWidthDip));
+    setInt(L"Layout", L"ProcWatchW", static_cast<int>(s.procColWatchW));
+    setInt(L"Layout", L"ProcPidW",   static_cast<int>(s.procColPidW));
+    setInt(L"Layout", L"ProcCpuW",   static_cast<int>(s.procColCpuW));
+    setInt(L"Layout", L"ProcMemW",   static_cast<int>(s.procColMemW));
+    setInt(L"Layout", L"ProcDiskW",  static_cast<int>(s.procColDiskW));
+    setInt(L"Layout", L"ProcExtraW", static_cast<int>(s.procColExtraW));
+    setInt(L"Layout", L"SvcNameW",   static_cast<int>(s.svcColNameW));
+    setInt(L"Layout", L"SvcPidW",    static_cast<int>(s.svcColPidW));
+    setInt(L"Layout", L"SvcStatusW", static_cast<int>(s.svcColStatusW));
+    setInt(L"Layout", L"StNameW",    static_cast<int>(s.stColNameW));
+    setInt(L"Layout", L"StScopeW",   static_cast<int>(s.stColScopeW));
+    setInt(L"Layout", L"StStatusW",  static_cast<int>(s.stColStatusW));
+    setInt(L"Layout", L"RecCpuW",    static_cast<int>(s.recColCpuW));
+    setInt(L"Layout", L"RecMemW",    static_cast<int>(s.recColMemW));
+    setInt(L"Layout", L"RecDeltaW",  static_cast<int>(s.recColDeltaW));
+    setInt(L"Layout", L"RecDiskW",   static_cast<int>(s.recColDiskW));
+    setInt(L"Layout", L"RecPthW",    static_cast<int>(s.recColPthW));
 
     const wchar_t* slotKeys[4] = { L"Slot0", L"Slot1", L"Slot2", L"Slot3" };
     for (int i = 0; i < 4; ++i) {

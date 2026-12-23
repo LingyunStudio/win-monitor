@@ -135,6 +135,21 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     settingsOpen_ = false;
     renderMainTo(L"main_light.bmp");
 
+    // 1a. Collapsed Icon-Only Sidebar (56 DIP) + Resized Table Columns & Active Drag Guide
+    {
+        const AppSettings saved = settings_;
+        settings_.sidebarWidthDip = 56;
+        settings_.procColMemW     = 176;
+        settings_.procColDiskW    = 128;
+        hoveredSidebarSplitter_   = true;
+        draggingColDivider_       = 3; // Divider between CPU and Memory
+        draggingColTab_           = MainTab::Processes;
+        renderMainTo(L"main_light_sidebar_compact.bmp");
+        hoveredSidebarSplitter_   = false;
+        draggingColDivider_       = -1;
+        settings_                 = saved;
+    }
+
     // 1b. Themed Direct2D Context Menu Previews (Light, Obsidian Dark, and Midnight Navy + Violet)
     {
         wchar_t killAllBuf[64]{};

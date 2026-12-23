@@ -26,3 +26,7 @@ Thumbs.db
 Desktop.ini
 *.tmp
 *.bak
+
+# Local promotional videos and covers
+/宣传片/
+/宣传片_gemini/

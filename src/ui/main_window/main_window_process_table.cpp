@@ -2,27 +2,56 @@
 
 using namespace MwInternal;
 
-void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) {
-    const float padX = 16.0f;
+void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, float tableBottom) {
+    const float padR = 12.0f;
     const float hdrH = settings_.compactTableRows ? 34.0f : 38.0f;
     const float scrollW = 8.0f;
 
-    D2D1_RECT_F rcContainer = D2D1::RectF(padX, tableTop, W - padX, tableBottom);
-    rcTableHeader_ = D2D1::RectF(padX, tableTop, W - padX, tableTop + hdrH);
-    rcTableBody_   = D2D1::RectF(padX, tableTop + hdrH, W - padX - scrollW - 4.0f, tableBottom);
-    rcScrollTrack_ = D2D1::RectF(W - padX - scrollW - 2.0f, tableTop + hdrH + 4.0f, W - padX - 2.0f, tableBottom - 4.0f);
+    D2D1_RECT_F rcContainer = D2D1::RectF(contentL, tableTop, W - padR, tableBottom);
+    rcTableHeader_ = D2D1::RectF(contentL, tableTop, W - padR, tableTop + hdrH);
+    rcTableBody_   = D2D1::RectF(contentL, tableTop + hdrH, W - padR - scrollW - 4.0f, tableBottom);
+    rcScrollTrack_ = D2D1::RectF(W - padR - scrollW - 2.0f, tableTop + hdrH + 4.0f, W - padR - 2.0f, tableBottom - 4.0f);
 
-    float rightEdge = rcTableBody_.right;
-    float extraW = (settings_.extraColumn == ExtraColumnMode::Commit) ? 92.0f : 72.0f;
-    cols_.extraRight = rightEdge;       cols_.extraLeft = cols_.extraRight - extraW;
-    cols_.diskRight  = cols_.extraLeft; cols_.diskLeft  = cols_.diskRight  - 102.0f;
-    cols_.memRight   = cols_.diskLeft;  cols_.memLeft   = cols_.memRight   - 130.0f;
-    cols_.cpuRight   = cols_.memLeft;   cols_.cpuLeft   = cols_.cpuRight   - 92.0f;
-    cols_.pidRight   = cols_.cpuLeft;   cols_.pidLeft   = cols_.pidRight   - 74.0f;
-    cols_.watchLeft  = rcTableBody_.left;
-    cols_.watchRight = cols_.watchLeft + 44.0f;
+    const float tableL = rcTableBody_.left;
+    const float tableR = rcTableBody_.right;
+    const float tableW = std::max(360.0f, tableR - tableL);
+
+    float wWatch = std::clamp(static_cast<float>(settings_.procColWatchW), 36.0f, 84.0f);
+    float wPid   = std::clamp(static_cast<float>(settings_.procColPidW),   52.0f, 200.0f);
+    float wCpu   = std::clamp(static_cast<float>(settings_.procColCpuW),   64.0f, 240.0f);
+    float wMem   = std::clamp(static_cast<float>(settings_.procColMemW),   86.0f, 300.0f);
+    float wDisk  = std::clamp(static_cast<float>(settings_.procColDiskW),  72.0f, 240.0f);
+    float defaultExtraW = (settings_.extraColumn == ExtraColumnMode::Commit) ? 92.0f : 72.0f;
+    float wExtra = (settings_.procColExtraW > 0)
+        ? std::clamp(static_cast<float>(settings_.procColExtraW), 60.0f, 240.0f)
+        : defaultExtraW;
+
+    // Name column flexes smoothly; if window shrinks, trim right columns gracefully down to minimums
+    const float minNameW = 160.0f;
+    float fixedSum = wWatch + wPid + wCpu + wMem + wDisk + wExtra;
+    if (tableW - fixedSum < minNameW) {
+        float deficit = minNameW - (tableW - fixedSum);
+        float* colsPtr[6] = { &wWatch, &wPid, &wCpu, &wMem, &wDisk, &wExtra };
+        const float mins[6] = { 36.0f, 52.0f, 64.0f, 86.0f, 72.0f, 60.0f };
+        float slack = 0.0f;
+        for (int k = 0; k < 6; ++k) slack += std::max(0.0f, *colsPtr[k] - mins[k]);
+        if (slack > 0.5f) {
+            float ratio = std::min(1.0f, deficit / slack);
+            for (int k = 0; k < 6; ++k) {
+                *colsPtr[k] -= std::max(0.0f, *colsPtr[k] - mins[k]) * ratio;
+            }
+        }
+    }
+
+    cols_.extraRight = tableR;          cols_.extraLeft = cols_.extraRight - wExtra;
+    cols_.diskRight  = cols_.extraLeft; cols_.diskLeft  = cols_.diskRight  - wDisk;
+    cols_.memRight   = cols_.diskLeft;  cols_.memLeft   = cols_.memRight   - wMem;
+    cols_.cpuRight   = cols_.memLeft;   cols_.cpuLeft   = cols_.cpuRight   - wCpu;
+    cols_.pidRight   = cols_.cpuLeft;   cols_.pidLeft   = cols_.pidRight   - wPid;
+    cols_.watchLeft  = tableL;
+    cols_.watchRight = cols_.watchLeft + wWatch;
     cols_.nameLeft   = cols_.watchRight;
-    cols_.nameRight  = std::max(cols_.nameLeft + 200.0f, cols_.pidLeft);
+    cols_.nameRight  = std::max(cols_.nameLeft + 80.0f, cols_.pidLeft);
 
     ClampScrollOffset();
     DrawTableCardShell(rcContainer, hdrH, true);
@@ -65,14 +94,16 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
 
     float inlineRight = cols_.nameRight - 6.0f;
     auto headerButton = [&](D2D1_RECT_F& rc, int id, const wchar_t* label, bool active) {
-        const bool highlighted = active || hoveredBtnId_ == id;
         const float width = std::ceil(MeasureTextWidthDip(label, fmtBadge_.Get(), 110)) + 16;
+        if (inlineRight - width < cols_.nameLeft + 54.0f) {
+            rc = {};
+            return;
+        }
+        const bool highlighted = active || hoveredBtnId_ == id;
         rc = D2D1::RectF(inlineRight - width, tableTop + 6, inlineRight, tableTop + hdrH - 6);
         inlineRight = rc.left - 5;
-        brush_->SetColor(highlighted ? theme_.accentSoft : theme_.bgSurface);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 5, 5), brush_.Get());
-        brush_->SetColor(highlighted ? theme_.accentBorder : theme_.borderSubtle);
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(rc, 5, 5), brush_.Get());
+        brush_->SetColor(highlighted ? theme_.accentSoft : theme_.bgInput);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6, 6), brush_.Get());
         if (fmtBadge_) {
             fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -282,7 +313,8 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
             if (grp.origin == GroupLayerOrigin::Package) badgeReserve += 42.0f;
             if (grp.isWebViewGroup) badgeReserve += 64.0f;
 
-            float maxTitleW = std::max(60.0f, nameMaxRight - xCur - badgeReserve);
+            float availTitle = std::max(16.0f, nameMaxRight - xCur);
+            float maxTitleW = std::min(availTitle, std::max(60.0f, availTitle - badgeReserve));
             float actualTitleW = measureTextWidth(grp.displayName, fmtGroupName_.Get(), maxTitleW);
             float titleDrawW = std::min(actualTitleW + 3.0f, maxTitleW);
 
@@ -417,7 +449,8 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
                 xCur += 25.0f;
             } else {
                 // Indented tree child row
-                float indent = 32.0f + static_cast<float>(m.treeDepth) * 16.0f;
+                const float maxIndent = std::max(16.0f, (cols_.nameRight - cols_.nameLeft) - 72.0f);
+                float indent = std::min(maxIndent, 32.0f + static_cast<float>(m.treeDepth) * 16.0f);
                 xCur = cols_.nameLeft + indent;
                 brush_->SetColor(theme_.borderStrong);
                 float branchX = xCur - 11.0f;
@@ -436,12 +469,13 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
             float nameMaxRight = cols_.nameRight - 8.0f;
             float roleReserve = role.empty() ? 8.0f : 115.0f;
             if (showHostPill) roleReserve += 84.0f;
-            float maxChildW = std::max(50.0f, nameMaxRight - xCur - roleReserve);
+            float availChild = std::max(0.0f, nameMaxRight - xCur);
+            float maxChildW = std::min(availChild, std::max(50.0f, availChild - roleReserve));
             IDWriteTextFormat* nameFmt = row.isFlatDetail ? fmtGroupName_.Get() : fmtChildName_.Get();
             float actualW = measureTextWidth(m.imageName, nameFmt, maxChildW);
             float drawW = std::min(actualW + 3.0f, maxChildW);
 
-            if (nameFmt) {
+            if (nameFmt && drawW > 4.0f) {
                 nameFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 nameFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 brush_->SetColor(row.isFlatDetail ? theme_.textPrimary : theme_.textSecondary);
@@ -529,10 +563,9 @@ void MainWindow::RenderProcessTable(float W, float tableTop, float tableBottom) 
 
     rt_->PopAxisAlignedClip();
 
-    // Minimalist Floating Scrollbar
+    // Minimalist Floating Scrollbar & Active Column Resize Handle
     DrawVerticalScrollbar();
-
-    brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get(), 1.0f);
+    const float divXs[6] = { cols_.watchRight, cols_.pidLeft, cols_.cpuLeft, cols_.memLeft, cols_.diskLeft, cols_.extraLeft };
+    DrawActiveColumnDividerOverlay(rcTableHeader_, rcTableBody_, divXs, 6);
 }
 

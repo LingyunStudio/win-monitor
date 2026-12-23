@@ -69,19 +69,26 @@ private:
     float MeasureTextWidthDip(std::wstring_view text, IDWriteTextFormat* fmt, float maxW) const;
     void UpdateHoverTooltipState(float mx, float my);
     void RenderTooltip(float W, float H);
+    int  HitTestColumnDivider(float mx, float my) const noexcept;
+    void BeginColumnDividerDrag(int divIdx, float mx);
+    void UpdateColumnDividerDrag(float mx);
+    void ResetActiveTableColumnWidths();
+    float ResolveEffectiveSidebarWidth(float winW) const noexcept;
+    void DrawActiveColumnDividerOverlay(const D2D1_RECT_F& hdrRc, const D2D1_RECT_F& bodyRc, const float* divXs, int divCount);
 
     // Rendering
     void Render();
     void DrawAllToCurrentTarget();
-    void RenderNavToolbar(float W, float barY, float barH);
-    void RenderTopCards(float W, float topY, float cardH);
-    void RenderProcessTable(float W, float tableTop, float tableBottom);
-    void RenderPerformanceView(float W, float viewTop, float viewBottom);
-    void RenderServicesView(float W, float viewTop, float viewBottom);
-    void RenderStartupView(float W, float viewTop, float viewBottom);
-    void RenderRecorderView(float W, float viewTop, float viewBottom);
-    void RenderStatusBar(float W, float barTop, float H);
-    void RenderSettingsPage(float W, float topY, float bottomY);
+    void RenderSidebar(float railW, float topY, float H, bool compact);
+    void RenderNavToolbar(float contentL, float W, float barY, float barH);
+    void RenderTopCards(float contentL, float W, float topY, float cardH);
+    void RenderProcessTable(float contentL, float W, float tableTop, float tableBottom);
+    void RenderPerformanceView(float contentL, float W, float viewTop, float viewBottom);
+    void RenderServicesView(float contentL, float W, float viewTop, float viewBottom);
+    void RenderStartupView(float contentL, float W, float viewTop, float viewBottom);
+    void RenderRecorderView(float contentL, float W, float viewTop, float viewBottom);
+    void RenderStatusBar(float contentL, float W, float barTop, float H);
+    void RenderSettingsPage(float contentL, float W, float topY, float bottomY);
     void DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, bool drawShadow = false);
     void DrawVerticalScrollbar();
     void OpenSettingsPage(int category = -1, bool scrollToBottom = false);
@@ -280,6 +287,22 @@ private:
     int pressedBtnId_ = -1;
     int hoveredColHdr_ = -1;
     bool hoveredStartupPill_ = false;
+    bool railCollapsed_ = false;
+
+    // Resizable sidebar & table column dividers
+    D2D1_RECT_F rcSidebarSplitter_{};
+    bool hoveredSidebarSplitter_ = false;
+    bool draggingSidebarSplitter_ = false;
+    float sidebarDragStartMouseX_ = 0.0f;
+    float sidebarDragStartW_ = 136.0f;
+    float sidebarLastExpandedW_ = 136.0f;
+    float lastClientW_ = 1120.0f;
+
+    int hoveredColDivider_ = -1;
+    int draggingColDivider_ = -1;
+    MainTab draggingColTab_ = MainTab::Processes;
+    float colDragStartMouseX_ = 0.0f;
+    std::array<float, 7> colDragStartW_{};
 
     // Lightweight delayed D2D tooltip for icon buttons & truncated cells
     std::wstring tooltipPendingText_;
@@ -365,6 +388,18 @@ private:
         float diskLeft = 728, diskRight = 832;
         float extraLeft = 832, extraRight = 908;
     } cols_;
+
+    struct SecondaryTableColumns {
+        float c0L = 0, c0R = 220;
+        float c1L = 220, c1R = 600;
+        float c2L = 600, c2R = 700;
+        float c3L = 700, c3R = 810;
+    } svcCols_, stCols_;
+
+    struct RecorderStatsColumns {
+        D2D1_RECT_F hdrRect{};
+        std::array<float, 7> edges{}; // 6 columns => 7 boundary X positions
+    } recStatsCols_;
 
     AppUpdater updater_;
     ReleaseNotesDialog releaseNotesDlg_;

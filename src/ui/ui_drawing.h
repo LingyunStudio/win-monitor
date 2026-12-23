@@ -123,8 +123,6 @@ inline void DrawPinToggle(
     if (pinned) {
         brush->SetColor(theme.accentSoft);
         rt->FillRoundedRectangle(D2D1::RoundedRect(box, 5.0f, 5.0f), brush);
-        brush->SetColor(theme.accentBorder);
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(box, 5.0f, 5.0f), brush, 1.0f);
         DrawIconPin(rt, brush, roundStroke, cx, cy, 1.05f, true, theme.accent);
     } else if (hovered) {
         brush->SetColor(theme.bgRowHover);
@@ -362,12 +360,10 @@ inline void DrawToggleSwitch(
         float kr = r - 3.6f;
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rc.right - r, rc.top + r), kr, kr), brush);
     } else {
-        brush->SetColor(theme.isDark ? ColorHex(0xFFFFFF, 0.05f) : ColorHex(0x000000, 0.03f));
+        brush->SetColor(theme.bgInput);
         rt->FillRoundedRectangle(D2D1::RoundedRect(rc, r, r), brush);
-        brush->SetColor(theme.isDark ? ColorHex(0xFFFFFF, 0.36f) : ColorHex(0x000000, 0.34f));
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(rc, r, r), brush, 1.05f);
-        brush->SetColor(theme.isDark ? ColorHex(0xD4D4D8) : ColorHex(0x52525B));
-        float kr = r - 4.0f;
+        brush->SetColor(theme.isDark ? ColorHex(0x9CA3AF) : ColorHex(0x64748B));
+        float kr = r - 3.6f;
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rc.left + r, rc.top + r), kr, kr), brush);
     }
 }
