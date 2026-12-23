@@ -402,8 +402,8 @@ void MainWindow::ShowRecorderHistoryMenu(float dipX, float dipY) {
     const auto& hist = recorder_.GetHistorySessions();
     if (hist.empty() || !hwnd_) return;
 
-    HMENU hMenu = CreatePopupMenu();
-    if (!hMenu) return;
+    std::vector<UiMenuItem> menu;
+    menu.reserve(hist.size());
 
     const int curIdx = recorder_.GetSelectedHistoryIndex();
     for (int i = static_cast<int>(hist.size()) - 1; i >= 0; --i) {
@@ -423,15 +423,14 @@ void MainWindow::ShowRecorderHistoryMenu(float dipX, float dipY) {
                       s.startLocalTime.wHour, s.startLocalTime.wMinute, s.startLocalTime.wSecond,
                       ResourceRecorder::FormatElapsedShort(s.actualDurationSec).c_str(),
                       names.c_str());
-        UINT flags = MF_STRING | ((i == curIdx && !recorder_.IsActive()) ? MF_CHECKED : 0);
-        AppendMenuW(hMenu, flags, static_cast<UINT>(100 + i), item);
+        const bool isCurrent = (i == curIdx && !recorder_.IsActive());
+        menu.push_back(UiMenuItem::Action(static_cast<UINT>(100 + i), item, MenuIcon::None, L"", true, isCurrent, false, isCurrent));
     }
 
     float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
     POINT pt{ static_cast<LONG>(dipX * scale), static_cast<LONG>(dipY * scale) };
     ClientToScreen(hwnd_, &pt);
-    UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, hwnd_, nullptr);
-    DestroyMenu(hMenu);
+    UINT cmd = UiContextMenu::Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, menu, pt.x, pt.y);
 
     if (cmd >= 100 && static_cast<size_t>(cmd - 100) < hist.size()) {
         if (!recorder_.IsActive()) {

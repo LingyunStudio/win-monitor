@@ -1196,7 +1196,7 @@ void MainWindow::DrawAllToCurrentTarget() {
     const float navH      = 44.0f;
     const float topCardY  = navY + navH + 6.0f;
     const float topCardH  = H < 600.0f ? 84.0f : 96.0f;
-    const float statusH   = 36.0f;
+    const float statusH   = 48.0f;
     const float contentY0 = topCardY + topCardH + 10.0f;
     const float contentY1 = std::max(contentY0 + 60.0f, H - statusH);
 

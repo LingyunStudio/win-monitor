@@ -1,4 +1,5 @@
 #include "overlay_window_internal.h"
+#include "ui/context_menu.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <cmath>
@@ -681,43 +682,36 @@ void OverlayWindow::DiscardDeviceResources() {
 }
 
 void OverlayWindow::ShowContextMenu(int screenX, int screenY) {
-    HMENU hMenu = CreatePopupMenu();
-    if (!hMenu) return;
+    std::vector<UiMenuItem> styleItems = {
+        UiMenuItem::Action(OV_CMD_STYLE_DARK_GLASS,   I18n::Tr(I18n::S::StyleDarkGlass),   MenuIcon::None, L"", true, settings_.overlayStyle == OverlayStyle::DarkTranslucent),
+        UiMenuItem::Action(OV_CMD_STYLE_ULTRA_CLEAR,  I18n::Tr(I18n::S::StyleUltraClear),  MenuIcon::None, L"", true, settings_.overlayStyle == OverlayStyle::UltraClearDark),
+        UiMenuItem::Action(OV_CMD_STYLE_FOLLOW_THEME, I18n::Tr(I18n::S::StyleFollowTheme), MenuIcon::None, L"", true, settings_.overlayStyle == OverlayStyle::FollowTheme),
+        UiMenuItem::Action(OV_CMD_STYLE_LIGHT_GLASS,  I18n::Tr(I18n::S::StyleLightGlass),  MenuIcon::None, L"", true, settings_.overlayStyle == OverlayStyle::LightTranslucent)
+    };
+    std::vector<UiMenuItem> layoutItems = {
+        UiMenuItem::Action(OV_CMD_LAYOUT_STANDARD,    I18n::Tr(I18n::S::LayoutStandard),   MenuIcon::None, L"", true, settings_.overlayLayout == OverlayLayout::StandardCard),
+        UiMenuItem::Action(OV_CMD_LAYOUT_COMPACT_BAR, I18n::Tr(I18n::S::LayoutCompactBar), MenuIcon::None, L"", true, settings_.overlayLayout == OverlayLayout::CompactBar),
+        UiMenuItem::Action(OV_CMD_LAYOUT_MINI_CARD,   I18n::Tr(I18n::S::LayoutMiniCard),   MenuIcon::None, L"", true, settings_.overlayLayout == OverlayLayout::MiniCard)
+    };
 
-    HMENU hStyle = CreatePopupMenu();
-    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::DarkTranslucent ? MF_CHECKED : 0),
-                OV_CMD_STYLE_DARK_GLASS, I18n::Tr(I18n::S::StyleDarkGlass));
-    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::UltraClearDark ? MF_CHECKED : 0),
-                OV_CMD_STYLE_ULTRA_CLEAR, I18n::Tr(I18n::S::StyleUltraClear));
-    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::FollowTheme ? MF_CHECKED : 0),
-                OV_CMD_STYLE_FOLLOW_THEME, I18n::Tr(I18n::S::StyleFollowTheme));
-    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::LightTranslucent ? MF_CHECKED : 0),
-                OV_CMD_STYLE_LIGHT_GLASS, I18n::Tr(I18n::S::StyleLightGlass));
+    const bool recActive = (isRecording_ || isRecordingPaused_);
+    std::vector<UiMenuItem> menu = {
+        UiMenuItem::Action(OV_CMD_TOGGLE_RECORD,
+                           I18n::Tr(recActive ? I18n::S::OvMenuRecordStop : I18n::S::OvMenuRecordStart),
+                           recActive ? MenuIcon::StopSquare : MenuIcon::RecordDot,
+                           L"", true, false, false, recActive),
+        UiMenuItem::Separator(),
+        UiMenuItem::Submenu(I18n::Tr(I18n::S::OvMenuStyle),  MenuIcon::Style,  std::move(styleItems)),
+        UiMenuItem::Submenu(I18n::Tr(I18n::S::OvMenuLayout), MenuIcon::Layout, std::move(layoutItems)),
+        UiMenuItem::Separator(),
+        UiMenuItem::Action(OV_CMD_TOGGLE_LOCK,   I18n::Tr(I18n::S::TrayLockOvShort), MenuIcon::Lock, L"Ctrl+Alt+U"),
+        UiMenuItem::Action(OV_CMD_OPEN_SETTINGS, I18n::Tr(I18n::S::OvMenuSettings),  MenuIcon::Settings),
+        UiMenuItem::Action(OV_CMD_OPEN_MAIN,     I18n::Tr(I18n::S::OvMenuMain),      MenuIcon::OverlayPip),
+        UiMenuItem::Separator(),
+        UiMenuItem::Action(OV_CMD_HIDE,          I18n::Tr(I18n::S::OvMenuHide),      MenuIcon::KillCircle)
+    };
 
-    HMENU hLayout = CreatePopupMenu();
-    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::StandardCard ? MF_CHECKED : 0),
-                OV_CMD_LAYOUT_STANDARD, I18n::Tr(I18n::S::LayoutStandard));
-    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::CompactBar ? MF_CHECKED : 0),
-                OV_CMD_LAYOUT_COMPACT_BAR, I18n::Tr(I18n::S::LayoutCompactBar));
-    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::MiniCard ? MF_CHECKED : 0),
-                OV_CMD_LAYOUT_MINI_CARD, I18n::Tr(I18n::S::LayoutMiniCard));
-
-    AppendMenuW(hMenu, MF_STRING, OV_CMD_TOGGLE_RECORD,
-                I18n::Tr((isRecording_ || isRecordingPaused_) ? I18n::S::OvMenuRecordStop : I18n::S::OvMenuRecordStart));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hStyle), I18n::Tr(I18n::S::OvMenuStyle));
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hLayout), I18n::Tr(I18n::S::OvMenuLayout));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, OV_CMD_TOGGLE_LOCK, I18n::Tr(I18n::S::OvMenuLock));
-    AppendMenuW(hMenu, MF_STRING, OV_CMD_OPEN_SETTINGS, I18n::Tr(I18n::S::OvMenuSettings));
-    AppendMenuW(hMenu, MF_STRING, OV_CMD_OPEN_MAIN, I18n::Tr(I18n::S::OvMenuMain));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, OV_CMD_HIDE, I18n::Tr(I18n::S::OvMenuHide));
-
-    SetForegroundWindow(hwnd_);
-    UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenX, screenY, 0, hwnd_, nullptr);
-    PostMessageW(hwnd_, WM_NULL, 0, 0);
-    DestroyMenu(hMenu);
+    UINT cmd = UiContextMenu::Show(hInst_, hwnd_, d2dFactory_, dwriteFactory_, mainTheme_, menu, screenX, screenY);
 
     bool changed = false;
     switch (cmd) {

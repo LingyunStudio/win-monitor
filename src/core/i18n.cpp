@@ -549,6 +549,29 @@ const wchar_t* Tr(S id) noexcept {
           L"Stop Recording & Generate Charts",
           L"記録を停止して図表を生成" },
         { L"搜索", L"搜尋", L"Search", L"検索" },
+
+        // Redesigned Context Menu Strings (Issue #11)
+        { L"结束全部 %u 个进程", L"結束全部 %u 個處理程序", L"End All %u Processes", L"全 %u プロセスを終了" },
+        { L"结束进程", L"結束處理程序", L"End Process", L"プロセスを終了" },
+        { L"暂停进程", L"暫停處理程序", L"Suspend Process", L"プロセスを一時停止" },
+        { L"效率模式", L"效率模式", L"Efficiency Mode", L"効率モード" },
+        { L"优先级", L"優先順序", L"Priority", L"優先度" },
+        { L"钉选到悬浮窗", L"釘選至懸浮窗", L"Pin to Overlay", L"オーバーレイにピン留め" },
+        { L"取消钉选", L"取消釘選", L"Unpin from Overlay", L"ピン留めを解除" },
+        { L"资源录制", L"資源錄製", L"Record Charts", L"リソース記録" },
+        { L"展开", L"展開", L"Expand", L"展開" },
+        { L"折叠", L"摺疊", L"Collapse", L"折りたたむ" },
+        { L"打开文件位置", L"開啟檔案位置", L"Open File Location", L"ファイルの場所を開く" },
+        { L"复制", L"複製", L"Copy", L"コピー" },
+        { L"复制进程名", L"複製處理程序名稱", L"Copy Process Name", L"プロセス名をコピー" },
+        { L"复制 PID", L"複製 PID", L"Copy PID", L"PID をコピー" },
+        { L"复制文件路径", L"複製檔案路徑", L"Copy File Path", L"ファイルパスをコピー" },
+        { L"复制命令行", L"複製命令列", L"Copy Command Line", L"コマンドラインをコピー" },
+        { L"复制全部详情", L"複製全部詳情", L"Copy Full Details", L"すべての詳細をコピー" },
+        { L"隐藏桌面悬浮窗", L"隱藏桌面懸浮窗", L"Hide Overlay", L"オーバーレイを隠す" },
+        { L"显示桌面悬浮窗", L"顯示桌面懸浮窗", L"Show Overlay", L"オーバーレイを表示" },
+        { L"解锁悬浮窗穿透", L"解鎖懸浮窗穿透", L"Unlock Click-Through", L"クリック透過を解除" },
+        { L"锁定悬浮窗穿透", L"鎖定懸浮窗穿透", L"Lock Click-Through", L"クリック透過をロック" },
     };
 
     static_assert(kTable[static_cast<size_t>(S::Count) - 1][0] != nullptr, "I18n table size mismatch");

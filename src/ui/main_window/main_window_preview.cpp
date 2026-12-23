@@ -135,6 +135,62 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     settingsOpen_ = false;
     renderMainTo(L"main_light.bmp");
 
+    // 1b. Themed Direct2D Context Menu Previews (Light, Obsidian Dark, and Midnight Navy + Violet)
+    {
+        wchar_t killAllBuf[64]{};
+        std::swprintf(killAllBuf, 64, I18n::Tr(I18n::S::MenuEndGroupFmt), 4u);
+        std::vector<UiMenuItem> samplePrio = {
+            UiMenuItem::Action(1, I18n::Tr(I18n::S::MenuPrioHigh)),
+            UiMenuItem::Action(2, I18n::Tr(I18n::S::MenuPrioNormal), MenuIcon::None, L"", true, true)
+        };
+        std::vector<UiMenuItem> sampleRec = {
+            UiMenuItem::Action(1, I18n::Tr(I18n::S::RecMenuQuickRecord), MenuIcon::RecordDot)
+        };
+        std::vector<UiMenuItem> sampleCopy = {
+            UiMenuItem::Action(1, I18n::Tr(I18n::S::MenuCopyName)),
+            UiMenuItem::Action(2, I18n::Tr(I18n::S::MenuCopyPath))
+        };
+        std::vector<UiMenuItem> sampleMenu = {
+            UiMenuItem::Action(1, killAllBuf, MenuIcon::KillCircle, L"Del", true, false, true),
+            UiMenuItem::Separator(),
+            UiMenuItem::Action(2, I18n::Tr(I18n::S::MenuSuspendShort), MenuIcon::Pause),
+            UiMenuItem::Action(3, I18n::Tr(I18n::S::MenuEcoMode), MenuIcon::EcoLeaf, L"", true, true, false, true),
+            UiMenuItem::Submenu(I18n::Tr(I18n::S::MenuPriority), MenuIcon::Gauge, std::move(samplePrio)),
+            UiMenuItem::Separator(),
+            UiMenuItem::Action(4, I18n::Tr(I18n::S::MenuPinOverlay), MenuIcon::Pin),
+            UiMenuItem::Submenu(I18n::Tr(I18n::S::MenuRecordSub), MenuIcon::RecordDot, std::move(sampleRec)),
+            UiMenuItem::Separator(),
+            UiMenuItem::Action(5, I18n::Tr(I18n::S::MenuExpandShort), MenuIcon::Expand),
+            UiMenuItem::Action(6, I18n::Tr(I18n::S::MenuOpenFileLoc), MenuIcon::Folder),
+            UiMenuItem::Submenu(I18n::Tr(I18n::S::MenuCopySub), MenuIcon::Copy, std::move(sampleCopy)),
+            UiMenuItem::Action(7, I18n::Tr(I18n::S::MenuFileProp), MenuIcon::Info)
+        };
+        float mw = 0.0f, mh = 0.0f;
+        UiContextMenu::MeasureCardDip(dwriteFactory_.Get(), sampleMenu, mw, mh);
+        const uint32_t imgW = static_cast<uint32_t>(mw + 40.0f);
+        const uint32_t imgH = static_cast<uint32_t>(mh + 40.0f);
+        auto renderMenuPreview = [&](const ThemePalette& pal, const std::wstring& fname, int hovIdx) {
+            SaveDcRenderToBmp(d2dFactory_.Get(), imgW, imgH, outDir + L"\\" + fname, [&](ID2D1DCRenderTarget* dcRt) {
+                dcRt->Clear(pal.bgWindow);
+                UiContextMenu::RenderPreview(dcRt, d2dFactory_.Get(), dwriteFactory_.Get(), pal, sampleMenu, 10.0f, 10.0f, hovIdx);
+            });
+        };
+        renderMenuPreview(ThemePalette::Light(), L"context_menu_light.bmp", 2);
+        renderMenuPreview(ThemePalette::Dark(), L"context_menu_dark.bmp", 0);
+        renderMenuPreview(ThemePalette::FromPreset(AppThemePreset::MidnightNavy, AccentColorPreset::Violet), L"context_menu_midnight.bmp", 6);
+
+        // Also render Light Main Window WITH the context menu overlaid in-context!
+        SaveDcRenderToBmp(d2dFactory_.Get(), 1120, 730, outDir + L"\\main_light_with_menu.bmp", [&](ID2D1DCRenderTarget* dcRt) {
+            rt_ = dcRt;
+            iconCache_.ClearRenderTargetBitmaps();
+            brush_.Reset();
+            dcRt->CreateSolidColorBrush(theme_.textPrimary, brush_.GetAddressOf());
+            DrawAllToCurrentTarget();
+            rt_ = nullptr;
+            UiContextMenu::RenderPreview(dcRt, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, sampleMenu, 340.0f, 220.0f, 0);
+        });
+    }
+
     // 2. Native Fluent Settings Pages (4 Categories)
     settingsOpen_ = true;
     settingsCategory_ = 0; // Appearance & Themes

@@ -477,4 +477,287 @@ inline void DrawFallbackProcessIcon(
         rt->FillRoundedRectangle(D2D1::RoundedRect(sq, 1.8f, 1.8f), brush);
     }
 
+    // Circle with X (End Task / Stop)
+    inline void DrawIconKillCircle(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), brush, 1.4f);
+        float d = r * 0.42f;
+        rt->DrawLine(D2D1::Point2F(cx - d, cy - d), D2D1::Point2F(cx + d, cy + d), brush, 1.4f, roundStroke);
+        rt->DrawLine(D2D1::Point2F(cx + d, cy - d), D2D1::Point2F(cx - d, cy + d), brush, 1.4f, roundStroke);
+    }
+
+    // Two Vertical Rounded Bars (Pause / Suspend)
+    inline void DrawIconPause(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        float bw = std::max(2.2f, r * 0.34f);
+        float gap = std::max(2.0f, r * 0.32f);
+        float h = r * 0.88f;
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - gap * 0.5f - bw, cy - h, cx - gap * 0.5f, cy + h), 1.0f, 1.0f), brush, 1.35f);
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + gap * 0.5f, cy - h, cx + gap * 0.5f + bw, cy + h), 1.0f, 1.0f), brush, 1.35f);
+    }
+
+    // Play Triangle Outline (Resume / Start)
+    inline void DrawIconPlay(
+        ID2D1RenderTarget* rt,
+        ID2D1Factory* factory,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        if (factory) {
+            ComPtr<ID2D1PathGeometry> geo;
+            if (SUCCEEDED(factory->CreatePathGeometry(geo.GetAddressOf()))) {
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(geo->Open(sink.GetAddressOf()))) {
+                    sink->BeginFigure(D2D1::Point2F(cx - r * 0.52f, cy - r * 0.78f), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink->AddLine(D2D1::Point2F(cx + r * 0.76f, cy));
+                    sink->AddLine(D2D1::Point2F(cx - r * 0.52f, cy + r * 0.78f));
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink->Close();
+                    rt->DrawGeometry(geo.Get(), brush, 1.4f, roundStroke);
+                    return;
+                }
+            }
+        }
+        rt->DrawLine(D2D1::Point2F(cx - r * 0.45f, cy - r * 0.65f), D2D1::Point2F(cx + r * 0.65f, cy), brush, 1.4f, roundStroke);
+        rt->DrawLine(D2D1::Point2F(cx + r * 0.65f, cy), D2D1::Point2F(cx - r * 0.45f, cy + r * 0.65f), brush, 1.4f, roundStroke);
+        rt->DrawLine(D2D1::Point2F(cx - r * 0.45f, cy + r * 0.65f), D2D1::Point2F(cx - r * 0.45f, cy - r * 0.65f), brush, 1.4f, roundStroke);
+    }
+
+    // Organic Leaf (Efficiency Mode / EcoQoS)
+    inline void DrawIconEcoLeaf(
+        ID2D1RenderTarget* rt,
+        ID2D1Factory* factory,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        if (factory) {
+            ComPtr<ID2D1PathGeometry> geo;
+            if (SUCCEEDED(factory->CreatePathGeometry(geo.GetAddressOf()))) {
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(geo->Open(sink.GetAddressOf()))) {
+                    D2D1_POINT_2F tip  = D2D1::Point2F(cx + r * 0.85f, cy - r * 0.82f);
+                    D2D1_POINT_2F base = D2D1::Point2F(cx - r * 0.62f, cy + r * 0.62f);
+                    sink->BeginFigure(base, D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(
+                        D2D1::Point2F(cx - r * 0.85f, cy - r * 0.78f), tip));
+                    sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(
+                        D2D1::Point2F(cx + r * 0.78f, cy + r * 0.85f), base));
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink->Close();
+                    rt->DrawGeometry(geo.Get(), brush, 1.38f, roundStroke);
+                }
+            }
+        }
+        // Central vein + stem
+        rt->DrawLine(D2D1::Point2F(cx - r * 0.92f, cy + r * 0.92f),
+                     D2D1::Point2F(cx + r * 0.30f, cy - r * 0.30f), brush, 1.35f, roundStroke);
+    }
+
+    // Speedometer Gauge (Process Priority)
+    inline void DrawIconGauge(
+        ID2D1RenderTarget* rt,
+        ID2D1Factory* factory,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        float ay = cy + r * 0.25f;
+        if (factory) {
+            ComPtr<ID2D1PathGeometry> arc;
+            if (SUCCEEDED(factory->CreatePathGeometry(arc.GetAddressOf()))) {
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(arc->Open(sink.GetAddressOf()))) {
+                    sink->BeginFigure(D2D1::Point2F(cx - r * 0.92f, ay + r * 0.28f), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink->AddArc(D2D1::ArcSegment(
+                        D2D1::Point2F(cx + r * 0.92f, ay + r * 0.28f),
+                        D2D1::SizeF(r * 0.96f, r * 0.96f), 0.0f,
+                        D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_LARGE));
+                    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink->Close();
+                    rt->DrawGeometry(arc.Get(), brush, 1.4f, roundStroke);
+                }
+            }
+        }
+        // Needle pointing top-right + hub
+        rt->DrawLine(D2D1::Point2F(cx, ay + r * 0.08f),
+                     D2D1::Point2F(cx + r * 0.45f, ay - r * 0.48f), brush, 1.45f, roundStroke);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, ay + r * 0.12f), 1.45f, 1.45f), brush);
+    }
+
+    // Circular Refresh / Restart Arrow
+    inline void DrawIconRestart(
+        ID2D1RenderTarget* rt,
+        ID2D1Factory* factory,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        if (factory) {
+            ComPtr<ID2D1PathGeometry> arc;
+            if (SUCCEEDED(factory->CreatePathGeometry(arc.GetAddressOf()))) {
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(arc->Open(sink.GetAddressOf()))) {
+                    D2D1_POINT_2F pStart = D2D1::Point2F(cx + r * 0.72f, cy - r * 0.52f);
+                    D2D1_POINT_2F pEnd   = D2D1::Point2F(cx + r * 0.85f, cy + r * 0.22f);
+                    sink->BeginFigure(pEnd, D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink->AddArc(D2D1::ArcSegment(
+                        pStart, D2D1::SizeF(r * 0.88f, r * 0.88f), 0.0f,
+                        D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_LARGE));
+                    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink->Close();
+                    rt->DrawGeometry(arc.Get(), brush, 1.4f, roundStroke);
+                }
+            }
+        }
+        // Arrowhead at top-right
+        D2D1_POINT_2F tip = D2D1::Point2F(cx + r * 0.78f, cy - r * 0.46f);
+        rt->DrawLine(tip, D2D1::Point2F(tip.x - r * 0.04f, tip.y - r * 0.46f), brush, 1.4f, roundStroke);
+        rt->DrawLine(tip, D2D1::Point2F(tip.x - r * 0.48f, tip.y + r * 0.06f), brush, 1.4f, roundStroke);
+    }
+
+    // Folder Outline (Open File Location)
+    inline void DrawIconFolder(
+        ID2D1RenderTarget* rt,
+        ID2D1Factory* factory,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        if (factory) {
+            ComPtr<ID2D1PathGeometry> geo;
+            if (SUCCEEDED(factory->CreatePathGeometry(geo.GetAddressOf()))) {
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(geo->Open(sink.GetAddressOf()))) {
+                    float x0 = cx - r * 0.92f, x1 = cx + r * 0.92f;
+                    float y0 = cy - r * 0.72f, y1 = cy + r * 0.72f;
+                    float tabY = cy - r * 0.34f;
+                    sink->BeginFigure(D2D1::Point2F(x0, y0), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink->AddLine(D2D1::Point2F(x0 + r * 0.64f, y0));
+                    sink->AddLine(D2D1::Point2F(x0 + r * 0.90f, tabY));
+                    sink->AddLine(D2D1::Point2F(x1, tabY));
+                    sink->AddLine(D2D1::Point2F(x1, y1));
+                    sink->AddLine(D2D1::Point2F(x0, y1));
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink->Close();
+                    rt->DrawGeometry(geo.Get(), brush, 1.38f, roundStroke);
+                    return;
+                }
+            }
+        }
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - r * 0.9f, cy - r * 0.55f, cx + r * 0.9f, cy + r * 0.7f), 1.5f, 1.5f), brush, 1.35f);
+    }
+
+    // Overlapping Copy Sheets (Copy)
+    inline void DrawIconCopy(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        // Front sheet (bottom-right)
+        D2D1_RECT_F front = D2D1::RectF(cx - r * 0.36f, cy - r * 0.32f, cx + r * 0.84f, cy + r * 0.88f);
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(front, 1.6f, 1.6f), brush, 1.35f);
+        // Back sheet L-outline (top-left)
+        float bx0 = cx - r * 0.84f, by0 = cy - r * 0.86f;
+        float bx1 = cx + r * 0.32f, by1 = cy + r * 0.32f;
+        rt->DrawLine(D2D1::Point2F(bx0, by1), D2D1::Point2F(bx0, by0 + 1.4f), brush, 1.35f, roundStroke);
+        rt->DrawLine(D2D1::Point2F(bx0 + 1.4f, by0), D2D1::Point2F(bx1, by0), brush, 1.35f, roundStroke);
+    }
+
+    // Info Circle (i) (Properties / Details)
+    inline void DrawIconInfo(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), brush, 1.38f);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy - r * 0.38f), 1.1f, 1.1f), brush);
+        rt->DrawLine(D2D1::Point2F(cx, cy - r * 0.05f), D2D1::Point2F(cx, cy + r * 0.48f), brush, 1.45f, roundStroke);
+    }
+
+    // Plus Icon (+) (Run New Task)
+    inline void DrawIconPlus(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float halfSize,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        rt->DrawLine(D2D1::Point2F(cx - halfSize, cy), D2D1::Point2F(cx + halfSize, cy), brush, 1.5f, roundStroke);
+        rt->DrawLine(D2D1::Point2F(cx, cy - halfSize), D2D1::Point2F(cx, cy + halfSize), brush, 1.5f, roundStroke);
+    }
+
+    // Power / Exit Icon
+    inline void DrawIconPower(
+        ID2D1RenderTarget* rt,
+        ID2D1Factory* factory,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        if (factory) {
+            ComPtr<ID2D1PathGeometry> arc;
+            if (SUCCEEDED(factory->CreatePathGeometry(arc.GetAddressOf()))) {
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(arc->Open(sink.GetAddressOf()))) {
+                    sink->BeginFigure(D2D1::Point2F(cx + r * 0.56f, cy - r * 0.62f), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink->AddArc(D2D1::ArcSegment(
+                        D2D1::Point2F(cx - r * 0.56f, cy - r * 0.62f),
+                        D2D1::SizeF(r * 0.88f, r * 0.88f), 0.0f,
+                        D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_LARGE));
+                    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink->Close();
+                    rt->DrawGeometry(arc.Get(), brush, 1.4f, roundStroke);
+                }
+            }
+        }
+        rt->DrawLine(D2D1::Point2F(cx, cy - r * 0.92f), D2D1::Point2F(cx, cy - r * 0.05f), brush, 1.45f, roundStroke);
+    }
+
+    // Ban / Disable Circle
+    inline void DrawIconBan(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        ID2D1StrokeStyle* roundStroke,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), brush, 1.38f);
+        float d = r * 0.68f;
+        rt->DrawLine(D2D1::Point2F(cx - d, cy - d), D2D1::Point2F(cx + d, cy + d), brush, 1.38f, roundStroke);
+    }
+
+    // Layout Grid Icon (Overlay Layout)
+    inline void DrawIconLayout(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        float cx, float cy, float r,
+        const D2D1_COLOR_F& color) {
+        brush->SetColor(color);
+        D2D1_RECT_F outer = D2D1::RectF(cx - r * 0.88f, cy - r * 0.78f, cx + r * 0.88f, cy + r * 0.78f);
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(outer, 1.8f, 1.8f), brush, 1.35f);
+        rt->DrawLine(D2D1::Point2F(outer.left, cy - r * 0.16f), D2D1::Point2F(outer.right, cy - r * 0.16f), brush, 1.25f);
+        rt->DrawLine(D2D1::Point2F(cx - r * 0.12f, cy - r * 0.16f), D2D1::Point2F(cx - r * 0.12f, outer.bottom), brush, 1.25f);
+    }
+
 } // namespace UiDraw

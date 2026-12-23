@@ -521,8 +521,13 @@ void MainWindow::RenderTopCards(float W, float topY, float cardH) {
 void MainWindow::RenderStatusBar(float W, float barTop, float H) {
     const float padX = 16.0f;
     const float midY = (barTop + H) * 0.5f;
+    const float btnH = 32.0f;
+    const float btnY0 = midY - btnH * 0.5f;
+    const float btnY1 = midY + btnH * 0.5f;
+    const float btnGap = 8.0f;
 
     std::wstring leftText;
+    bool showingHoverPath = false;
     if (!settingsOpen_ && hoveredRow_ >= 0) {
         if (activeTab_ == MainTab::Processes && static_cast<size_t>(hoveredRow_) < flatRows_.size()) {
             const auto& r = flatRows_[hoveredRow_];
@@ -531,20 +536,29 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
                 const auto& g = groups[r.groupIndex];
                 if (!r.isGroupHeader && r.memberIndex < g.members.size() && !g.members[r.memberIndex].FullPath().empty()) {
                     leftText = std::wstring(I18n::Tr(I18n::S::StatusPathPrefix)) + std::wstring(g.members[r.memberIndex].FullPath());
+                    showingHoverPath = true;
                 } else if (!g.iconExePath.empty()) {
                     leftText = std::wstring(I18n::Tr(I18n::S::StatusPathPrefix)) + g.iconExePath;
+                    showingHoverPath = true;
                 }
             }
         } else if (activeTab_ == MainTab::Services && static_cast<size_t>(hoveredRow_) < filteredServiceIndices_.size()) {
             const auto& svc = services_[filteredServiceIndices_[hoveredRow_]];
             leftText = svc.serviceName + L"  ·  " + svc.displayName;
+            showingHoverPath = true;
         } else if (activeTab_ == MainTab::Startup && static_cast<size_t>(hoveredRow_) < filteredStartupIndices_.size()) {
             const auto& app = startupApps_[filteredStartupIndices_[hoveredRow_]];
             if (!app.command.empty()) {
                 leftText = std::wstring(I18n::Tr(I18n::S::StatusPathPrefix)) + app.command;
+                showingHoverPath = true;
             }
         }
     }
+
+    double selfMb = static_cast<double>(sysSnap_.selfPrivateWorkingSet) / (1024.0 * 1024.0);
+    wchar_t selfBuf[64];
+    std::swprintf(selfBuf, 64, I18n::Tr(I18n::S::StatusSelfMemFmt), selfMb);
+
     if (leftText.empty()) {
         wchar_t leftBuf[192];
         if (settingsOpen_) {
@@ -568,175 +582,165 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
         }
         leftText = leftBuf;
     }
-
-    // Quiet self memory readout on Footer Right (no decorative online-status dot)
-    double selfMb = static_cast<double>(sysSnap_.selfPrivateWorkingSet) / (1024.0 * 1024.0);
-    wchar_t selfBuf[64];
-    std::swprintf(selfBuf, 64, I18n::Tr(I18n::S::StatusSelfMemFmt), selfMb);
-
-    float selfRight = W - padX;
-    float selfLeft  = selfRight - 118.0f;
-
-    if (fmtCardSub_) {
-        fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-        fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        brush_->SetColor(theme_.textMuted);
-        rt_->DrawTextW(selfBuf, static_cast<UINT32>(std::wcslen(selfBuf)), fmtCardSub_.Get(),
-                       D2D1::RectF(selfLeft, barTop, selfRight, H), brush_.Get());
+    if (!showingHoverPath) {
+        leftText += L"  ·  ";
+        leftText += selfBuf;
     }
 
-    float actionRight = selfLeft - 10.0f;
+    // Flush-right comfortable 32 DIP action buttons (far easier to hit than old 24 DIP corner pills!)
+    float actionRight = W - padX;
 
-    // Contextual row action pills when a row is selected in Processes / Services / Startup
     rcBtnRestart_   = D2D1::RectF(0, 0, 0, 0);
     rcBtnKill_      = D2D1::RectF(0, 0, 0, 0);
     rcBtnOpenLoc_   = D2D1::RectF(0, 0, 0, 0);
     rcBtnRecordRow_ = D2D1::RectF(0, 0, 0, 0);
     rcBtnSecAction_ = D2D1::RectF(0, 0, 0, 0);
+    rcBtnRunTask_   = D2D1::RectF(0, 0, 0, 0);
+    rcBtnUpdateBadge_ = D2D1::RectF(0, 0, 0, 0);
+
+    enum class FooterTone : uint8_t { Neutral, Danger, Accent, Green, Amber };
+    enum class FooterIcon : uint8_t { None, Kill, Restart, Folder, Record, Plus, Play, Ban };
+
+    auto drawFooterBtn = [&](D2D1_RECT_F& outRc, int btnId, std::wstring_view label,
+                             FooterTone tone, FooterIcon icon, bool activeToggle = false, float minW = 86.0f) {
+        IDWriteTextFormat* fmt = fmtNav_ ? fmtNav_.Get() : fmtBadge_.Get();
+        const bool hasIcon = (icon != FooterIcon::None);
+        const float textW = std::ceil(MeasureTextWidthDip(label, fmt, 180.0f));
+        const float iconBlock = hasIcon ? 18.0f : 0.0f;
+        const float padH = 24.0f;
+        const float w = std::max(minW, textW + iconBlock + padH);
+
+        outRc = D2D1::RectF(actionRight - w, btnY0, actionRight, btnY1);
+        actionRight = outRc.left - btnGap;
+
+        const bool hov = (hoveredBtnId_ == btnId);
+        const bool prs = (pressedBtnId_ == btnId);
+        const bool hot = hov || prs;
+
+        D2D1_COLOR_F bg = theme_.bgSurface;
+        D2D1_COLOR_F brd = theme_.borderStrong;
+        brd.a = theme_.isDark ? 0.24f : 0.22f;
+        D2D1_COLOR_F fg = theme_.textPrimary;
+
+        if (tone == FooterTone::Danger) {
+            bg = hot ? theme_.red : theme_.redSoft;
+            brd = theme_.red;
+            if (!hot) brd.a = theme_.isDark ? 0.42f : 0.34f;
+            fg = hot ? ColorHex(0xFFFFFF) : theme_.red;
+        } else if (tone == FooterTone::Accent) {
+            bg = hot ? theme_.accent : theme_.accentSoft;
+            brd = hot ? theme_.accent : theme_.accentBorder;
+            fg = hot ? AccentContrastFg(theme_.accent) : theme_.accent;
+        } else if (tone == FooterTone::Green) {
+            bg = hot ? theme_.green : theme_.greenSoft;
+            brd = theme_.green;
+            if (!hot) brd.a = theme_.isDark ? 0.42f : 0.34f;
+            fg = hot ? ColorHex(0xFFFFFF) : theme_.green;
+        } else if (tone == FooterTone::Amber) {
+            bg = hot ? theme_.amber : theme_.amberSoft;
+            brd = theme_.amber;
+            if (!hot) brd.a = theme_.isDark ? 0.42f : 0.34f;
+            fg = hot ? ColorHex(0xFFFFFF) : theme_.amber;
+        } else {
+            if (activeToggle) {
+                bg = hot ? theme_.accentSoft : theme_.accentSoft;
+                brd = theme_.accentBorder;
+                fg = theme_.accent;
+            } else {
+                bg = prs ? theme_.bgRowSelected : (hov ? theme_.bgRowHover : theme_.bgSurface);
+                if (hot) brd = theme_.borderStrong;
+            }
+        }
+
+        brush_->SetColor(bg);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(outRc, 7.0f, 7.0f), brush_.Get());
+        brush_->SetColor(brd);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(outRc, 7.0f, 7.0f), brush_.Get(), 1.0f);
+
+        const float contentW = iconBlock + textW;
+        const float startX = outRc.left + (w - contentW) * 0.5f;
+        if (hasIcon) {
+            const float icX = startX + 6.0f;
+            switch (icon) {
+            case FooterIcon::Kill:
+                UiDraw::DrawIconKillCircle(rt_, brush_.Get(), roundStroke_.Get(), icX, midY, 5.6f, fg);
+                break;
+            case FooterIcon::Restart:
+                UiDraw::DrawIconRestart(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), icX, midY, 5.5f, fg);
+                break;
+            case FooterIcon::Folder:
+                UiDraw::DrawIconFolder(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), icX, midY, 5.6f, fg);
+                break;
+            case FooterIcon::Record:
+                UiDraw::DrawIconRecordDot(rt_, brush_.Get(), icX, midY, 3.6f, activeToggle ? theme_.accent : theme_.red);
+                break;
+            case FooterIcon::Plus:
+                UiDraw::DrawIconPlus(rt_, brush_.Get(), roundStroke_.Get(), icX, midY, 4.6f, fg);
+                break;
+            case FooterIcon::Play:
+                UiDraw::DrawIconPlay(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), icX, midY, 5.5f, fg);
+                break;
+            case FooterIcon::Ban:
+                UiDraw::DrawIconBan(rt_, brush_.Get(), roundStroke_.Get(), icX, midY, 5.5f, fg);
+                break;
+            default:
+                break;
+            }
+        }
+
+        if (fmt) {
+            fmt->SetTextAlignment(hasIcon ? DWRITE_TEXT_ALIGNMENT_LEADING : DWRITE_TEXT_ALIGNMENT_CENTER);
+            fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(fg);
+            D2D1_RECT_F textRc = hasIcon
+                ? D2D1::RectF(startX + iconBlock, btnY0, outRc.right - 6.0f, btnY1)
+                : outRc;
+            rt_->DrawTextW(label.data(), static_cast<UINT32>(label.size()), fmt, textRc, brush_.Get());
+        }
+    };
 
     if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Processes &&
         static_cast<size_t>(selectedRow_) < flatRows_.size()) {
         if (IsSelectedRowExplorer()) {
-            const wchar_t* rstTxt = I18n::Tr(I18n::S::BtnRestartTask);
-            rcBtnRestart_ = D2D1::RectF(actionRight - 72.0f, midY - 12.0f, actionRight, midY + 12.0f);
-            actionRight = rcBtnRestart_.left - 6.0f;
-            bool activeHov = (hoveredBtnId_ == 19 || pressedBtnId_ == 19);
-            brush_->SetColor(activeHov ? theme_.accent : theme_.accentSoft);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnRestart_, 5.0f, 5.0f), brush_.Get());
-            brush_->SetColor(activeHov ? theme_.accent : theme_.accentBorder);
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnRestart_, 5.0f, 5.0f), brush_.Get(), 1.0f);
-            if (fmtBadge_) {
-                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(activeHov ? AccentContrastFg(theme_.accent) : theme_.accent);
-                rt_->DrawTextW(rstTxt, static_cast<UINT32>(std::wcslen(rstTxt)), fmtBadge_.Get(), rcBtnRestart_, brush_.Get());
-            }
+            drawFooterBtn(rcBtnRestart_, 19, I18n::Tr(I18n::S::BtnRestartTask), FooterTone::Accent, FooterIcon::Restart, false, 98.0f);
         } else {
-            const wchar_t* killTxt = I18n::Tr(I18n::S::BtnKillTask);
-            rcBtnKill_ = D2D1::RectF(actionRight - 72.0f, midY - 12.0f, actionRight, midY + 12.0f);
-            actionRight = rcBtnKill_.left - 6.0f;
-            brush_->SetColor((hoveredBtnId_ == 8 || pressedBtnId_ == 8) ? theme_.red : theme_.redSoft);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnKill_, 5.0f, 5.0f), brush_.Get());
-            if (fmtBadge_) {
-                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor((hoveredBtnId_ == 8 || pressedBtnId_ == 8) ? ColorHex(0xFFFFFF) : theme_.red);
-                rt_->DrawTextW(killTxt, static_cast<UINT32>(std::wcslen(killTxt)), fmtBadge_.Get(), rcBtnKill_, brush_.Get());
-            }
+            drawFooterBtn(rcBtnKill_, 8, I18n::Tr(I18n::S::BtnKillTask), FooterTone::Danger, FooterIcon::Kill, false, 98.0f);
         }
 
-        const wchar_t* locTxt = I18n::Tr(I18n::S::BtnOpenLoc);
-        rcBtnOpenLoc_ = D2D1::RectF(actionRight - 70.0f, midY - 12.0f, actionRight, midY + 12.0f);
-        actionRight = rcBtnOpenLoc_.left - 6.0f;
-        brush_->SetColor(pressedBtnId_ == 14 ? theme_.bgRowSelected : (hoveredBtnId_ == 14 ? theme_.bgRowHover : theme_.bgSurface));
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnOpenLoc_, 5.0f, 5.0f), brush_.Get());
-        brush_->SetColor(theme_.borderSubtle);
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnOpenLoc_, 5.0f, 5.0f), brush_.Get(), 1.0f);
-        if (fmtBadge_) {
-            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(theme_.textSecondary);
-            rt_->DrawTextW(locTxt, static_cast<UINT32>(std::wcslen(locTxt)), fmtBadge_.Get(), rcBtnOpenLoc_, brush_.Get());
-        }
+        drawFooterBtn(rcBtnOpenLoc_, 14, I18n::Tr(I18n::S::BtnOpenLoc), FooterTone::Neutral, FooterIcon::Folder, false, 94.0f);
 
-        // Contextual [录制图表 / 已选录制] pill for quick single-app chart recording
-        {
-            const bool queued = !selectedGroupKey_.empty() && recorder_.HasTarget(selectedGroupKey_);
-            const wchar_t* recTxt = I18n::Tr(queued ? I18n::S::RecFooterAdded : I18n::S::RecFooterBtn);
-            rcBtnRecordRow_ = D2D1::RectF(actionRight - 70.0f, midY - 12.0f, actionRight, midY + 12.0f);
-            actionRight = rcBtnRecordRow_.left - 6.0f;
-            bool hov = (hoveredBtnId_ == 26 || pressedBtnId_ == 26);
-            brush_->SetColor(queued ? theme_.accentSoft : (hov ? theme_.bgRowHover : theme_.bgSurface));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnRecordRow_, 5.0f, 5.0f), brush_.Get());
-            brush_->SetColor(queued ? theme_.accentBorder : (hov ? theme_.borderStrong : theme_.borderSubtle));
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnRecordRow_, 5.0f, 5.0f), brush_.Get(), 1.0f);
-            if (fmtBadge_) {
-                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(queued ? theme_.accent : theme_.textSecondary);
-                rt_->DrawTextW(recTxt, static_cast<UINT32>(std::wcslen(recTxt)), fmtBadge_.Get(), rcBtnRecordRow_, brush_.Get());
-            }
-        }
+        const bool queued = !selectedGroupKey_.empty() && recorder_.HasTarget(selectedGroupKey_);
+        drawFooterBtn(rcBtnRecordRow_, 26, I18n::Tr(queued ? I18n::S::RecFooterAdded : I18n::S::RecFooterBtn),
+                      FooterTone::Neutral, FooterIcon::Record, queued, 94.0f);
     } else if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Services &&
                static_cast<size_t>(selectedRow_) < filteredServiceIndices_.size()) {
         const auto& svc = services_[filteredServiceIndices_[selectedRow_]];
         bool running = (svc.currentState == SERVICE_RUNNING);
-        const wchar_t* actTxt = I18n::Tr(running ? I18n::S::BtnSvcStop : I18n::S::BtnSvcStart);
-        rcBtnSecAction_ = D2D1::RectF(actionRight - 72.0f, midY - 12.0f, actionRight, midY + 12.0f);
-        actionRight = rcBtnSecAction_.left - 6.0f;
-        bool activeHov = (hoveredBtnId_ == 18 || pressedBtnId_ == 18);
-        brush_->SetColor(running ? (activeHov ? theme_.red : theme_.redSoft) : (activeHov ? theme_.green : theme_.greenSoft));
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnSecAction_, 5.0f, 5.0f), brush_.Get());
-        if (fmtBadge_) {
-            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(activeHov ? ColorHex(0xFFFFFF) : (running ? theme_.red : theme_.green));
-            rt_->DrawTextW(actTxt, static_cast<UINT32>(std::wcslen(actTxt)), fmtBadge_.Get(), rcBtnSecAction_, brush_.Get());
-        }
+        drawFooterBtn(rcBtnSecAction_, 18, I18n::Tr(running ? I18n::S::BtnSvcStop : I18n::S::BtnSvcStart),
+                      running ? FooterTone::Danger : FooterTone::Green,
+                      running ? FooterIcon::Kill : FooterIcon::Play, false, 96.0f);
     } else if (!settingsOpen_ && selectedRow_ >= 0 && activeTab_ == MainTab::Startup &&
                static_cast<size_t>(selectedRow_) < filteredStartupIndices_.size()) {
         const auto& app = startupApps_[filteredStartupIndices_[selectedRow_]];
-        const wchar_t* actTxt = I18n::Tr(app.isEnabled ? I18n::S::BtnStDisable : I18n::S::BtnStEnable);
-        rcBtnSecAction_ = D2D1::RectF(actionRight - 64.0f, midY - 12.0f, actionRight, midY + 12.0f);
-        actionRight = rcBtnSecAction_.left - 6.0f;
-        bool activeHov = (hoveredBtnId_ == 18 || pressedBtnId_ == 18);
-        brush_->SetColor(app.isEnabled ? (activeHov ? theme_.amber : theme_.amberSoft) : (activeHov ? theme_.green : theme_.greenSoft));
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnSecAction_, 5.0f, 5.0f), brush_.Get());
-        if (fmtBadge_) {
-            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(activeHov ? ColorHex(0xFFFFFF) : (app.isEnabled ? theme_.amber : theme_.green));
-            rt_->DrawTextW(actTxt, static_cast<UINT32>(std::wcslen(actTxt)), fmtBadge_.Get(), rcBtnSecAction_, brush_.Get());
-        }
+        drawFooterBtn(rcBtnSecAction_, 18, I18n::Tr(app.isEnabled ? I18n::S::BtnStDisable : I18n::S::BtnStEnable),
+                      app.isEnabled ? FooterTone::Amber : FooterTone::Green,
+                      app.isEnabled ? FooterIcon::Ban : FooterIcon::Play, false, 88.0f);
         if (!app.exePath.empty()) {
-            const wchar_t* locTxt = I18n::Tr(I18n::S::BtnOpenLoc);
-            rcBtnOpenLoc_ = D2D1::RectF(actionRight - 70.0f, midY - 12.0f, actionRight, midY + 12.0f);
-            actionRight = rcBtnOpenLoc_.left - 6.0f;
-            brush_->SetColor(pressedBtnId_ == 14 ? theme_.bgRowSelected : (hoveredBtnId_ == 14 ? theme_.bgRowHover : theme_.bgSurface));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnOpenLoc_, 5.0f, 5.0f), brush_.Get());
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnOpenLoc_, 5.0f, 5.0f), brush_.Get(), 1.0f);
-            if (fmtBadge_) {
-                fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(theme_.textSecondary);
-                rt_->DrawTextW(locTxt, static_cast<UINT32>(std::wcslen(locTxt)), fmtBadge_.Get(), rcBtnOpenLoc_, brush_.Get());
-            }
+            drawFooterBtn(rcBtnOpenLoc_, 14, I18n::Tr(I18n::S::BtnOpenLoc), FooterTone::Neutral, FooterIcon::Folder, false, 94.0f);
         }
     }
 
-    // [运行新任务] Task Manager button in footer
-    const wchar_t* runTxt = I18n::Tr(I18n::S::BtnRunTask);
-    rcBtnRunTask_ = D2D1::RectF(actionRight - 92.0f, midY - 12.0f, actionRight, midY + 12.0f);
-    actionRight = rcBtnRunTask_.left - 10.0f;
-    brush_->SetColor(hoveredBtnId_ == 15 ? theme_.accentSoft : theme_.bgSurface);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnRunTask_, 5.0f, 5.0f), brush_.Get());
-    brush_->SetColor(hoveredBtnId_ == 15 ? theme_.accentBorder : theme_.borderSubtle);
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(rcBtnRunTask_, 5.0f, 5.0f), brush_.Get(), 1.0f);
-    if (fmtBadge_) {
-        fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        brush_->SetColor(hoveredBtnId_ == 15 ? theme_.accent : theme_.textSecondary);
-        rt_->DrawTextW(runTxt, static_cast<UINT32>(std::wcslen(runTxt)), fmtBadge_.Get(), rcBtnRunTask_, brush_.Get());
-    }
+    // [运行新任务] button (strip leading "+ " because we render a crisp geometric Plus icon!)
+    std::wstring_view runTxt = I18n::Tr(I18n::S::BtnRunTask);
+    if (runTxt.starts_with(L"+ ")) runTxt.remove_prefix(2);
+    drawFooterBtn(rcBtnRunTask_, 15, runTxt, FooterTone::Neutral, FooterIcon::Plus, false, 102.0f);
 
-    // Subtle clickable update badge in footer when a new GitHub release is detected
+    // Clickable update badge in footer when a new GitHub release is detected (if width allows)
     UpdateStatus updSt = updater_.GetStatus();
-    if (updSt.phase == UpdatePhase::Available && !updSt.latestTag.empty()) {
+    if (updSt.phase == UpdatePhase::Available && !updSt.latestTag.empty() && (actionRight - padX) > 260.0f) {
         wchar_t updTxt[64];
         std::swprintf(updTxt, 64, I18n::Tr(I18n::S::UpdFooterBadgeFmt), updSt.latestTag.c_str());
-        rcBtnUpdateBadge_ = D2D1::RectF(actionRight - 96.0f, midY - 12.0f, actionRight, midY + 12.0f);
-        actionRight = rcBtnUpdateBadge_.left - 8.0f;
-        brush_->SetColor(hoveredBtnId_ == 17 ? theme_.green : theme_.greenSoft);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnUpdateBadge_, 5.0f, 5.0f), brush_.Get());
-        if (fmtBadge_) {
-            fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(hoveredBtnId_ == 17 ? ColorHex(0xFFFFFF) : theme_.green);
-            rt_->DrawTextW(updTxt, static_cast<UINT32>(std::wcslen(updTxt)), fmtBadge_.Get(), rcBtnUpdateBadge_, brush_.Get());
-        }
-    } else {
-        rcBtnUpdateBadge_ = D2D1::RectF(0, 0, 0, 0);
+        drawFooterBtn(rcBtnUpdateBadge_, 17, updTxt, FooterTone::Green, FooterIcon::None, false, 96.0f);
     }
 
     if (fmtCardSub_) {
@@ -744,7 +748,7 @@ void MainWindow::RenderStatusBar(float W, float barTop, float H) {
         fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         brush_->SetColor(theme_.textMuted);
         rt_->DrawTextW(leftText.c_str(), static_cast<UINT32>(leftText.size()), fmtCardSub_.Get(),
-                       D2D1::RectF(padX, barTop, std::max(padX + 60.0f, actionRight), H), brush_.Get());
+                       D2D1::RectF(padX, barTop, std::max(padX + 60.0f, actionRight - 6.0f), H), brush_.Get());
     }
 }
 

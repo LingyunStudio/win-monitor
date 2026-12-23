@@ -2,6 +2,7 @@
 
 #include "ui/main_window/main_window.h"
 #include "ui/ui_drawing.h"
+#include "ui/context_menu.h"
 #include "core/i18n.h"
 #include "core/version.h"
 #include "resources/resource.h"
@@ -56,6 +57,10 @@ enum MenuCmd : UINT {
     CMD_OPEN_LOCATION,
     CMD_FILE_PROPERTIES,
     CMD_COPY_INFO,
+    CMD_COPY_NAME,
+    CMD_COPY_PID,
+    CMD_COPY_PATH,
+    CMD_COPY_CMDLINE,
     CMD_RUN_NEW_TASK,
     CMD_PRIO_REALTIME,
     CMD_PRIO_HIGH,

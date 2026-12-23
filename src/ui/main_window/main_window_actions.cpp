@@ -311,7 +311,7 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
     const auto& groups = grouper_.GetFullGroups();
     if (row.groupIndex >= groups.size()) return;
     const auto& grp = groups[row.groupIndex];
-    // Snapshot values BEFORE TrackPopupMenu (modal loop lets WM_TIMER rebuild flatRows_/fullGroups_!)
+    // Snapshot values BEFORE showing menu (modal loop lets WM_TIMER rebuild flatRows_/fullGroups_!)
     const std::wstring groupKey = grp.groupKey;
     const std::wstring groupDisplayName = grp.displayName;
     const bool isGroupHdr = row.isGroupHeader;
@@ -319,11 +319,24 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
     const uint32_t totalProcCount = grp.totalProcessCount;
     const uint32_t targetPid = ((!isGroupHdr || row.isFlatDetail) && row.memberIndex < grp.members.size())
         ? grp.members[row.memberIndex].pid : grp.representativePid;
+    std::wstring targetProcName = grp.displayName;
     std::wstring targetExePath = grp.iconExePath;
-    if ((!isGroupHdr || row.isFlatDetail) && row.memberIndex < grp.members.size() &&
-        !grp.members[row.memberIndex].FullPath().empty()) {
-        targetExePath.assign(grp.members[row.memberIndex].FullPath());
+    std::wstring targetCmdLine;
+    if ((!isGroupHdr || row.isFlatDetail) && row.memberIndex < grp.members.size()) {
+        const auto& mem = grp.members[row.memberIndex];
+        targetProcName = mem.imageName;
+        if (!mem.FullPath().empty()) targetExePath.assign(mem.FullPath());
+        if (!mem.CommandLine().empty()) targetCmdLine.assign(mem.CommandLine());
+    } else if (!grp.members.empty()) {
+        for (const auto& mem : grp.members) {
+            if (mem.pid == grp.representativePid) {
+                targetProcName = mem.imageName;
+                if (!mem.CommandLine().empty()) targetCmdLine.assign(mem.CommandLine());
+                break;
+            }
+        }
     }
+    if (targetCmdLine.empty()) targetCmdLine = targetExePath;
 
     std::vector<std::pair<uint32_t, std::wstring>> groupTargets;
     groupTargets.reserve(grp.members.size());
@@ -357,79 +370,110 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
         NtTelemetryCollector::QueryRestartableServicesForPids(candidateServicePids, restartableServices);
     }
 
-    HMENU hMenu = CreatePopupMenu();
-    if (!hMenu) return;
+    std::vector<UiMenuItem> menu;
+    menu.reserve(16);
 
-    AppendMenuW(hMenu, MF_STRING, CMD_TOGGLE_WATCH,
-                I18n::Tr(isWatched ? I18n::S::MenuUnpin : I18n::S::MenuPinGroup));
-    AppendMenuW(hMenu, MF_STRING, CMD_OPEN_OVERLAY,
-                I18n::Tr(overlay_.IsVisible() ? I18n::S::MenuHideOv : I18n::S::MenuPinOpenOv));
-    if (grouper_.GetWatchedCount() > 0) {
-        AppendMenuW(hMenu, MF_STRING, CMD_CLEAR_WATCH, I18n::Tr(I18n::S::MenuClearPins));
-    }
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    const bool isRecTarget = recorder_.HasTarget(groupKey);
-    AppendMenuW(hMenu, MF_STRING | (recorder_.IsActive() ? MF_GRAYED : 0), CMD_TOGGLE_RECORD_TARGET,
-                I18n::Tr(isRecTarget ? I18n::S::RecMenuRemoveTarget : I18n::S::RecMenuAddTarget));
-    AppendMenuW(hMenu, MF_STRING | (recorder_.IsActive() ? MF_GRAYED : 0), CMD_QUICK_RECORD_APP,
-                I18n::Tr(I18n::S::RecMenuQuickRecord));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-
-    if (!settings_.flatProcessView && totalProcCount > 1) {
-        AppendMenuW(hMenu, MF_STRING, CMD_TOGGLE_EXPAND,
-                    I18n::Tr(grouper_.IsGroupExpanded(groupKey) ? I18n::S::MenuCollapseGrp : I18n::S::MenuExpandGrp));
+    // ---- Section 1: High-Frequency Destructive / Lifecycle Action at Top ----
+    if (isGroupHdr && totalProcCount > 1) {
+        wchar_t killTreeLabel[96];
+        std::swprintf(killTreeLabel, 96, I18n::Tr(I18n::S::MenuEndGroupFmt), totalProcCount);
+        menu.push_back(UiMenuItem::Action(CMD_KILL_GROUP_TREE, killTreeLabel, MenuIcon::KillCircle, L"Del", true, false, true));
+    } else {
+        menu.push_back(UiMenuItem::Action(CMD_KILL_SINGLE, I18n::Tr(I18n::S::MenuEndProcess), MenuIcon::KillCircle, L"Del", true, false, true));
+        if (totalProcCount > 1) {
+            wchar_t killTreeLabel[96];
+            std::swprintf(killTreeLabel, 96, I18n::Tr(I18n::S::MenuEndGroupFmt), totalProcCount);
+            menu.push_back(UiMenuItem::Action(CMD_KILL_GROUP_TREE, killTreeLabel, MenuIcon::KillCircle, L"", true, false, true));
+        }
     }
 
-    // Task Manager Priority Submenu
-    DWORD curPrio = NtTelemetryCollector::GetProcessPriorityClassSafe(targetPid);
-    HMENU hPrio = CreatePopupMenu();
-    AppendMenuW(hPrio, MF_STRING | (curPrio == REALTIME_PRIORITY_CLASS ? MF_CHECKED : 0), CMD_PRIO_REALTIME, I18n::Tr(I18n::S::MenuPrioRealtime));
-    AppendMenuW(hPrio, MF_STRING | (curPrio == HIGH_PRIORITY_CLASS ? MF_CHECKED : 0), CMD_PRIO_HIGH, I18n::Tr(I18n::S::MenuPrioHigh));
-    AppendMenuW(hPrio, MF_STRING | (curPrio == ABOVE_NORMAL_PRIORITY_CLASS ? MF_CHECKED : 0), CMD_PRIO_ABOVE, I18n::Tr(I18n::S::MenuPrioAbove));
-    AppendMenuW(hPrio, MF_STRING | (curPrio == NORMAL_PRIORITY_CLASS ? MF_CHECKED : 0), CMD_PRIO_NORMAL, I18n::Tr(I18n::S::MenuPrioNormal));
-    AppendMenuW(hPrio, MF_STRING | (curPrio == BELOW_NORMAL_PRIORITY_CLASS ? MF_CHECKED : 0), CMD_PRIO_BELOW, I18n::Tr(I18n::S::MenuPrioBelow));
-    AppendMenuW(hPrio, MF_STRING | (curPrio == IDLE_PRIORITY_CLASS ? MF_CHECKED : 0), CMD_PRIO_IDLE, I18n::Tr(I18n::S::MenuPrioIdle));
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hPrio), I18n::Tr(I18n::S::MenuSetPrio));
-
-    // Task Manager Efficiency Mode (EcoQoS) & Suspend/Resume
-    bool isEcoNow  = ecoPids_.contains(targetPid) || NtTelemetryCollector::GetProcessEcoModeSafe(targetPid);
-    bool isSuspNow = suspendedPids_.contains(targetPid);
-    HMENU hPower = CreatePopupMenu();
-    AppendMenuW(hPower, MF_STRING | (isEcoNow ? MF_CHECKED : 0), CMD_ECO_ENABLE, I18n::Tr(I18n::S::MenuEcoOn));
-    AppendMenuW(hPower, MF_STRING | (!isEcoNow ? MF_CHECKED : 0), CMD_ECO_DISABLE, I18n::Tr(I18n::S::MenuEcoOff));
-    AppendMenuW(hPower, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hPower, MF_STRING | (isSuspNow ? MF_CHECKED : 0), CMD_SUSPEND_PROC, I18n::Tr(I18n::S::MenuSuspend));
-    AppendMenuW(hPower, MF_STRING | (!isSuspNow ? MF_CHECKED : 0), CMD_RESUME_PROC, I18n::Tr(I18n::S::MenuResume));
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hPower), I18n::Tr(I18n::S::MenuProcCtrl));
-
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, CMD_OPEN_LOCATION, I18n::Tr(I18n::S::BtnOpenLoc));
-    AppendMenuW(hMenu, MF_STRING, CMD_FILE_PROPERTIES, I18n::Tr(I18n::S::MenuFileProp));
-    AppendMenuW(hMenu, MF_STRING, CMD_COPY_INFO, I18n::Tr(I18n::S::MenuCopyInfo));
-    AppendMenuW(hMenu, MF_STRING, CMD_RUN_NEW_TASK, I18n::Tr(I18n::S::MenuRunTaskDots));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     if (isExplorerTarget) {
-        AppendMenuW(hMenu, MF_STRING, CMD_RESTART_PROC, I18n::Tr(I18n::S::MenuRestartProc));
+        menu.push_back(UiMenuItem::Action(CMD_RESTART_PROC, I18n::Tr(I18n::S::MenuRestartProc), MenuIcon::Restart));
     } else if (!restartableServices.empty()) {
         if (restartableServices.size() == 1) {
             wchar_t restartLabel[128];
             std::swprintf(restartLabel, 128, I18n::Tr(I18n::S::MenuRestartSvcFmt), restartableServices[0].c_str());
-            AppendMenuW(hMenu, MF_STRING, CMD_RESTART_PROC, restartLabel);
+            menu.push_back(UiMenuItem::Action(CMD_RESTART_PROC, restartLabel, MenuIcon::Restart));
         } else {
-            AppendMenuW(hMenu, MF_STRING, CMD_RESTART_PROC, I18n::Tr(I18n::S::MenuRestartProc));
+            menu.push_back(UiMenuItem::Action(CMD_RESTART_PROC, I18n::Tr(I18n::S::MenuRestartProc), MenuIcon::Restart));
         }
     }
-    if (!isGroupHdr || totalProcCount <= 1) {
-        AppendMenuW(hMenu, MF_STRING, CMD_KILL_SINGLE, I18n::Tr(I18n::S::MenuKillSingle));
-    }
-    if (totalProcCount > 1) {
-        wchar_t killTreeLabel[96];
-        std::swprintf(killTreeLabel, 96, I18n::Tr(I18n::S::MenuKillTreeFmt), totalProcCount);
-        AppendMenuW(hMenu, MF_STRING, CMD_KILL_GROUP_TREE, killTreeLabel);
+
+    menu.push_back(UiMenuItem::Separator());
+
+    // ---- Section 2: Direct Process Controls (Suspend/Resume, EcoQoS, Priority) ----
+    const bool isEcoNow  = ecoPids_.contains(targetPid) || NtTelemetryCollector::GetProcessEcoModeSafe(targetPid);
+    const bool isSuspNow = suspendedPids_.contains(targetPid);
+
+    menu.push_back(UiMenuItem::Action(
+        isSuspNow ? CMD_RESUME_PROC : CMD_SUSPEND_PROC,
+        I18n::Tr(isSuspNow ? I18n::S::MenuResume : I18n::S::MenuSuspendShort),
+        isSuspNow ? MenuIcon::Play : MenuIcon::Pause,
+        L"", true, false, false, isSuspNow));
+
+    menu.push_back(UiMenuItem::Action(
+        isEcoNow ? CMD_ECO_DISABLE : CMD_ECO_ENABLE,
+        I18n::Tr(I18n::S::MenuEcoMode),
+        MenuIcon::EcoLeaf,
+        L"", true, isEcoNow, false, isEcoNow));
+
+    const DWORD curPrio = NtTelemetryCollector::GetProcessPriorityClassSafe(targetPid);
+    std::vector<UiMenuItem> prioItems = {
+        UiMenuItem::Action(CMD_PRIO_REALTIME, I18n::Tr(I18n::S::MenuPrioRealtime), MenuIcon::None, L"", true, curPrio == REALTIME_PRIORITY_CLASS),
+        UiMenuItem::Action(CMD_PRIO_HIGH,     I18n::Tr(I18n::S::MenuPrioHigh),     MenuIcon::None, L"", true, curPrio == HIGH_PRIORITY_CLASS),
+        UiMenuItem::Action(CMD_PRIO_ABOVE,    I18n::Tr(I18n::S::MenuPrioAbove),    MenuIcon::None, L"", true, curPrio == ABOVE_NORMAL_PRIORITY_CLASS),
+        UiMenuItem::Action(CMD_PRIO_NORMAL,   I18n::Tr(I18n::S::MenuPrioNormal),   MenuIcon::None, L"", true, curPrio == NORMAL_PRIORITY_CLASS),
+        UiMenuItem::Action(CMD_PRIO_BELOW,    I18n::Tr(I18n::S::MenuPrioBelow),    MenuIcon::None, L"", true, curPrio == BELOW_NORMAL_PRIORITY_CLASS),
+        UiMenuItem::Action(CMD_PRIO_IDLE,     I18n::Tr(I18n::S::MenuPrioIdle),     MenuIcon::None, L"", true, curPrio == IDLE_PRIORITY_CLASS)
+    };
+    menu.push_back(UiMenuItem::Submenu(I18n::Tr(I18n::S::MenuPriority), MenuIcon::Gauge, std::move(prioItems)));
+
+    menu.push_back(UiMenuItem::Separator());
+
+    // ---- Section 3: WinMonitor Monitoring (Pin to Overlay & Resource Recorder) ----
+    menu.push_back(UiMenuItem::Action(
+        CMD_TOGGLE_WATCH,
+        I18n::Tr(isWatched ? I18n::S::MenuUnpinOverlay : I18n::S::MenuPinOverlay),
+        MenuIcon::Pin,
+        L"", true, isWatched, false, isWatched));
+
+    const bool isRecTarget = recorder_.HasTarget(groupKey);
+    const bool recIdle = !recorder_.IsActive();
+    std::vector<UiMenuItem> recItems = {
+        UiMenuItem::Action(CMD_QUICK_RECORD_APP, I18n::Tr(I18n::S::RecMenuQuickRecord), MenuIcon::RecordDot, L"", recIdle),
+        UiMenuItem::Action(CMD_TOGGLE_RECORD_TARGET,
+                           I18n::Tr(isRecTarget ? I18n::S::RecMenuRemoveTarget : I18n::S::RecMenuAddTarget),
+                           MenuIcon::None, L"", recIdle, isRecTarget)
+    };
+    menu.push_back(UiMenuItem::Submenu(I18n::Tr(I18n::S::MenuRecordSub), MenuIcon::RecordDot, std::move(recItems)));
+
+    menu.push_back(UiMenuItem::Separator());
+
+    // ---- Section 4: Expand, Open File Location, Copy Submenu, Properties ----
+    if (!settings_.flatProcessView && totalProcCount > 1) {
+        const bool expanded = grouper_.IsGroupExpanded(groupKey);
+        menu.push_back(UiMenuItem::Action(
+            CMD_TOGGLE_EXPAND,
+            I18n::Tr(expanded ? I18n::S::MenuCollapseShort : I18n::S::MenuExpandShort),
+            expanded ? MenuIcon::Collapse : MenuIcon::Expand));
     }
 
-    UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenX, screenY, 0, hwnd_, nullptr);
-    DestroyMenu(hMenu);
+    const bool hasPath = IsSafeExistingFilePath(targetExePath);
+    menu.push_back(UiMenuItem::Action(CMD_OPEN_LOCATION, I18n::Tr(I18n::S::MenuOpenFileLoc), MenuIcon::Folder, L"", hasPath));
+
+    std::vector<UiMenuItem> copyItems = {
+        UiMenuItem::Action(CMD_COPY_NAME,    I18n::Tr(I18n::S::MenuCopyName)),
+        UiMenuItem::Action(CMD_COPY_PID,     I18n::Tr(I18n::S::MenuCopyPid),     MenuIcon::None, L"", targetPid > 0),
+        UiMenuItem::Action(CMD_COPY_PATH,    I18n::Tr(I18n::S::MenuCopyPath),    MenuIcon::None, L"", !targetExePath.empty()),
+        UiMenuItem::Action(CMD_COPY_CMDLINE, I18n::Tr(I18n::S::MenuCopyCmdLine), MenuIcon::None, L"", !targetCmdLine.empty()),
+        UiMenuItem::Separator(),
+        UiMenuItem::Action(CMD_COPY_INFO,    I18n::Tr(I18n::S::MenuCopyAllInfo))
+    };
+    menu.push_back(UiMenuItem::Submenu(I18n::Tr(I18n::S::MenuCopySub), MenuIcon::Copy, std::move(copyItems)));
+
+    menu.push_back(UiMenuItem::Action(CMD_FILE_PROPERTIES, I18n::Tr(I18n::S::MenuFileProp), MenuIcon::Info, L"", hasPath));
+
+    UINT cmd = UiContextMenu::Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, menu, screenX, screenY);
 
     auto applyToTargetOrGroupSafe = [&](auto fn, bool blockCritical, auto onPidSuccess) {
         int attempted = 0;
@@ -512,6 +556,14 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
     case CMD_OPEN_LOCATION: OpenFileLocationPath(targetExePath); break;
     case CMD_FILE_PROPERTIES: OpenFilePropertiesPath(targetExePath); break;
     case CMD_COPY_INFO:     CopySelectedRowInfo(); break;
+    case CMD_COPY_NAME:     CopyTextToClipboard(hwnd_, targetProcName.c_str()); break;
+    case CMD_COPY_PID: {
+        std::wstring pidStr = std::to_wstring(targetPid);
+        CopyTextToClipboard(hwnd_, pidStr.c_str());
+        break;
+    }
+    case CMD_COPY_PATH:     CopyTextToClipboard(hwnd_, targetExePath.c_str()); break;
+    case CMD_COPY_CMDLINE:  CopyTextToClipboard(hwnd_, targetCmdLine.c_str()); break;
     case CMD_RUN_NEW_TASK:  RunNewTaskDialog(); break;
     case CMD_RESTART_PROC:
         if (isExplorerTarget && !explorerPids.empty()) {
@@ -536,17 +588,16 @@ void MainWindow::ShowServiceContextMenu(int screenX, int screenY, int svcIdx) {
     const std::wstring svcName = services_[filteredServiceIndices_[svcIdx]].serviceName;
     const bool running = (services_[filteredServiceIndices_[svcIdx]].currentState == SERVICE_RUNNING);
 
-    HMENU hMenu = CreatePopupMenu();
-    if (!hMenu) return;
-    AppendMenuW(hMenu, MF_STRING | (running ? MF_GRAYED : 0), CMD_SVC_START, I18n::Tr(I18n::S::SvcMenuStart));
-    AppendMenuW(hMenu, MF_STRING | (!running ? MF_GRAYED : 0), CMD_SVC_STOP, I18n::Tr(I18n::S::SvcMenuStop));
-    AppendMenuW(hMenu, MF_STRING | (!running ? MF_GRAYED : 0), CMD_SVC_RESTART, I18n::Tr(I18n::S::SvcMenuRestart));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, CMD_SVC_COPY, I18n::Tr(I18n::S::SvcMenuCopy));
-    AppendMenuW(hMenu, MF_STRING, CMD_SVC_REFRESH, I18n::Tr(I18n::S::SvcMenuRefresh));
+    std::vector<UiMenuItem> menu = {
+        UiMenuItem::Action(CMD_SVC_START,   I18n::Tr(I18n::S::SvcMenuStart),   MenuIcon::Play,       L"", !running),
+        UiMenuItem::Action(CMD_SVC_STOP,    I18n::Tr(I18n::S::SvcMenuStop),    MenuIcon::KillCircle, L"", running, false, true),
+        UiMenuItem::Action(CMD_SVC_RESTART, I18n::Tr(I18n::S::SvcMenuRestart), MenuIcon::Restart,    L"", running),
+        UiMenuItem::Separator(),
+        UiMenuItem::Action(CMD_SVC_COPY,    I18n::Tr(I18n::S::SvcMenuCopy),    MenuIcon::Copy),
+        UiMenuItem::Action(CMD_SVC_REFRESH, I18n::Tr(I18n::S::SvcMenuRefresh), MenuIcon::Restart,    L"F5")
+    };
 
-    UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenX, screenY, 0, hwnd_, nullptr);
-    DestroyMenu(hMenu);
+    UINT cmd = UiContextMenu::Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, menu, screenX, screenY);
 
     if (cmd == CMD_SVC_START) {
         if (!NtTelemetryCollector::ControlWindowsService(svcName, true, false)) {
@@ -574,16 +625,19 @@ void MainWindow::ShowStartupContextMenu(int screenX, int screenY, int appIdx) {
     if (appIdx < 0 || static_cast<size_t>(appIdx) >= filteredStartupIndices_.size()) return;
     const StartupAppItem appCopy = startupApps_[filteredStartupIndices_[appIdx]];
 
-    HMENU hMenu = CreatePopupMenu();
-    if (!hMenu) return;
-    AppendMenuW(hMenu, MF_STRING, CMD_ST_TOGGLE, I18n::Tr(appCopy.isEnabled ? I18n::S::StMenuDisable : I18n::S::StMenuEnable));
-    AppendMenuW(hMenu, MF_STRING | (appCopy.exePath.empty() ? MF_GRAYED : 0), CMD_ST_OPEN_LOC, I18n::Tr(I18n::S::BtnOpenLoc));
-    AppendMenuW(hMenu, MF_STRING, CMD_ST_COPY, I18n::Tr(I18n::S::StMenuCopy));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, CMD_ST_REFRESH, I18n::Tr(I18n::S::StMenuRefresh));
+    std::vector<UiMenuItem> menu = {
+        UiMenuItem::Action(CMD_ST_TOGGLE,
+                           I18n::Tr(appCopy.isEnabled ? I18n::S::StMenuDisable : I18n::S::StMenuEnable),
+                           appCopy.isEnabled ? MenuIcon::Ban : MenuIcon::Play,
+                           L"", true, false, appCopy.isEnabled),
+        UiMenuItem::Separator(),
+        UiMenuItem::Action(CMD_ST_OPEN_LOC, I18n::Tr(I18n::S::MenuOpenFileLoc), MenuIcon::Folder, L"", !appCopy.exePath.empty()),
+        UiMenuItem::Action(CMD_ST_COPY,     I18n::Tr(I18n::S::StMenuCopy),      MenuIcon::Copy),
+        UiMenuItem::Separator(),
+        UiMenuItem::Action(CMD_ST_REFRESH,  I18n::Tr(I18n::S::StMenuRefresh),   MenuIcon::Restart, L"F5")
+    };
 
-    UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenX, screenY, 0, hwnd_, nullptr);
-    DestroyMenu(hMenu);
+    UINT cmd = UiContextMenu::Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, menu, screenX, screenY);
 
     if (cmd == CMD_ST_TOGGLE) {
         if (NtTelemetryCollector::SetStartupAppEnabled(appCopy, !appCopy.isEnabled)) {
@@ -645,52 +699,43 @@ void MainWindow::OpenSelectedStartupLocation() {
 void MainWindow::ShowTrayContextMenu() {
     POINT pt{};
     GetCursorPos(&pt);
-    HMENU hMenu = CreatePopupMenu();
-    if (!hMenu) return;
 
-    AppendMenuW(hMenu, MF_STRING, CMD_TRAY_SHOW_MAIN, I18n::Tr(I18n::S::TrayShowMain));
+    std::vector<UiMenuItem> styleItems = {
+        UiMenuItem::Action(CMD_TRAY_STYLE_DARK_GLASS,   I18n::Tr(I18n::S::StyleDarkGlass),   MenuIcon::None, L"", true, settings_.overlayStyle == OverlayStyle::DarkTranslucent),
+        UiMenuItem::Action(CMD_TRAY_STYLE_ULTRA_CLEAR,  I18n::Tr(I18n::S::StyleUltraClear),  MenuIcon::None, L"", true, settings_.overlayStyle == OverlayStyle::UltraClearDark),
+        UiMenuItem::Action(CMD_TRAY_STYLE_FOLLOW_THEME, I18n::Tr(I18n::S::StyleFollowTheme), MenuIcon::None, L"", true, settings_.overlayStyle == OverlayStyle::FollowTheme),
+        UiMenuItem::Action(CMD_TRAY_STYLE_LIGHT_GLASS,  I18n::Tr(I18n::S::StyleLightGlass),  MenuIcon::None, L"", true, settings_.overlayStyle == OverlayStyle::LightTranslucent)
+    };
+    std::vector<UiMenuItem> layoutItems = {
+        UiMenuItem::Action(CMD_TRAY_LAYOUT_STANDARD,    I18n::Tr(I18n::S::LayoutStandard),   MenuIcon::None, L"", true, settings_.overlayLayout == OverlayLayout::StandardCard),
+        UiMenuItem::Action(CMD_TRAY_LAYOUT_COMPACT_BAR, I18n::Tr(I18n::S::LayoutCompactBar), MenuIcon::None, L"", true, settings_.overlayLayout == OverlayLayout::CompactBar),
+        UiMenuItem::Action(CMD_TRAY_LAYOUT_MINI_CARD,   I18n::Tr(I18n::S::LayoutMiniCard),   MenuIcon::None, L"", true, settings_.overlayLayout == OverlayLayout::MiniCard)
+    };
+
+    std::vector<UiMenuItem> menu;
+    menu.push_back(UiMenuItem::Action(CMD_TRAY_SHOW_MAIN, I18n::Tr(I18n::S::TrayShowMain), MenuIcon::OverlayPip));
     if (recorder_.IsActive()) {
         std::wstring elStr = ResourceRecorder::FormatElapsedShort(recorder_.GetActiveElapsedSec(GetTickCount64()));
         wchar_t stopBuf[128]{};
         std::swprintf(stopBuf, 128, I18n::Tr(I18n::S::RecTrayStopFmt), elStr.c_str());
-        AppendMenuW(hMenu, MF_STRING, CMD_TRAY_STOP_RECORD, stopBuf);
+        menu.push_back(UiMenuItem::Action(CMD_TRAY_STOP_RECORD, stopBuf, MenuIcon::StopSquare, L"", true, false, false, true));
     }
-    AppendMenuW(hMenu, MF_STRING, CMD_TRAY_TOGGLE_OVERLAY,
-                I18n::Tr(overlay_.IsVisible() ? I18n::S::TrayHideOv : I18n::S::TrayShowOv));
-
-    HMENU hStyle = CreatePopupMenu();
-    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::DarkTranslucent ? MF_CHECKED : 0),
-                CMD_TRAY_STYLE_DARK_GLASS, I18n::Tr(I18n::S::StyleDarkGlass));
-    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::UltraClearDark ? MF_CHECKED : 0),
-                CMD_TRAY_STYLE_ULTRA_CLEAR, I18n::Tr(I18n::S::StyleUltraClear));
-    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::FollowTheme ? MF_CHECKED : 0),
-                CMD_TRAY_STYLE_FOLLOW_THEME, I18n::Tr(I18n::S::StyleFollowTheme));
-    AppendMenuW(hStyle, MF_STRING | (settings_.overlayStyle == OverlayStyle::LightTranslucent ? MF_CHECKED : 0),
-                CMD_TRAY_STYLE_LIGHT_GLASS, I18n::Tr(I18n::S::StyleLightGlass));
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hStyle), I18n::Tr(I18n::S::OvMenuStyle));
-
-    HMENU hLayout = CreatePopupMenu();
-    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::StandardCard ? MF_CHECKED : 0),
-                CMD_TRAY_LAYOUT_STANDARD, I18n::Tr(I18n::S::LayoutStandard));
-    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::CompactBar ? MF_CHECKED : 0),
-                CMD_TRAY_LAYOUT_COMPACT_BAR, I18n::Tr(I18n::S::LayoutCompactBar));
-    AppendMenuW(hLayout, MF_STRING | (settings_.overlayLayout == OverlayLayout::MiniCard ? MF_CHECKED : 0),
-                CMD_TRAY_LAYOUT_MINI_CARD, I18n::Tr(I18n::S::LayoutMiniCard));
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hLayout), I18n::Tr(I18n::S::OvMenuLayout));
-
+    menu.push_back(UiMenuItem::Action(CMD_TRAY_TOGGLE_OVERLAY,
+                                      I18n::Tr(overlay_.IsVisible() ? I18n::S::TrayToggleOvHide : I18n::S::TrayToggleOvShow),
+                                      MenuIcon::OverlayPip, L"Ctrl+Alt+O"));
+    menu.push_back(UiMenuItem::Separator());
+    menu.push_back(UiMenuItem::Submenu(I18n::Tr(I18n::S::OvMenuStyle),  MenuIcon::Style,  std::move(styleItems)));
+    menu.push_back(UiMenuItem::Submenu(I18n::Tr(I18n::S::OvMenuLayout), MenuIcon::Layout, std::move(layoutItems)));
     if (overlay_.IsClickThrough()) {
-        AppendMenuW(hMenu, MF_STRING, CMD_TRAY_UNLOCK_OVERLAY, I18n::Tr(I18n::S::TrayUnlockOv));
+        menu.push_back(UiMenuItem::Action(CMD_TRAY_UNLOCK_OVERLAY, I18n::Tr(I18n::S::TrayUnlockOvShort), MenuIcon::Unlock, L"Ctrl+Alt+U", true, false, false, true));
     } else if (overlay_.IsVisible()) {
-        AppendMenuW(hMenu, MF_STRING, CMD_TRAY_LOCK_OVERLAY, I18n::Tr(I18n::S::TrayLockOv));
+        menu.push_back(UiMenuItem::Action(CMD_TRAY_LOCK_OVERLAY, I18n::Tr(I18n::S::TrayLockOvShort), MenuIcon::Lock, L"Ctrl+Alt+U"));
     }
-    AppendMenuW(hMenu, MF_STRING, CMD_TRAY_SETTINGS, I18n::Tr(I18n::S::TraySettings));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, CMD_TRAY_EXIT, I18n::Tr(I18n::S::TrayExit));
+    menu.push_back(UiMenuItem::Action(CMD_TRAY_SETTINGS, I18n::Tr(I18n::S::TraySettings), MenuIcon::Settings));
+    menu.push_back(UiMenuItem::Separator());
+    menu.push_back(UiMenuItem::Action(CMD_TRAY_EXIT, I18n::Tr(I18n::S::TrayExit), MenuIcon::Power, L"", true, false, true));
 
-    SetForegroundWindow(hwnd_);
-    UINT cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
-    PostMessageW(hwnd_, WM_NULL, 0, 0);
-    DestroyMenu(hMenu);
+    UINT cmd = UiContextMenu::Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, menu, pt.x, pt.y);
 
     switch (cmd) {
     case CMD_TRAY_SHOW_MAIN:          RestoreFromTray(); break;

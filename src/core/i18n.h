@@ -509,6 +509,29 @@ enum class S : uint16_t {
     OvMenuRecordStop,
     SearchCompact,
 
+    // Redesigned Context Menu Strings (Issue #11)
+    MenuEndGroupFmt,
+    MenuEndProcess,
+    MenuSuspendShort,
+    MenuEcoMode,
+    MenuPriority,
+    MenuPinOverlay,
+    MenuUnpinOverlay,
+    MenuRecordSub,
+    MenuExpandShort,
+    MenuCollapseShort,
+    MenuOpenFileLoc,
+    MenuCopySub,
+    MenuCopyName,
+    MenuCopyPid,
+    MenuCopyPath,
+    MenuCopyCmdLine,
+    MenuCopyAllInfo,
+    TrayToggleOvHide,
+    TrayToggleOvShow,
+    TrayUnlockOvShort,
+    TrayLockOvShort,
+
     Count
 };
 
