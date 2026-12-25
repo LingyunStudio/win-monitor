@@ -550,6 +550,9 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     }
     brush_->SetColor(theme_.bgSurface);
     rt_->FillRoundedRectangle(D2D1::RoundedRect(rcCtrl, 10.0f, 10.0f), brush_.Get());
+    brush_->SetColor(theme_.borderSubtle);
+    rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+        D2D1::RectF(rcCtrl.left + 0.5f, rcCtrl.top + 0.5f, rcCtrl.right - 0.5f, rcCtrl.bottom - 0.5f), 10.0f, 10.0f), brush_.Get(), 1.0f);
 
     // Timed recording progress accent bar along bottom of Control Bar
     if (isActive && recorder_.GetPlannedDurationSec() > 0) {
@@ -573,28 +576,43 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     {
         const wchar_t* btnLbl = I18n::Tr(isActive ? I18n::S::RecStopBtn : I18n::S::RecStartBtn);
         float tw = fmtNav_ ? MeasureTextWidthDip(btnLbl, fmtNav_.Get(), 140.0f) : 64.0f;
-        float bw = std::max(88.0f, tw + 32.0f);
+        float bw = std::max(88.0f, tw + 34.0f);
         D2D1_RECT_F rcBtn = D2D1::RectF(lx, bY0, lx + bw, bY1);
         int hitIdx = addHit(REC_START_STOP, 0, rcBtn);
         bool hov = (hitIdx == recHoveredHitIdx_);
 
-        D2D1_COLOR_F bg = isActive ? theme_.red : theme_.accent;
-        if (hov) bg.a = 0.88f;
-        D2D1_COLOR_F fg = isActive ? ColorHex(0xFFFFFF) : RecAccentContrast(theme_.accent);
-        brush_->SetColor(bg);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtn, 6.0f, 6.0f), brush_.Get());
-
         if (isActive) {
-            UiDraw::DrawIconStopSquare(rt_, brush_.Get(), rcBtn.left + 14.0f, bMidY, 4.2f, fg);
+            D2D1_COLOR_F bg = theme_.red;
+            if (hov) bg.a = 0.88f;
+            brush_->SetColor(bg);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtn, 6.5f, 6.5f), brush_.Get());
+            UiDraw::DrawIconStopSquare(rt_, brush_.Get(), rcBtn.left + 14.5f, bMidY, 4.2f, ColorHex(0xFFFFFF));
+            if (fmtNav_) {
+                fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(ColorHex(0xFFFFFF));
+                rt_->DrawTextW(btnLbl, static_cast<UINT32>(std::wcslen(btnLbl)), fmtNav_.Get(),
+                               D2D1::RectF(rcBtn.left + 26.0f, bY0, rcBtn.right - 6.0f, bY1), brush_.Get());
+            }
         } else {
-            UiDraw::DrawIconRecordDot(rt_, brush_.Get(), rcBtn.left + 14.0f, bMidY, 4.0f, theme_.red);
-        }
-        if (fmtNav_) {
-            fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(fg);
-            rt_->DrawTextW(btnLbl, static_cast<UINT32>(std::wcslen(btnLbl)), fmtNav_.Get(),
-                           D2D1::RectF(rcBtn.left + 25.0f, bY0, rcBtn.right - 6.0f, bY1), brush_.Get());
+            D2D1_COLOR_F bg = theme_.redSoft;
+            if (hov) bg.a = theme_.isDark ? 0.24f : 0.16f;
+            D2D1_COLOR_F brd = theme_.red;
+            brd.a = theme_.isDark ? (hov ? 0.56f : 0.38f) : (hov ? 0.45f : 0.28f);
+            D2D1_COLOR_F fg = theme_.isDark ? theme_.textPrimary : theme_.red;
+            brush_->SetColor(bg);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtn, 6.5f, 6.5f), brush_.Get());
+            brush_->SetColor(brd);
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(rcBtn.left + 0.5f, rcBtn.top + 0.5f, rcBtn.right - 0.5f, rcBtn.bottom - 0.5f), 6.5f, 6.5f), brush_.Get(), 1.0f);
+            UiDraw::DrawIconRecordDot(rt_, brush_.Get(), rcBtn.left + 14.5f, bMidY, 3.8f, theme_.red);
+            if (fmtNav_) {
+                fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(fg);
+                rt_->DrawTextW(btnLbl, static_cast<UINT32>(std::wcslen(btnLbl)), fmtNav_.Get(),
+                               D2D1::RectF(rcBtn.left + 26.0f, bY0, rcBtn.right - 6.0f, bY1), brush_.Get());
+            }
         }
         lx = rcBtn.right + 7.0f;
     }
@@ -638,7 +656,10 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         pageRight = rc.left - 6;
         const bool hot = addHit(id, 0, rc) == recHoveredHitIdx_;
         brush_->SetColor(hot ? theme_.bgRowHover : theme_.bgSurface);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 7, 7), brush_.Get());
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 8, 8), brush_.Get());
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rc.left + 0.5f, rc.top + 0.5f, rc.right - 0.5f, rc.bottom - 0.5f), 8, 8), brush_.Get(), 1.0f);
         fmtChildName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         fmtChildName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         brush_->SetColor(hot ? theme_.textPrimary : theme_.textSecondary);
@@ -767,6 +788,15 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
             sx += tabWs[i];
         }
         rightLimit = rcSeg.left - 10.0f;
+    } else if (showPicker && !recorder_.GetDraftTargets().empty()) {
+        const wchar_t* clrLbl = I18n::Tr(I18n::S::RecBtnClearTargets);
+        float cw = std::max(58.0f, (fmtBadge_ ? MeasureTextWidthDip(clrLbl, fmtBadge_.Get(), 96.0f) : 48.0f) + 16.0f);
+        D2D1_RECT_F rcClr = D2D1::RectF(rightLimit - cw, curY, rightLimit, curY + stripH);
+        drawPill(REC_CLEAR_TARGETS, 0, rcClr, clrLbl, false, true, false, false, false);
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rcClr.left + 0.5f, rcClr.top + 0.5f, rcClr.right - 0.5f, rcClr.bottom - 0.5f), 6.5f, 6.5f), brush_.Get(), 1.0f);
+        rightLimit = rcClr.left - 8.0f;
     }
 
     // Left side: Pick Apps / Import Pinned pills + Target Chips
@@ -792,13 +822,16 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     // Render target chips (legend chips when viewing charts; removable chips when picking/idle)
     const auto& chipTargets = (!showPicker && sess) ? sess->targets : recorder_.GetDraftTargets();
     const bool removableChips = showPicker;
+    size_t renderedChips = 0;
     for (size_t a = 0; a < chipTargets.size(); ++a) {
         const auto& t = chipTargets[a];
         float maxNameW = 128.0f;
         float tw = fmtBadge_ ? MeasureTextWidthDip(t.displayName, fmtBadge_.Get(), maxNameW) : 60.0f;
         tw = std::min(tw, maxNameW);
         float chipW = 24.0f + tw + (removableChips ? 22.0f : 10.0f);
-        if (chipX + chipW > rightLimit) break;
+        const bool hasMoreAfter = (a + 1 < chipTargets.size());
+        const float reserveOverflow = hasMoreAfter ? 38.0f : 0.0f;
+        if (chipX + chipW + reserveOverflow > rightLimit) break;
 
         D2D1_RECT_F rcChip = D2D1::RectF(chipX, curY, chipX + chipW, curY + stripH);
         const bool vis = removableChips ? true : t.visibleInChart;
@@ -809,6 +842,9 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         if (!vis) chipBg.a *= 0.55f;
         brush_->SetColor(chipBg);
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rcChip, 14.0f, 14.0f), brush_.Get());
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rcChip.left + 0.5f, rcChip.top + 0.5f, rcChip.right - 0.5f, rcChip.bottom - 0.5f), 14.0f, 14.0f), brush_.Get(), 1.0f);
 
         D2D1_COLOR_F dotCol = ResourceRecorder::SeriesColorD2D(a, theme_.isDark, vis ? 1.0f : 0.35f);
         brush_->SetColor(dotCol);
@@ -833,6 +869,22 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                                   (xHit == recHoveredHitIdx_) ? theme_.red : theme_.textMuted);
         }
         chipX = rcChip.right + 6.0f;
+        ++renderedChips;
+    }
+    if (renderedChips < chipTargets.size() && chipX + 32.0f <= rightLimit && fmtBadge_) {
+        wchar_t moreBuf[16]{};
+        std::swprintf(moreBuf, 16, L"+%zu", chipTargets.size() - renderedChips);
+        float mw = std::max(30.0f, MeasureTextWidthDip(moreBuf, fmtBadge_.Get(), 48.0f) + 14.0f);
+        D2D1_RECT_F rcMore = D2D1::RectF(chipX, curY, std::min(rightLimit, chipX + mw), curY + stripH);
+        brush_->SetColor(theme_.bgSurface);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcMore, 14.0f, 14.0f), brush_.Get());
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rcMore.left + 0.5f, rcMore.top + 0.5f, rcMore.right - 0.5f, rcMore.bottom - 0.5f), 14.0f, 14.0f), brush_.Get(), 1.0f);
+        fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        brush_->SetColor(theme_.textSecondary);
+        rt_->DrawTextW(moreBuf, static_cast<UINT32>(std::wcslen(moreBuf)), fmtBadge_.Get(), rcMore, brush_.Get());
     }
 
     curY += stripH + 8.0f;
@@ -911,23 +963,38 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         D2D1_RECT_F rcContainer = D2D1::RectF(contentL, curY, W - padR, viewBottom);
         DrawTableCardShell(rcContainer, hdrH, true);
 
-        if (fmtColHeader_) {
-            const wchar_t* pkTitle = I18n::Tr(I18n::S::RecPickerTitle);
-            fmtColHeader_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            fmtColHeader_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(theme_.textPrimary);
-            rt_->DrawTextW(pkTitle, static_cast<UINT32>(std::wcslen(pkTitle)), fmtColHeader_.Get(),
-                           D2D1::RectF(rcContainer.left + 14.0f, rcContainer.top, rcContainer.right - 160.0f, rcContainer.top + hdrH), brush_.Get());
-        }
-
-        if (!recorder_.GetDraftTargets().empty()) {
-            const wchar_t* clrLbl = I18n::Tr(I18n::S::RecBtnClearTargets);
-            float cw = std::max(56.0f, (fmtBadge_ ? MeasureTextWidthDip(clrLbl, fmtBadge_.Get(), 90.0f) : 48.0f) + 14.0f);
-            D2D1_RECT_F rcClr = D2D1::RectF(rcContainer.right - cw - 10.0f, rcContainer.top + 6.0f, rcContainer.right - 10.0f, rcContainer.top + hdrH - 6.0f);
-            drawPill(REC_CLEAR_TARGETS, 0, rcClr, clrLbl, false);
-        }
-
         recPickerBodyRect_ = D2D1::RectF(rcContainer.left, rcContainer.top + hdrH, rcContainer.right - 10.0f, rcContainer.bottom - footH);
+
+        // Aligned numeric column headers inside picker bar
+        {
+            const float hdrIoR  = recPickerBodyRect_.right - 16.0f;
+            const float hdrMemR = hdrIoR - 92.0f;
+            const float hdrCpuR = hdrMemR - 108.0f;
+            const float hdrCpuL = hdrCpuR - 72.0f;
+            const wchar_t* pkTitle = I18n::Tr(I18n::S::RecPickerTitle);
+            if (fmtColHeader_) {
+                fmtColHeader_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fmtColHeader_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                brush_->SetColor(theme_.textPrimary);
+                const bool showNumHdrs = (hdrCpuL - 12.0f >= rcContainer.left + 160.0f);
+                const float maxTitleR = showNumHdrs ? (hdrCpuL - 10.0f) : (rcContainer.right - 14.0f);
+                rt_->DrawTextW(pkTitle, static_cast<UINT32>(std::wcslen(pkTitle)), fmtColHeader_.Get(),
+                               D2D1::RectF(rcContainer.left + 14.0f, rcContainer.top, std::max(rcContainer.left + 120.0f, maxTitleR), rcContainer.top + hdrH), brush_.Get());
+
+                if (showNumHdrs) {
+                    fmtColHeader_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    brush_->SetColor(theme_.textMuted);
+                    rt_->DrawTextW(L"CPU", 3, fmtColHeader_.Get(),
+                                   D2D1::RectF(hdrCpuL, rcContainer.top, hdrCpuR, rcContainer.top + hdrH), brush_.Get());
+                    const wchar_t* memH = I18n::Tr(I18n::S::ColPrivWs);
+                    rt_->DrawTextW(memH, static_cast<UINT32>(std::wcslen(memH)), fmtColHeader_.Get(),
+                                   D2D1::RectF(hdrMemR - 98.0f, rcContainer.top, hdrMemR, rcContainer.top + hdrH), brush_.Get());
+                    const wchar_t* ioH = I18n::Tr(I18n::S::ColDiskIo);
+                    rt_->DrawTextW(ioH, static_cast<UINT32>(std::wcslen(ioH)), fmtColHeader_.Get(),
+                                   D2D1::RectF(hdrIoR - 86.0f, rcContainer.top, hdrIoR, rcContainer.top + hdrH), brush_.Get());
+                }
+            }
+        }
 
         // Build sorted candidate list (filtered by top search box if non-empty!)
         std::vector<FlatTableRow> candRows;
@@ -985,6 +1052,9 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
             } else {
                 brush_->SetColor(theme_.bgInput);
                 rt_->FillRoundedRectangle(D2D1::RoundedRect(rcChk, 4.0f, 4.0f), brush_.Get());
+                brush_->SetColor(theme_.borderStrong);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+                    D2D1::RectF(rcChk.left + 0.5f, rcChk.top + 0.5f, rcChk.right - 0.5f, rcChk.bottom - 0.5f), 4.0f, 4.0f), brush_.Get(), 1.0f);
             }
 
             // Icon
@@ -1091,6 +1161,9 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         }
         brush_->SetColor(theme_.bgSurface);
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rcCard, 9.0f, 9.0f), brush_.Get());
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 0.5f, rcCard.right - 0.5f, rcCard.bottom - 0.5f), 9.0f, 9.0f), brush_.Get(), 1.0f);
 
         float rawPeak = 0.0f;
         size_t peakAppIdx = 0;
@@ -1486,10 +1559,10 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     DrawTableCardShell(rcStats, statsHdrH, false);
 
     const float c0  = rcStats.left + 12.0f;
-    const float c5R = rcStats.right - 14.0f;
+    const float c5R = rcStats.right - 16.0f;
     const float stW = std::max(360.0f, c5R - c0);
 
-    float wPth   = (settings_.recColPthW   > 0) ? static_cast<float>(settings_.recColPthW)   : std::clamp(stW * 0.14f, 110.0f, 160.0f);
+    float wPth   = (settings_.recColPthW   > 0) ? static_cast<float>(settings_.recColPthW)   : std::clamp(stW * 0.15f, 118.0f, 165.0f);
     float wDisk  = (settings_.recColDiskW  > 0) ? static_cast<float>(settings_.recColDiskW)  : std::clamp(stW * 0.16f, 146.0f, 180.0f);
     float wDelta = (settings_.recColDeltaW > 0) ? static_cast<float>(settings_.recColDeltaW) : std::clamp(stW * 0.11f, 84.0f,  120.0f);
     float wMem   = (settings_.recColMemW   > 0) ? static_cast<float>(settings_.recColMemW)   : std::clamp(stW * 0.18f, 130.0f, 200.0f);
@@ -1660,54 +1733,87 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                 else if (recFourthMetric_ == RecorderFourthMetric::Processes) vStr = std::to_wstring(sp.processCount);
                 else vStr = FormatMemMb(sp.memCommitMb);
             }
-            lines.push_back({ ResourceRecorder::SeriesColorD2D(a, true), sess->targets[a].displayName, vStr });
+            lines.push_back({ ResourceRecorder::SeriesColorD2D(a, theme_.isDark), sess->targets[a].displayName, vStr });
         }
         if (settings_.recordShowSysBaseline && recHoverChartKind_ == 0) {
             wchar_t b[24]; std::swprintf(b, 24, L"%.1f%%", static_cast<double>(tk.sysCpuPercent));
-            lines.push_back({ ColorHex(0x94A3B8), I18n::Tr(I18n::S::RecSysTotalLabel), b });
+            lines.push_back({ theme_.textMuted, I18n::Tr(I18n::S::RecSysTotalLabel), b });
         }
 
         if (!lines.empty()) {
             std::wstring hdr = ResourceRecorder::FormatWallClock(tk.wallClockSecOfDay) +
                                L"  (+" + ResourceRecorder::FormatElapsedShort(tk.elapsedSec) + L")";
-            const float tipW = 216.0f;
-            const float tipH = 26.0f + static_cast<float>(lines.size()) * 19.0f + 6.0f;
+            float maxNameW = 92.0f;
+            float maxValW  = 44.0f;
+            for (const auto& ln : lines) {
+                maxNameW = std::max(maxNameW, MeasureTextWidthDip(ln.name, fmtBadge_.Get(), 148.0f));
+                maxValW  = std::max(maxValW,  MeasureTextWidthDip(ln.val,  fmtBadge_.Get(), 72.0f));
+            }
+            // Clamp tooltip strictly within the hovered chart card so it never covers adjacent card titles!
+            D2D1_RECT_F cardRc = D2D1::RectF(contentL + 6.0f, curY + 4.0f, W - padR - 6.0f, chartsBottom - 4.0f);
+            for (const auto& cp : recChartPlots_) {
+                if (cp.chartKind == recHoverChartKind_) {
+                    cardRc = cp.cardRect;
+                    break;
+                }
+            }
+            const bool compactTip = (cardRc.bottom - cardRc.top) < 134.0f;
+            const float tipHdrH = compactTip ? 21.0f : 26.0f;
+            const float tipRowH = compactTip ? 17.5f : 20.0f;
+            const float tipPadB = compactTip ? 4.0f : 6.0f;
+            const float tipW = std::clamp(38.0f + maxNameW + maxValW, 188.0f, 242.0f);
+            const float tipH = tipHdrH + static_cast<float>(lines.size()) * tipRowH + tipPadB;
+
+            D2D1_RECT_F boundRc = D2D1::RectF(
+                cardRc.left + 8.0f,
+                compactTip ? (cardRc.top + 4.0f) : (cardRc.top + 30.0f),
+                cardRc.right - 8.0f,
+                cardRc.bottom - 4.0f);
+            if (boundRc.bottom - boundRc.top < tipH) {
+                boundRc.top = std::max(curY + 2.0f, cardRc.top + 2.0f);
+            }
+
             float tx = recHoverMouseDip_.x + 14.0f;
-            float ty = recHoverMouseDip_.y + 12.0f;
-            if (tx + tipW > W - 10.0f) tx = recHoverMouseDip_.x - tipW - 14.0f;
-            if (ty + tipH > viewBottom - 6.0f) ty = recHoverMouseDip_.y - tipH - 12.0f;
-            tx = std::clamp(tx, 10.0f, std::max(10.0f, W - tipW - 10.0f));
-            ty = std::clamp(ty, viewTop + 4.0f, std::max(viewTop + 4.0f, viewBottom - tipH - 6.0f));
+            if (tx + tipW > boundRc.right) {
+                float leftCandidate = recHoverMouseDip_.x - tipW - 14.0f;
+                tx = (leftCandidate >= boundRc.left) ? leftCandidate : (boundRc.right - tipW);
+            }
+            float ty = recHoverMouseDip_.y - tipH * 0.5f;
+            tx = std::clamp(tx, std::max(contentL + 6.0f, boundRc.left), std::max(contentL + 6.0f, boundRc.right - tipW));
+            ty = std::clamp(ty, boundRc.top, std::max(boundRc.top, boundRc.bottom - tipH));
 
             D2D1_RECT_F rcTip = D2D1::RectF(tx, ty, tx + tipW, ty + tipH);
-            brush_->SetColor(ColorHex(0x000000, 0.28f));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcTip.left, rcTip.top + 2.0f, rcTip.right, rcTip.bottom + 3.0f), 8.0f, 8.0f), brush_.Get());
-            brush_->SetColor(theme_.isDark ? ColorHex(0x161920, 0.96f) : ColorHex(0x1F2329, 0.95f));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcTip, 8.0f, 8.0f), brush_.Get());
+            brush_->SetColor(ColorHex(0x000000, theme_.isDark ? 0.34f : 0.12f));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcTip.left - 1.0f, rcTip.top + 2.0f, rcTip.right + 1.0f, rcTip.bottom + 3.5f), 9.0f, 9.0f), brush_.Get());
+            brush_->SetColor(theme_.isDark ? ColorHex(0x1B2230, 0.97f) : ColorHex(0xFFFFFF, 0.97f));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcTip, 8.5f, 8.5f), brush_.Get());
+            brush_->SetColor(theme_.borderStrong);
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(rcTip.left + 0.5f, rcTip.top + 0.5f, rcTip.right - 0.5f, rcTip.bottom - 0.5f), 8.5f, 8.5f), brush_.Get(), 1.0f);
 
             fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(ColorHex(0xCBD5E1));
+            brush_->SetColor(theme_.textMuted);
             rt_->DrawTextW(hdr.c_str(), static_cast<UINT32>(hdr.size()), fmtBadge_.Get(),
-                           D2D1::RectF(tx + 10.0f, ty + 4.0f, tx + tipW - 10.0f, ty + 22.0f), brush_.Get());
-            brush_->SetColor(ColorHex(0xFFFFFF, 0.10f));
-            rt_->DrawLine(D2D1::Point2F(tx + 9.0f, ty + 24.0f), D2D1::Point2F(tx + tipW - 9.0f, ty + 24.0f), brush_.Get(), 1.0f);
+                           D2D1::RectF(tx + 10.0f, ty + 2.0f, tx + tipW - 10.0f, ty + tipHdrH - 2.0f), brush_.Get());
+            brush_->SetColor(theme_.borderSubtle);
+            rt_->DrawLine(D2D1::Point2F(tx + 10.0f, ty + tipHdrH - 0.5f), D2D1::Point2F(tx + tipW - 10.0f, ty + tipHdrH - 0.5f), brush_.Get(), 1.0f);
 
-            float ly = ty + 27.0f;
+            float ly = ty + tipHdrH + 1.5f;
             for (const auto& ln : lines) {
                 brush_->SetColor(ln.col);
-                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + 14.0f, ly + 9.5f), 3.4f, 3.4f), brush_.Get());
+                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + 14.0f, ly + tipRowH * 0.5f), 3.3f, 3.3f), brush_.Get());
 
                 fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-                brush_->SetColor(ColorHex(0xE2E8F0));
+                brush_->SetColor(theme_.textSecondary);
                 rt_->DrawTextW(ln.name.c_str(), static_cast<UINT32>(ln.name.size()), fmtBadge_.Get(),
-                               D2D1::RectF(tx + 22.0f, ly, tx + tipW - 76.0f, ly + 19.0f), brush_.Get());
+                               D2D1::RectF(tx + 22.0f, ly, tx + tipW - maxValW - 16.0f, ly + tipRowH), brush_.Get());
 
                 fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-                brush_->SetColor(ColorHex(0xFFFFFF));
+                brush_->SetColor(theme_.textPrimary);
                 rt_->DrawTextW(ln.val.c_str(), static_cast<UINT32>(ln.val.size()), fmtBadge_.Get(),
-                               D2D1::RectF(tx + tipW - 78.0f, ly, tx + tipW - 10.0f, ly + 19.0f), brush_.Get());
-                ly += 19.0f;
+                               D2D1::RectF(tx + tipW - maxValW - 14.0f, ly, tx + tipW - 10.0f, ly + tipRowH), brush_.Get());
+                ly += tipRowH;
             }
         }
     }

@@ -60,7 +60,12 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
         } else {
             brush_->SetColor(pressed ? theme_.bgRowSelected : (hov ? theme_.bgRowHover : theme_.bgSurface));
         }
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcSettingsReset_, 7.0f, 7.0f), brush_.Get());
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcSettingsReset_, 8.0f, 8.0f), brush_.Get());
+        D2D1_COLOR_F rBrd = resetPending ? theme_.red : theme_.borderSubtle;
+        if (resetPending) rBrd.a = 0.36f;
+        brush_->SetColor(rBrd);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rcSettingsReset_.left + 0.5f, rcSettingsReset_.top + 0.5f, rcSettingsReset_.right - 0.5f, rcSettingsReset_.bottom - 0.5f), 8.0f, 8.0f), brush_.Get(), 1.0f);
         if (fmtNav_) {
             fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -146,6 +151,9 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
         }
         brush_->SetColor(theme_.bgSurface);
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 10.0f, 10.0f), brush_.Get());
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rc.left + 0.5f, rc.top + 0.5f, rc.right - 0.5f, rc.bottom - 0.5f), 10.0f, 10.0f), brush_.Get(), 1.0f);
     };
 
     // Self-measuring card helper: pass exact row heights list so card height never drifts!
@@ -375,6 +383,10 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
             // Outer tile shell
             brush_->SetColor(active ? theme_.accentSoft : (hov ? theme_.bgRowHover : theme_.bgElevated));
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcTile, 8.0f, 8.0f), brush_.Get());
+            brush_->SetColor(active ? theme_.accent : theme_.borderSubtle);
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(rcTile.left + 0.5f, rcTile.top + 0.5f, rcTile.right - 0.5f, rcTile.bottom - 0.5f), 8.0f, 8.0f),
+                brush_.Get(), active ? 1.5f : 1.0f);
 
             // Miniature window preview inside upper portion of tile
             D2D1_RECT_F rcMini = D2D1::RectF(tx0 + 8.0f, ty0 + 8.0f, rcTile.right - 8.0f, ty0 + 66.0f);
@@ -479,11 +491,27 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
                     brush_->SetColor(active ? color : theme_.borderStrong);
                     rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), swatchR + 3.0f, swatchR + 3.0f), brush_.Get(), active ? 1.6f : 1.1f);
                 }
-                brush_->SetColor(color);
-                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), swatchR, swatchR), brush_.Get());
-                if (active) {
-                    UiDraw::DrawIconCheck(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 4.2f,
-                                          AccentContrastFg(color));
+                if (s == 0) {
+                    // Auto (theme-default) swatch: crisp split neutral + default accent so it never looks like a duplicate of Sapphire
+                    brush_->SetColor(color);
+                    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), swatchR, swatchR), brush_.Get());
+                    rt_->PushAxisAlignedClip(D2D1::RectF(cx - swatchR - 1.0f, midY - swatchR - 1.0f, cx, midY + swatchR + 1.0f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    brush_->SetColor(theme_.isDark ? ColorHex(0x64748B) : ColorHex(0x334155));
+                    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), swatchR, swatchR), brush_.Get());
+                    rt_->PopAxisAlignedClip();
+                    if (active) {
+                        UiDraw::DrawIconCheck(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 4.2f, ColorHex(0xFFFFFF));
+                    } else {
+                        brush_->SetColor(theme_.bgSurface);
+                        rt_->DrawLine(D2D1::Point2F(cx, midY - swatchR + 1.0f), D2D1::Point2F(cx, midY + swatchR - 1.0f), brush_.Get(), 1.0f);
+                    }
+                } else {
+                    brush_->SetColor(color);
+                    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), swatchR, swatchR), brush_.Get());
+                    if (active) {
+                        UiDraw::DrawIconCheck(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 4.2f,
+                                              AccentContrastFg(color));
+                    }
                 }
             }
 
@@ -560,15 +588,21 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
         if (fmtBadge_) {
             const wchar_t* pvTag = I18n::Tr(I18n::S::SetLivePreview);
             float tagW = std::max(64.0f, MeasureTextWidthDip(pvTag, fmtBadge_.Get(), 140.0f) + 16.0f);
-            D2D1_RECT_F rcTag = D2D1::RectF(rcStage.left + 10.0f, rcStage.top + 8.0f, rcStage.left + 10.0f + tagW, rcStage.top + 26.0f);
-            brush_->SetColor(ColorHex(0xFFFFFF, 0.90f));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcTag, 4.0f, 4.0f), brush_.Get());
+            D2D1_RECT_F rcTag = D2D1::RectF(rcStage.left + 12.0f, rcStage.top + 10.0f, rcStage.left + 12.0f + tagW, rcStage.top + 28.0f);
+            brush_->SetColor(ColorHex(0xFFFFFF, 0.92f));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcTag, 5.0f, 5.0f), brush_.Get());
+            brush_->SetColor(ColorHex(0x0F172A, 0.12f));
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(rcTag.left + 0.5f, rcTag.top + 0.5f, rcTag.right - 0.5f, rcTag.bottom - 0.5f), 5.0f, 5.0f), brush_.Get(), 1.0f);
             fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(ColorHex(0x3F3F46));
+            brush_->SetColor(ColorHex(0x334155));
             rt_->DrawTextW(pvTag, static_cast<UINT32>(std::wcslen(pvTag)), fmtBadge_.Get(), rcTag, brush_.Get());
         }
         rt_->PopAxisAlignedClip();
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rcStage.left + 0.5f, rcStage.top + 0.5f, rcStage.right - 0.5f, rcStage.bottom - 0.5f), 8.0f, 8.0f), brush_.Get(), 1.0f);
 
         y += stageH + 12.0f;
 

@@ -582,7 +582,8 @@ void MainWindow::OpenReleaseNotesDialog() {
 }
 
 void MainWindow::DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, bool drawShadow) {
-    if (drawShadow && !theme_.isDark) {
+    const bool hasJoinedActionBar = (activeTab_ != MainTab::Recorder);
+    if (drawShadow && !theme_.isDark && !hasJoinedActionBar) {
         brush_->SetColor(ColorHex(0x0F172A, 0.04f));
         rt_->FillRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(rcContainer.left + 1.0f, rcContainer.top + 2.0f,
@@ -591,6 +592,11 @@ void MainWindow::DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, 
     }
     brush_->SetColor(theme_.bgSurface);
     rt_->FillRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get());
+    if (hasJoinedActionBar) {
+        // Fill top corners flat so the list table joins seamlessly with the action strip above.
+        rt_->FillRectangle(D2D1::RectF(rcContainer.left, rcContainer.top,
+                                      rcContainer.right, rcContainer.top + 10.0f), brush_.Get());
+    }
     brush_->SetColor(theme_.bgElevated);
     if (activeTab_ == MainTab::Recorder) {
         rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
@@ -604,8 +610,17 @@ void MainWindow::DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, 
                                       rcContainer.right, rcContainer.top + hdrH), brush_.Get());
     }
     brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawLine(D2D1::Point2F(rcContainer.left, rcContainer.top + hdrH),
-                  D2D1::Point2F(rcContainer.right, rcContainer.top + hdrH), brush_.Get(), 1.0f);
+    if (hasJoinedActionBar) {
+        rt_->DrawLine(D2D1::Point2F(rcContainer.left + 1.0f, rcContainer.top + 0.5f),
+                      D2D1::Point2F(rcContainer.right - 1.0f, rcContainer.top + 0.5f), brush_.Get(), 1.0f);
+    } else {
+        rt_->DrawRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(rcContainer.left + 0.5f, rcContainer.top + 0.5f,
+                                          rcContainer.right - 0.5f, rcContainer.bottom - 0.5f), 10.0f, 10.0f),
+            brush_.Get(), 1.0f);
+    }
+    rt_->DrawLine(D2D1::Point2F(rcContainer.left + 1.0f, rcContainer.top + hdrH + 0.5f),
+                  D2D1::Point2F(rcContainer.right - 1.0f, rcContainer.top + hdrH + 0.5f), brush_.Get(), 1.0f);
 }
 
 void MainWindow::DrawVerticalScrollbar() {
@@ -1273,12 +1288,15 @@ void MainWindow::DrawSparkline(
 
     const auto last = samplePoint(N - 1);
     auto halo = color;
-    halo.a = 0.16f;
+    halo.a = theme_.isDark ? 0.22f : 0.16f;
     brush_->SetColor(halo);
-    rt_->FillEllipse(D2D1::Ellipse(last, 5, 5), brush_.Get());
+    rt_->FillEllipse(D2D1::Ellipse(last, 4.0f, 4.0f), brush_.Get());
     brush_->SetColor(color);
-    rt_->DrawGeometry(linePath.Get(), brush_.Get(), 1.75f, roundStroke_.Get());
-    rt_->FillEllipse(D2D1::Ellipse(last, 2.6f, 2.6f), brush_.Get());
+    rt_->DrawGeometry(linePath.Get(), brush_.Get(), 1.7f, roundStroke_.Get());
+    brush_->SetColor(theme_.bgSurface);
+    rt_->FillEllipse(D2D1::Ellipse(last, 2.7f, 2.7f), brush_.Get());
+    brush_->SetColor(color);
+    rt_->FillEllipse(D2D1::Ellipse(last, 2.0f, 2.0f), brush_.Get());
 }
 
 float MainWindow::DrawDualSparkline(
@@ -1536,6 +1554,12 @@ void MainWindow::DrawAllToCurrentTarget() {
             listTop += cardH + 10.0f;
         }
         const float headerTop = listTop + (settings_.compactTableRows ? 36.0f : 42.0f);
+        if (!theme_.isDark) {
+            brush_->SetColor(ColorHex(0x0F172A, 0.036f));
+            rt_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(contentL + 0.5f, listTop + 2.0f, W - 12.5f, contentBottom + 1.5f), 10.0f, 10.0f),
+                brush_.Get());
+        }
         RenderListActions(D2D1::RectF(contentL, listTop, W - 12.0f, headerTop));
         if (activeTab_ == MainTab::Processes) {
             RenderProcessTable(contentL, W, headerTop, contentBottom);
@@ -1544,6 +1568,10 @@ void MainWindow::DrawAllToCurrentTarget() {
         } else {
             RenderStartupView(contentL, W, headerTop, contentBottom);
         }
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(contentL + 0.5f, listTop + 0.5f, W - 12.5f, contentBottom - 0.5f), 10.0f, 10.0f),
+            brush_.Get(), 1.0f);
     }
 
     RenderStatusBar(contentL, W, H - statusH, H);

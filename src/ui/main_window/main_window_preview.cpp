@@ -251,11 +251,11 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
         UpdateStatus demo{};
         demo.phase = UpdatePhase::Available;
         demo.currentVersion = WINMONITOR_VERSION_STR_W;
-        demo.latestTag = L"v1.4.2";
+        demo.latestTag = L"v1.7.0";
         demo.assetSizeBytes = 628480;
-        demo.releaseHtmlUrl = L"https://github.com/LingyunStudio/win-monitor/releases/tag/v1.4.2";
+        demo.releaseHtmlUrl = L"https://github.com/LingyunStudio/win-monitor/releases/tag/v1.7.0";
         demo.releaseNotes =
-            L"## WinMonitor v1.4.2\n\n"
+            L"## WinMonitor v1.7.0\n\n"
             L"### 新功能\n"
             L"- **开机自动启动（静默驻留托盘）**：在「设置 → 常规」中支持一键开关，开机后自动后台运行，不弹出主界面。\n"
             L"- **记忆悬浮窗开启状态**：重启软件或开机自启时自动恢复上次悬浮窗的开启状态。\n"

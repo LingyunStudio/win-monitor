@@ -688,13 +688,14 @@ void OverlayWindow::RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H
             brush_->SetColor(bg);
             rt->FillRectangle(rcT, brush_.Get());
 
-            // Subtle bottom-up live meter wash
-            float ratio = std::clamp(static_cast<float>(pct / 100.0), 0.0f, 1.0f);
-            float fillH = kMiniTileH * ratio;
-            if (fillH > 1.0f) {
-                brush_->SetColor(ColorHex(isHot ? 0xEF4444 : lightTextHex, 0.11f));
-                rt->FillRectangle(D2D1::RectF(rcT.left, botY - fillH, rcT.right, botY), brush_.Get());
-            }
+            // Crisp flush bottom live progress bar (never slices horizontally across the digits)
+            float ratio = std::clamp(static_cast<float>(pct / 100.0), 0.04f, 1.0f);
+            float trackW = std::max(8.0f, segW - 10.0f);
+            brush_->SetColor(ColorHex(isHot ? 0xEF4444 : lightTextHex, 0.16f));
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcT.left + 5.0f, botY - 4.0f, rcT.right - 5.0f, botY - 1.5f), 1.25f, 1.25f), brush_.Get());
+            brush_->SetColor(ColorHex(isHot ? 0xDC2626 : lightTextHex, 0.86f));
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcT.left + 5.0f, botY - 4.0f, rcT.left + 5.0f + trackW * ratio, botY - 1.5f), 1.25f, 1.25f), brush_.Get());
+
             brush_->SetColor(ColorHex(0x000000, 0.07f));
             rt->DrawLine(D2D1::Point2F(x, topY), D2D1::Point2F(x, botY), brush_.Get(), 1.0f);
         } else {
@@ -702,13 +703,14 @@ void OverlayWindow::RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H
             brush_->SetColor(bg);
             rt->FillRectangle(rcT, brush_.Get());
 
-            // Subtle bright bottom-up live usage fill inside the color tile
-            float ratio = std::clamp(static_cast<float>(pct / 100.0), 0.0f, 1.0f);
-            float fillH = kMiniTileH * ratio;
-            if (fillH > 1.0f) {
-                brush_->SetColor(ColorHex(0xFFFFFF, 0.12f));
-                rt->FillRectangle(D2D1::RectF(rcT.left, botY - fillH, rcT.right, botY), brush_.Get());
-            }
+            // Crisp flush bottom live progress bar inside the color tile
+            float ratio = std::clamp(static_cast<float>(pct / 100.0), 0.04f, 1.0f);
+            float trackW = std::max(8.0f, segW - 10.0f);
+            brush_->SetColor(ColorHex(0x000000, 0.20f));
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcT.left + 5.0f, botY - 4.0f, rcT.right - 5.0f, botY - 1.5f), 1.25f, 1.25f), brush_.Get());
+            brush_->SetColor(ColorHex(0xFFFFFF, 0.86f));
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcT.left + 5.0f, botY - 4.0f, rcT.left + 5.0f + trackW * ratio, botY - 1.5f), 1.25f, 1.25f), brush_.Get());
+
             // Crisp subtle divider between adjacent color blocks
             brush_->SetColor(ColorHex(0x000000, 0.16f));
             rt->DrawLine(D2D1::Point2F(x, topY), D2D1::Point2F(x, botY), brush_.Get(), 1.0f);
@@ -725,14 +727,14 @@ void OverlayWindow::RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H
             fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             DrawCrispText(rt, label, static_cast<UINT32>(std::wcslen(label)), fmtCaption_.Get(),
-                          D2D1::RectF(x + 2.0f, topY + 3.0f, x + segW - 2.0f, topY + 20.0f), lblCol);
+                          D2D1::RectF(x + 2.0f, topY + 2.0f, x + segW - 2.0f, topY + 18.0f), lblCol);
         }
         IDWriteTextFormat* vf = (valStr.size() >= 6 || segW < 48.0f) ? fmtCaption_.Get() : fmtNetVal_.Get();
         if (vf) {
             vf->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             vf->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             DrawCrispText(rt, valStr.c_str(), static_cast<UINT32>(valStr.size()), vf,
-                          D2D1::RectF(x + 2.0f, topY + 19.0f, x + segW - 2.0f, botY - 2.0f), valCol);
+                          D2D1::RectF(x + 2.0f, topY + 17.0f, x + segW - 2.0f, botY - 5.0f), valCol);
         }
         x += segW;
     };
@@ -1217,15 +1219,27 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
             }
 
             std::wstring title = item.displayName;
+            IDWriteTextFormat* nameFmt = compactPinned ? fmtCaption_.Get() : fmtRowName_.Get();
+            const float availNameW = std::max(24.0f, nameRight - (iconLeft + 18.0f));
             if (item.isRunning && item.processCount > 1 && !compactPinned) {
                 wchar_t cntBuf[24];
                 std::swprintf(cntBuf, 24, L" · %u", item.processCount);
-                title += cntBuf;
+                std::wstring candidate = title + cntBuf;
+                // Only append process count suffix if it actually fits cleanly without dangling "·..."
+                ComPtr<IDWriteTextLayout> tl;
+                bool fits = false;
+                if (dwriteFactory_ && nameFmt && SUCCEEDED(dwriteFactory_->CreateTextLayout(
+                        candidate.c_str(), static_cast<UINT32>(candidate.size()), nameFmt, 400.0f, 24.0f, tl.GetAddressOf())) && tl) {
+                    DWRITE_TEXT_METRICS tm{};
+                    if (SUCCEEDED(tl->GetMetrics(&tm))) {
+                        fits = (tm.widthIncludingTrailingWhitespace <= availNameW - 2.0f);
+                    }
+                }
+                if (fits) title = std::move(candidate);
             } else if (!item.isRunning) {
                 title += I18n::Tr(I18n::S::OvExitedTag);
             }
 
-            IDWriteTextFormat* nameFmt = compactPinned ? fmtCaption_.Get() : fmtRowName_.Get();
             if (nameFmt) {
                 nameFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 nameFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);

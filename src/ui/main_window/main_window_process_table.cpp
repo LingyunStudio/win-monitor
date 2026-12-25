@@ -11,6 +11,10 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
     rcTableHeader_ = D2D1::RectF(contentL, tableTop, W - padR, tableTop + hdrH);
     rcTableBody_   = D2D1::RectF(contentL, tableTop + hdrH, W - padR - scrollW - 4.0f, tableBottom);
     rcScrollTrack_ = D2D1::RectF(W - padR - scrollW - 2.0f, tableTop + hdrH + 4.0f, W - padR - 2.0f, tableBottom - 4.0f);
+    ClampScrollOffset();
+    if (maxScrollY_ <= 1.0f) {
+        rcTableBody_.right = W - padR - 2.0f;
+    }
 
     const float tableL = rcTableBody_.left;
     const float tableR = rcTableBody_.right;
@@ -53,7 +57,6 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
     cols_.nameLeft   = cols_.watchRight;
     cols_.nameRight  = std::max(cols_.nameLeft + 80.0f, cols_.pidLeft);
 
-    ClampScrollOffset();
     DrawTableCardShell(rcContainer, hdrH, true);
 
     const auto sortColor = sortCol_ == SortColumn::Cpu ? theme_.chartBlue :
@@ -216,7 +219,7 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcRow, 6.0f, 6.0f), brush_.Get());
             brush_->SetColor(theme_.accent);
             rt_->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(rcRow.left + 1.5f, curY + 7.0f, rcRow.left + 4.5f, nextY - 7.0f), 1.5f, 1.5f),
+                D2D1::RoundedRect(D2D1::RectF(rcRow.left + 2.5f, curY + 8.0f, rcRow.left + 5.0f, nextY - 8.0f), 1.25f, 1.25f),
                 brush_.Get());
         } else if (isHov) {
             brush_->SetColor(theme_.bgRowHover);
@@ -238,14 +241,19 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
 
         if (maxValue > 0) {
             const float ratio = static_cast<float>(std::clamp(resourceValue(row, row.isGroupHeader) / maxValue, 0.0, 1.0));
-            const float width = (barRight - barLeft) * ratio;
-            if (width >= 1) {
+            const float maxBarW = std::max(0.0f, (barRight - barLeft) - 2.0f);
+            const float width = maxBarW * ratio;
+            if (width >= 2.0f) {
                 auto fill = sortColor;
-                fill.a = theme_.isDark ? 0.16f : 0.09f;
+                fill.a = theme_.isDark ? 0.15f : 0.085f;
                 brush_->SetColor(fill);
+                const float barH = (row.isGroupHeader || row.isFlatDetail) ? 22.0f : 18.0f;
+                const float halfH = barH * 0.5f;
+                const float bx1 = barRight - 1.0f;
+                const float bx0 = bx1 - width;
                 const float radius = std::min(width * 0.5f, 4.0f);
                 rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
-                    barLeft, midY - 10, barLeft + width, midY + 10), radius, radius), brush_.Get());
+                    bx0, midY - halfH, bx1, midY + halfH), radius, radius), brush_.Get());
             }
         }
 
@@ -314,7 +322,8 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
             } else if (grp.totalProcessCount > 1) {
                 wchar_t cntBuf[24];
                 std::swprintf(cntBuf, 24, L"%u", grp.totalProcessCount);
-                pillX = drawPill(pillX, midY, cntBuf, theme_.textSecondary, theme_.bgInput, nameMaxRight);
+                const D2D1_COLOR_F neutralBg = theme_.isDark ? ColorHex(0xFFFFFF, 0.08f) : theme_.bgInput;
+                pillX = drawPill(pillX, midY, cntBuf, theme_.textSecondary, neutralBg, nameMaxRight);
             }
 
             if (!suspendedPids_.empty() || !ecoPids_.empty()) {
@@ -459,7 +468,7 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
             if (!role.empty()) {
                 std::wstring locRole = I18n::LocalizeRole(role);
                 D2D1_COLOR_F rFg = theme_.textSecondary;
-                D2D1_COLOR_F rBg = theme_.bgInput;
+                D2D1_COLOR_F rBg = theme_.isDark ? ColorHex(0xFFFFFF, 0.075f) : theme_.bgInput;
                 if (ContainsIgnoreCase(role, L"GPU")) {
                     rFg = theme_.amber; rBg = theme_.amberSoft;
                 } else if (ContainsIgnoreCase(role, L"呈现器")) {

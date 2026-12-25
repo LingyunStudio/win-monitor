@@ -137,7 +137,13 @@ static void FormatReleaseNotesMarkdown(std::wstring_view raw, std::wstring& outT
                 std::wstring_view hText = trimmed.substr(hLevel + 1);
                 while (!hText.empty() && hText.front() == L' ') hText.remove_prefix(1);
                 if (!hText.empty()) {
-                    float sz = (hLevel <= 2) ? 13.4f : 12.4f;
+                    if (!outText.empty()) {
+                        // Add a clean compact spacer line before section headings
+                        UINT32 spPos = static_cast<UINT32>(outText.size());
+                        outText.push_back(L'\n');
+                        outSpans.push_back({ spPos, 1, false, false, 6.0f });
+                    }
+                    float sz = (hLevel <= 2) ? 14.2f : 13.0f;
                     appendInline(hText, true, sz);
                     prevBlank = false;
                 }
@@ -146,7 +152,7 @@ static void FormatReleaseNotesMarkdown(std::wstring_view raw, std::wstring& outT
         }
 
         if (trimmed.size() >= 2 && (trimmed[0] == L'-' || trimmed[0] == L'*') && trimmed[1] == L' ') {
-            outText.append((lead >= 2) ? L"    ◦ " : L"• ");
+            outText.append((lead >= 2) ? L"    ◦  " : L"•  ");
             appendInline(trimmed.substr(2), false, 0.0f);
             prevBlank = false;
             continue;
@@ -210,14 +216,14 @@ void ReleaseNotesDialog::CreateTextFormats() {
         }
     };
 
-    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      16.5f, false, fmtTitle_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.6f, false, fmtSub_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    12.0f, true,  fmtBody_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.8f, false, fmtBtn_);
+    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      17.0f, false, fmtTitle_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    12.0f, false, fmtSub_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    12.5f, true,  fmtBody_);
+    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.2f, false, fmtBtn_);
     if (fmtBody_) {
         fmtBody_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtBody_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-        fmtBody_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, 1.38f, 0.80f);
+        fmtBody_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, 1.48f, 0.80f);
     }
     notesLayout_.Reset();
 }
@@ -487,6 +493,9 @@ void ReleaseNotesDialog::DrawToTarget(ID2D1RenderTarget* rt, float W, float H) {
     }
     brush_->SetColor(theme_.bgSurface);
     rt->FillRoundedRectangle(D2D1::RoundedRect(rcCard, 10.0f, 10.0f), brush_.Get());
+    brush_->SetColor(theme_.borderSubtle);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(
+        D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 0.5f, rcCard.right - 0.5f, rcCard.bottom - 0.5f), 10.0f, 10.0f), brush_.Get(), 1.0f);
 
     const float textPadX = 16.0f;
     const float textPadY = 14.0f;
@@ -551,6 +560,9 @@ void ReleaseNotesDialog::DrawToTarget(ID2D1RenderTarget* rt, float W, float H) {
         } else {
             brush_->SetColor(prs ? theme_.bgRowSelected : (hov ? theme_.bgRowHover : theme_.bgSurface));
             rt->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), brush_.Get());
+            brush_->SetColor(theme_.borderStrong);
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), 7.0f, 7.0f), brush_.Get(), 1.0f);
         }
         if (fmtBtn_) {
             fmtBtn_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);

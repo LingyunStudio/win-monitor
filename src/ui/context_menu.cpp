@@ -128,7 +128,7 @@ MenuLayoutMetrics ComputeMenuLayout(
         } else if (!it.shortcut.empty()) {
             float scW = MeasureWidthDip(dwriteFactory, fmtShortcut, it.shortcut, 160.0f);
             m.shortcutWidths[i] = scW;
-            rightW += kShortcutGap + scW;
+            rightW += kShortcutGap + scW + 10.0f;
         } else if (it.checked && it.icon != MenuIcon::None) {
             rightW += kShortcutGap + 14.0f;
         }
@@ -215,9 +215,15 @@ void DrawMenuCardToTarget(
         rt->FillRoundedRectangle(D2D1::RoundedRect(sr, kCornerRadius + sp.spread * 0.45f, kCornerRadius + sp.spread * 0.45f), brush);
     }
 
-    // 2. Opaque borderless themed card surface
+    // 2. Crisp opaque themed card surface + subtle hairline border
     brush->SetColor(theme.bgSurface);
     rt->FillRoundedRectangle(D2D1::RoundedRect(rcCard, kCornerRadius, kCornerRadius), brush);
+    D2D1_COLOR_F cardBrd = theme.borderStrong;
+    cardBrd.a *= theme.isDark ? 0.78f : 0.72f;
+    brush->SetColor(cardBrd);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(
+        D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 0.5f, rcCard.right - 0.5f, rcCard.bottom - 0.5f),
+        kCornerRadius, kCornerRadius), brush, 1.0f);
 
     // 3. Menu items & separators
     const float iconCenterX = cardL + 19.5f;
@@ -283,15 +289,22 @@ void DrawMenuCardToTarget(
                                     !it.enabled ? fg : (isHov || isSubOpen ? theme.textPrimary : theme.textMuted));
             labelR = rightLimit - kSubArrowW - 6.0f;
         } else if (!it.shortcut.empty() && fmtShortcut) {
-            fmtShortcut->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            const float scW = lay.shortcutWidths[i];
+            const float capW = scW + 10.0f;
+            const D2D1_RECT_F rcCap = D2D1::RectF(
+                std::max(labelL + 24.0f, rightLimit - capW), midY - 9.0f, rightLimit, midY + 9.0f);
+            brush->SetColor(theme.isDark ? ColorHex(0xFFFFFF, 0.06f) : theme.bgElevated);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(rcCap, 4.0f, 4.0f), brush);
+            brush->SetColor(theme.borderSubtle);
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(rcCap.left + 0.5f, rcCap.top + 0.5f, rcCap.right - 0.5f, rcCap.bottom - 0.5f), 4.0f, 4.0f), brush, 1.0f);
+            fmtShortcut->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtShortcut->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             D2D1_COLOR_F scCol = theme.textMuted;
             if (!it.enabled) scCol.a = 0.45f;
             brush->SetColor(scCol);
-            const float scW = lay.shortcutWidths[i];
-            rt->DrawTextW(it.shortcut.c_str(), static_cast<UINT32>(it.shortcut.size()), fmtShortcut,
-                          D2D1::RectF(std::max(labelL + 24.0f, rightLimit - scW - 4.0f), y0, rightLimit, y1), brush);
-            labelR = rightLimit - scW - 12.0f;
+            rt->DrawTextW(it.shortcut.c_str(), static_cast<UINT32>(it.shortcut.size()), fmtShortcut, rcCap, brush);
+            labelR = rcCap.left - 10.0f;
         } else if (it.checked && it.icon != MenuIcon::None) {
             D2D1_COLOR_F chkCol = it.enabled ? theme.accent : fg;
             UiDraw::DrawIconCheck(rt, brush, roundStroke, rightLimit - 5.0f, midY, 4.8f, chkCol);

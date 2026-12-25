@@ -12,11 +12,11 @@ constexpr UINT_PTR kTimerTrayFade        = 201;
 constexpr DWORD    kFadeDurationMs       = 100;
 
 constexpr float kShadowPad    = 10.0f;
-constexpr float kCornerRadius = 9.0f;
-constexpr float kCardW        = 228.0f;
-constexpr float kCardH        = 134.0f;
-constexpr float kPadX         = 12.0f;
-constexpr float kRowH         = 22.0f;
+constexpr float kCornerRadius = 10.0f;
+constexpr float kCardW        = 244.0f;
+constexpr float kCardH        = 144.0f;
+constexpr float kPadX         = 14.0f;
+constexpr float kRowH         = 24.0f;
 
 bool HasFontFamily(IDWriteFactory* factory, const wchar_t* familyName) noexcept {
     if (!factory || !familyName) return false;
@@ -37,8 +37,8 @@ const wchar_t* PickUiFont(IDWriteFactory* factory, uint8_t langIdx) noexcept {
     }
 }
 
-const wchar_t* PickMonoFont(IDWriteFactory* factory) noexcept {
-    return HasFontFamily(factory, L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas";
+const wchar_t* PickMetricFont(IDWriteFactory* factory) noexcept {
+    return HasFontFamily(factory, L"Segoe UI Variable Text") ? L"Segoe UI Variable Text" : L"Segoe UI";
 }
 
 struct PopupFonts {
@@ -52,8 +52,8 @@ void BuildPopupFonts(IDWriteFactory* factory, PopupFonts& out) {
     if (!factory) return;
     const wchar_t* locale   = I18n::GetLocaleName();
     const uint8_t  langIdx  = I18n::ActiveLangIndex();
-    const wchar_t* uiFont   = PickUiFont(factory, langIdx);
-    const wchar_t* monoFont = PickMonoFont(factory);
+    const wchar_t* uiFont     = PickUiFont(factory, langIdx);
+    const wchar_t* metricFont = PickMetricFont(factory);
 
     auto makeFmt = [&](const wchar_t* family, DWRITE_FONT_WEIGHT weight, float sz, ComPtr<IDWriteTextFormat>& dst) {
         dst.Reset();
@@ -72,10 +72,10 @@ void BuildPopupFonts(IDWriteFactory* factory, PopupFonts& out) {
         }
     };
 
-    makeFmt(uiFont,   DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.2f, out.title);
-    makeFmt(uiFont,   DWRITE_FONT_WEIGHT_NORMAL,    12.0f, out.label);
-    makeFmt(monoFont, DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.2f, out.value);
-    makeFmt(monoFont, DWRITE_FONT_WEIGHT_NORMAL,    11.0f, out.detail);
+    makeFmt(uiFont,     DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.6f, out.title);
+    makeFmt(uiFont,     DWRITE_FONT_WEIGHT_NORMAL,    12.2f, out.label);
+    makeFmt(metricFont, DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.6f, out.value);
+    makeFmt(metricFont, DWRITE_FONT_WEIGHT_NORMAL,    11.4f, out.detail);
 }
 
 float MeasureDipW(IDWriteFactory* factory, IDWriteTextFormat* fmt, std::wstring_view text, float maxW) {
@@ -140,33 +140,45 @@ void DrawSimpleTrayTooltip(
 
     const float xL = cardL + kPadX;
     const float xR = rcCard.right - kPadX;
-    float y = cardT + 8.0f;
+    const float iconCX = xL + 4.5f;
+    const float labelX = xL + 16.0f;
+    float y = cardT + 9.0f;
 
-    // 3. Title: WinMonitor + subtle divider
-    drawText(f.title.Get(), L"WinMonitor", D2D1::RectF(xL, y, xR, y + 20.0f),
+    // 3. Title: signature live status dot + WinMonitor + subtle divider
+    brush->SetColor(theme.green);
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(iconCX, y + 10.0f), 2.8f, 2.8f), brush);
+    drawText(f.title.Get(), L"WinMonitor", D2D1::RectF(labelX, y, xR, y + 20.0f),
              theme.textPrimary, DWRITE_TEXT_ALIGNMENT_LEADING);
-    y += 24.0f;
+    y += 25.0f;
     const float sepY = std::floor(y) + 0.5f;
     brush->SetColor(theme.borderSubtle);
     rt->DrawLine(D2D1::Point2F(xL, sepY), D2D1::Point2F(xR, sepY), brush, 1.0f);
-    y += 5.0f;
+    y += 6.0f;
 
-    // 4. Four crisp, aligned rows (exact same info as original tooltip, high contrast & legible)
+    // 4. Four crisp, laser-aligned rows (unified indicator column + right-aligned tabular values)
     // Row 1: CPU
     {
-        drawText(f.label.Get(), L"CPU", D2D1::RectF(xL, y, xL + 72.0f, y + kRowH),
+        const float cy = y + kRowH * 0.5f;
+        brush->SetColor(theme.chartBlue);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(iconCX - 1.5f, cy - 5.0f, iconCX + 1.5f, cy + 5.0f), 1.5f, 1.5f), brush);
+        drawText(f.label.Get(), L"CPU", D2D1::RectF(labelX, y, labelX + 64.0f, y + kRowH),
                  theme.textSecondary, DWRITE_TEXT_ALIGNMENT_LEADING);
         std::wstring cpuStr = FormatPercent(data.sys.totalCpuPercent, data.showDecimals);
         D2D1_COLOR_F cpuCol = (data.sys.totalCpuPercent >= 85.0) ? theme.red : theme.textPrimary;
-        drawText(f.value.Get(), cpuStr, D2D1::RectF(xL + 72.0f, y, xR, y + kRowH),
+        drawText(f.value.Get(), cpuStr, D2D1::RectF(labelX + 64.0f, y, xR, y + kRowH),
                  cpuCol, DWRITE_TEXT_ALIGNMENT_TRAILING);
         y += kRowH;
     }
 
     // Row 2: Memory (muted GB capacity on the left, bold percentage aligned on the right edge)
     {
+        const float cy = y + kRowH * 0.5f;
+        brush->SetColor(theme.purple);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(iconCX - 1.5f, cy - 5.0f, iconCX + 1.5f, cy + 5.0f), 1.5f, 1.5f), brush);
         const wchar_t* memLbl = I18n::Tr(I18n::S::OvMemShort);
-        drawText(f.label.Get(), memLbl, D2D1::RectF(xL, y, xL + 48.0f, y + kRowH),
+        drawText(f.label.Get(), memLbl, D2D1::RectF(labelX, y, labelX + 44.0f, y + kRowH),
                  theme.textSecondary, DWRITE_TEXT_ALIGNMENT_LEADING);
 
         std::wstring memPct = FormatPercent(data.sys.memUsagePercent, data.showDecimals);
@@ -181,10 +193,10 @@ void DrawSimpleTrayTooltip(
             double usedGb  = static_cast<double>(data.sys.memUsedBytes)  / (1024.0 * 1024.0 * 1024.0);
             double totalGb = static_cast<double>(data.sys.memTotalBytes) / (1024.0 * 1024.0 * 1024.0);
             std::swprintf(gbBuf, 48, L"%.1f/%.1f GB", usedGb, totalGb);
-            drawText(f.detail.Get(), gbBuf, D2D1::RectF(xL + 48.0f, y + 0.5f, xR - pctW - 8.0f, y + kRowH + 0.5f),
+            drawText(f.detail.Get(), gbBuf, D2D1::RectF(labelX + 44.0f, y + 0.5f, xR - pctW - 10.0f, y + kRowH + 0.5f),
                      theme.textMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
         } else {
-            drawText(f.value.Get(), memPct, D2D1::RectF(xL + 48.0f, y, xR, y + kRowH),
+            drawText(f.value.Get(), memPct, D2D1::RectF(labelX + 44.0f, y, xR, y + kRowH),
                      memCol, DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
         y += kRowH;
@@ -193,11 +205,11 @@ void DrawSimpleTrayTooltip(
     // Row 3: Download
     {
         const float cy = y + kRowH * 0.5f;
-        UiDraw::DrawIconArrowVertical(rt, brush, roundStroke, xL + 4.0f, cy, 4.0f, true, theme.green);
-        drawText(f.label.Get(), I18n::Tr(I18n::S::OvDown), D2D1::RectF(xL + 14.0f, y, xL + 84.0f, y + kRowH),
+        UiDraw::DrawIconArrowVertical(rt, brush, roundStroke, iconCX, cy, 4.2f, true, theme.green);
+        drawText(f.label.Get(), I18n::Tr(I18n::S::OvDown), D2D1::RectF(labelX, y, labelX + 76.0f, y + kRowH),
                  theme.textSecondary, DWRITE_TEXT_ALIGNMENT_LEADING);
         std::wstring dnStr = FormatCompactRate(data.sys.netRecvBytesPerSec, data.netUnitMode);
-        drawText(f.value.Get(), dnStr, D2D1::RectF(xL + 84.0f, y, xR, y + kRowH),
+        drawText(f.value.Get(), dnStr, D2D1::RectF(labelX + 76.0f, y, xR, y + kRowH),
                  theme.textPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
         y += kRowH;
     }
@@ -205,11 +217,11 @@ void DrawSimpleTrayTooltip(
     // Row 4: Upload
     {
         const float cy = y + kRowH * 0.5f;
-        UiDraw::DrawIconArrowVertical(rt, brush, roundStroke, xL + 4.0f, cy, 4.0f, false, theme.amber);
-        drawText(f.label.Get(), I18n::Tr(I18n::S::OvUp), D2D1::RectF(xL + 14.0f, y, xL + 84.0f, y + kRowH),
+        UiDraw::DrawIconArrowVertical(rt, brush, roundStroke, iconCX, cy, 4.2f, false, theme.amber);
+        drawText(f.label.Get(), I18n::Tr(I18n::S::OvUp), D2D1::RectF(labelX, y, labelX + 76.0f, y + kRowH),
                  theme.textSecondary, DWRITE_TEXT_ALIGNMENT_LEADING);
         std::wstring upStr = FormatCompactRate(data.sys.netSendBytesPerSec, data.netUnitMode);
-        drawText(f.value.Get(), upStr, D2D1::RectF(xL + 84.0f, y, xR, y + kRowH),
+        drawText(f.value.Get(), upStr, D2D1::RectF(labelX + 76.0f, y, xR, y + kRowH),
                  theme.textPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
 }

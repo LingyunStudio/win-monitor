@@ -81,7 +81,7 @@ void MainWindow::RenderSidebar(float railW, float topY, float H, bool compact) {
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), brush_.Get());
             brush_->SetColor(theme_.accent);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(
-                D2D1::RectF(rc.left + 1.5f, rc.top + 8.0f, rc.left + 4.5f, rc.bottom - 8.0f), 1.5f, 1.5f), brush_.Get());
+                D2D1::RectF(rc.left + 3.0f, rc.top + 9.0f, rc.left + 6.0f, rc.bottom - 9.0f), 1.5f, 1.5f), brush_.Get());
         } else if (prs) {
             brush_->SetColor(theme_.bgRowSelected);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 8.0f, 8.0f), brush_.Get());
@@ -137,8 +137,11 @@ void MainWindow::RenderSidebar(float railW, float topY, float H, bool compact) {
         UiDraw::DrawIconTheme(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), iconX, midY, theme_.isDark, fg);
 
         if (compact) {
+            const D2D1_POINT_2F dotC = D2D1::Point2F(rcBtnTheme_.right - 7.5f, rcBtnTheme_.bottom - 7.5f);
+            brush_->SetColor(prs ? theme_.bgRowSelected : (hov ? theme_.bgSurface : theme_.bgWindow));
+            rt_->FillEllipse(D2D1::Ellipse(dotC, 4.1f, 4.1f), brush_.Get());
             brush_->SetColor(theme_.accent);
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rcBtnTheme_.right - 8.5f, rcBtnTheme_.bottom - 8.5f), 2.9f, 2.9f), brush_.Get());
+            rt_->FillEllipse(D2D1::Ellipse(dotC, 2.6f, 2.6f), brush_.Get());
         } else {
             static constexpr I18n::S kPresetKeys[6] = {
                 I18n::S::ThemePresetPorcelain, I18n::S::ThemePresetWarmPaper, I18n::S::ThemePresetMistBlue,
@@ -168,7 +171,7 @@ void MainWindow::RenderSidebar(float railW, float topY, float H, bool compact) {
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnSettings_, 8.0f, 8.0f), brush_.Get());
             brush_->SetColor(theme_.accent);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(
-                D2D1::RectF(rcBtnSettings_.left + 1.5f, rcBtnSettings_.top + 8.0f, rcBtnSettings_.left + 4.5f, rcBtnSettings_.bottom - 8.0f), 1.5f, 1.5f), brush_.Get());
+                D2D1::RectF(rcBtnSettings_.left + 3.0f, rcBtnSettings_.top + 9.0f, rcBtnSettings_.left + 6.0f, rcBtnSettings_.bottom - 9.0f), 1.5f, 1.5f), brush_.Get());
         } else if (prs) {
             brush_->SetColor(theme_.bgRowSelected);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnSettings_, 8.0f, 8.0f), brush_.Get());
@@ -237,7 +240,12 @@ void MainWindow::RenderNavToolbar(float contentL, float W, float barY, float bar
         const bool hot = hoveredBtnId_ == id || pressedBtnId_ == id;
         brush_->SetColor(active ? (amber ? theme_.amberSoft : theme_.accentSoft) :
             (pressedBtnId_ == id ? theme_.bgRowSelected : (hot ? theme_.bgRowHover : theme_.bgSurface)));
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 7, 7), brush_.Get());
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 8, 8), brush_.Get());
+        D2D1_COLOR_F brd = active ? (amber ? theme_.amber : theme_.accentBorder) : theme_.borderSubtle;
+        if (active && amber) brd.a = 0.34f;
+        brush_->SetColor(brd);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(rc.left + 0.5f, rc.top + 0.5f, rc.right - 0.5f, rc.bottom - 0.5f), 8, 8), brush_.Get(), 1.0f);
         return active ? (amber ? theme_.amber : theme_.accent) : (hot ? theme_.textPrimary : theme_.textSecondary);
     };
     auto text = [&](D2D1_RECT_F rc, const wchar_t* label, D2D1_COLOR_F fg, float inset) {
@@ -295,11 +303,15 @@ void MainWindow::RenderSearchBox(const D2D1_RECT_F& box) {
     const float y0 = box.top, y1 = box.bottom, midY = (y0 + y1) / 2;
     brush_->SetColor(theme_.bgSurface);
     rt_->FillRoundedRectangle(D2D1::RoundedRect(rcSearchBox_, 8.0f, 8.0f), brush_.Get());
+    brush_->SetColor(searchFocused_ ? theme_.accentBorder : theme_.borderSubtle);
+    rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+        D2D1::RectF(rcSearchBox_.left + 0.5f, rcSearchBox_.top + 0.5f, rcSearchBox_.right - 0.5f, rcSearchBox_.bottom - 0.5f),
+        8.0f, 8.0f), brush_.Get(), searchFocused_ ? 1.25f : 1.0f);
     if (searchFocused_) {
         brush_->SetColor(theme_.accent);
         rt_->FillRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(rcSearchBox_.left + 12.0f, rcSearchBox_.bottom - 2.2f, rcSearchBox_.right - 12.0f, rcSearchBox_.bottom),
-            1.1f, 1.1f), brush_.Get());
+            D2D1::RectF(rcSearchBox_.left + 10.0f, rcSearchBox_.bottom - 2.0f, rcSearchBox_.right - 10.0f, rcSearchBox_.bottom - 0.2f),
+            0.9f, 0.9f), brush_.Get());
     }
 
     UiDraw::DrawIconSearch(rt_, brush_.Get(), roundStroke_.Get(),
@@ -335,9 +347,12 @@ void MainWindow::RenderSearchBox(const D2D1_RECT_F& box) {
             rt_->DrawTextW(ph, static_cast<UINT32>(std::wcslen(ph)), fmtNav_.Get(), rcTextArea, brush_.Get());
 
             if (!searchFocused_ && fmtBadge_ && space >= hintWidth + 56) {
-                const auto key = D2D1::RectF(rcTextArea.right - 43, midY - 10, rcTextArea.right, midY + 10);
+                const auto key = D2D1::RectF(rcTextArea.right - 44, midY - 10, rcTextArea.right, midY + 10);
                 brush_->SetColor(theme_.bgElevated);
-                rt_->FillRoundedRectangle(D2D1::RoundedRect(key, 4, 4), brush_.Get());
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(key, 4.5f, 4.5f), brush_.Get());
+                brush_->SetColor(theme_.borderSubtle);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+                    D2D1::RectF(key.left + 0.5f, key.top + 0.5f, key.right - 0.5f, key.bottom - 0.5f), 4.5f, 4.5f), brush_.Get(), 1.0f);
                 fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 brush_->SetColor(theme_.textMuted);
@@ -437,7 +452,19 @@ void MainWindow::RenderListActions(const D2D1_RECT_F& bar) {
                         (hot || id == 18 ? theme_.textPrimary : theme_.textSecondary));
         if (hot || active) {
             brush_->SetColor(danger ? theme_.redSoft : (active ? theme_.accentSoft : theme_.bgInput));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6, 6), brush_.Get());
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6.5f, 6.5f), brush_.Get());
+            if (active || danger) {
+                D2D1_COLOR_F b = danger ? theme_.red : theme_.accent;
+                b.a = theme_.isDark ? 0.34f : 0.24f;
+                brush_->SetColor(b);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+                    D2D1::RectF(rc.left + 0.5f, rc.top + 0.5f, rc.right - 0.5f, rc.bottom - 0.5f), 6.5f, 6.5f), brush_.Get(), 1.0f);
+            }
+        } else if (danger) {
+            D2D1_COLOR_F softRed = theme_.redSoft;
+            softRed.a *= 0.65f;
+            brush_->SetColor(softRed);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6.5f, 6.5f), brush_.Get());
         }
         fmtChildName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtChildName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -623,9 +650,18 @@ void MainWindow::RenderTopCards(float contentL, float W, float topY, float cardH
         makeCardSpec(settings_.dashboardMetrics[3])
     };
 
-    const auto band = D2D1::RoundedRect(D2D1::RectF(contentL, topY, W - padR, topY + cardH), 10, 10);
+    const auto bandRc = D2D1::RectF(contentL, topY, W - padR, topY + cardH);
+    if (!theme_.isDark) {
+        brush_->SetColor(ColorHex(0x0F172A, 0.032f));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(bandRc.left + 0.5f, bandRc.top + 1.5f, bandRc.right - 0.5f, bandRc.bottom + 1.5f), 10, 10), brush_.Get());
+    }
+    const auto band = D2D1::RoundedRect(bandRc, 10, 10);
     brush_->SetColor(theme_.bgSurface);
     rt_->FillRoundedRectangle(band, brush_.Get());
+    brush_->SetColor(theme_.borderSubtle);
+    rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+        D2D1::RectF(bandRc.left + 0.5f, bandRc.top + 0.5f, bandRc.right - 0.5f, bandRc.bottom - 0.5f), 10, 10), brush_.Get(), 1.0f);
 
     auto label = [&](std::wstring_view text, IDWriteTextFormat* fmt, float left, float right,
                      float center, const D2D1_COLOR_F& color) {
@@ -651,17 +687,30 @@ void MainWindow::RenderTopCards(float contentL, float W, float topY, float cardH
             brush_->SetColor(theme_.bgRowHover);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(
                 D2D1::RectF(rc.left + 4, rc.top + 4, rc.right - 4, rc.bottom - 4), 7, 7), brush_.Get());
+        } else if (spec.isActiveSort) {
+            D2D1_COLOR_F sortTint = spec.color;
+            sortTint.a = theme_.isDark ? 0.065f : 0.042f;
+            brush_->SetColor(sortTint);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(rc.left + 4, rc.top + 4, rc.right - 4, rc.bottom - 4), 7, 7), brush_.Get());
+        }
+        if (spec.isActiveSort) {
+            D2D1_COLOR_F indCol = spec.color;
+            indCol.a = theme_.isDark ? 0.85f : 0.78f;
+            brush_->SetColor(indCol);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(rc.left + 16.0f, rc.bottom - 3.2f, rc.right - 16.0f, rc.bottom - 1.0f), 1.1f, 1.1f), brush_.Get());
         }
         const float inset = cardW < 230 ? 12.0f : 16.0f;
         const float left = x + inset;
         const float right = rc.right - inset;
         const float cy = topY + cardH * 0.5f;
-        const float titleY = cy - 13;
-        label(spec.title, fmtChildName_.Get(), left, right, titleY, theme_.textSecondary);
+        const float titleY = cy - 13.0f;
+        label(spec.title, fmtChildName_.Get(), left, right, titleY, spec.isActiveSort ? spec.color : theme_.textSecondary);
         float titleEnd = left + MeasureTextWidthDip(spec.title, fmtChildName_.Get(), cardW);
         if (spec.isActiveSort) {
             UiDraw::DrawIconArrowVertical(rt_, brush_.Get(), roundStroke_.Get(),
-                                          titleEnd + 9, titleY, 4, sortDesc_, spec.color);
+                                          titleEnd + 9, titleY, 3.8f, sortDesc_, spec.color);
             titleEnd += 15;
         }
 
@@ -672,14 +721,15 @@ void MainWindow::RenderTopCards(float contentL, float W, float topY, float cardH
         auto unit = value.substr(number.size());
         if (unit.starts_with(L' ')) unit.remove_prefix(1);
         const float numberW = MeasureTextWidthDip(number, fmtCardValue_.Get(), cardW);
-        const float unitX = left + numberW + 4;
-        label(number, fmtCardValue_.Get(), left, right, cy + 9, theme_.textPrimary);
-        label(unit, fmtChildName_.Get(), unitX, right, cy + 12, theme_.textSecondary);
+        const float unitGap = (unit == L"%") ? 1.5f : 4.0f;
+        const float unitX = left + numberW + unitGap;
+        label(number, fmtCardValue_.Get(), left, right, cy + 8.5f, theme_.textPrimary);
+        label(unit, fmtChildName_.Get(), unitX, right, cy + 11.5f, theme_.textSecondary);
 
         const float valueEnd = unitX + MeasureTextWidthDip(unit, fmtChildName_.Get(), cardW);
         const float chartLeft = std::max({ x + cardW * 0.50f, titleEnd + 10, valueEnd + 10 });
         if (right - chartLeft >= 34) {
-            DrawSparkline(D2D1::RectF(chartLeft, cy - 16, right - 4, cy + 16),
+            DrawSparkline(D2D1::RectF(chartLeft, cy - 15.5f, right - 4, cy + 15.5f),
                           *spec.hist, histHead_, spec.fixedScale, spec.color, 0.16f);
         }
     }
