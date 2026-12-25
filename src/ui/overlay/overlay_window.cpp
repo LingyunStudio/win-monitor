@@ -38,7 +38,7 @@ bool OverlayWindow::Create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFac
     twc.lpszClassName = kOvTooltipClassName;
     RegisterClassExW(&twc);
 
-    CreateTextFormats();
+    // Defer CreateTextFormats() until first actual render / preview so hidden overlay uses 0 DirectWrite memory!
 
     RECT workArea{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
@@ -409,7 +409,7 @@ void OverlayWindow::ApplySettings(const AppSettings& settings) {
     settings_ = settings;
     const uint8_t targetFontScale = std::clamp<uint8_t>(settings_.overlayFontScale, 85, 120);
     if (I18n::ActiveLangIndex() != activeFontLangIdx_ || targetFontScale != activeFontScale_) {
-        CreateTextFormats();
+        if (fmtHeader_) CreateTextFormats();
         if (hwnd_) SetWindowTextW(hwnd_, I18n::Tr(I18n::S::OvWindowTitle));
     }
     if (hwnd_ && firstPosRestore && settings_.overlayPosX != INT32_MIN && settings_.overlayPosY != INT32_MIN) {
@@ -477,9 +477,10 @@ void OverlayWindow::ComputeDesiredDipSize(float& outW, float& outH) const noexce
 
     if (settings_.overlayLayout == OverlayLayout::CompactBar) {
         CompactBarSpec sp = BuildCompactBarSpec(settings_, clickThrough_, showPinned, settings_.overlayWidthScale);
-        outW = sp.totalW;
+        const bool showHoverBar = (!clickThrough_ && mouseInside_);
+        outW = showHoverBar ? std::max(sp.totalW, 134.0f) : sp.totalW;
 
-        float h = kCompactBarH;
+        float h = (showHoverBar ? kMiniHoverBarH : 0.0f) + kCompactBarH;
         if (showPinned) {
             int visCount = std::min<int>(static_cast<int>(items_.size()), 5);
             h += 4.0f + static_cast<float>(visCount) * 28.0f + 4.0f;
@@ -490,8 +491,8 @@ void OverlayWindow::ComputeDesiredDipSize(float& outW, float& outH) const noexce
 
     if (settings_.overlayLayout == OverlayLayout::MiniCard) {
         MiniTileSpec sp = BuildMiniTileSpec(settings_, showPinned, settings_.overlayWidthScale);
-        outW = sp.totalW;
         const bool showMiniBar = (!clickThrough_ && mouseInside_);
+        outW = showMiniBar ? std::max(sp.totalW, 134.0f) : sp.totalW;
         float h = (showMiniBar ? kMiniHoverBarH : 0.0f) + kMiniTileH;
         if (showPinned) {
             int visCount = std::min<int>(static_cast<int>(items_.size()), 5);
@@ -594,7 +595,7 @@ void OverlayWindow::UpdateWindowSizeToFit() {
     }
 }
 
-void OverlayWindow::UpdateData(const SystemSnapshot& sys, const std::vector<WatchedAppItem>& watchedItems) {
+void OverlayWindow::UpdateData(const OverlaySystemMetrics& sys, const std::vector<WatchedAppItem>& watchedItems) {
     sys_ = sys;
     const bool countChanged = (items_.size() != watchedItems.size());
     items_ = watchedItems;
@@ -1035,7 +1036,8 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (enterChanged &&
                 ((settings_.overlayAutoHideHeader && settings_.overlayLayout == OverlayLayout::StandardCard) ||
-                 (!clickThrough_ && settings_.overlayLayout == OverlayLayout::MiniCard))) {
+                 (!clickThrough_ && (settings_.overlayLayout == OverlayLayout::MiniCard ||
+                                     settings_.overlayLayout == OverlayLayout::CompactBar)))) {
                 UpdateWindowSizeToFit();
             }
             Render();
@@ -1050,7 +1052,8 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             hoverBtn_ = -1;
             hoverRemoveRow_ = -1;
             if ((settings_.overlayAutoHideHeader && settings_.overlayLayout == OverlayLayout::StandardCard) ||
-                (!clickThrough_ && settings_.overlayLayout == OverlayLayout::MiniCard)) {
+                (!clickThrough_ && (settings_.overlayLayout == OverlayLayout::MiniCard ||
+                                    settings_.overlayLayout == OverlayLayout::CompactBar))) {
                 UpdateWindowSizeToFit();
             }
             Render();

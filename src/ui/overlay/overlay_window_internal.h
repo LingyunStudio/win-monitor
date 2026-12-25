@@ -60,7 +60,8 @@ inline CompactBarSpec BuildCompactBarSpec(const AppSettings& s, bool clickThroug
     sp.dotX         = lerpSeg(10.0f, 13.0f);
     sp.startX       = lerpSeg(18.0f, 23.0f);
     sp.sepGap       = lerpSeg(5.0f, 8.0f);
-    sp.rightReserve = clickThrough ? lerpSeg(8.0f, 12.0f) : 96.0f;
+    sp.rightReserve = lerpSeg(10.0f, 14.0f); // Zero permanent button bloat: actions reveal cleanly on hover like MiniCard
+    (void)clickThrough;
 
     sp.showCpu  = s.ovShowCpu || (!s.ovShowMem && !s.ovShowNet && !s.ovShowDisk && !s.ovShowGpu);
     sp.showMem  = s.ovShowMem;

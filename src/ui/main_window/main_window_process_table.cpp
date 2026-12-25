@@ -21,13 +21,13 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
     const float tableW = std::max(360.0f, tableR - tableL);
 
     float wWatch = std::clamp(static_cast<float>(settings_.procColWatchW), 36.0f, 84.0f);
-    float wPid   = std::clamp(static_cast<float>(settings_.procColPidW),   52.0f, 200.0f);
-    float wCpu   = std::clamp(static_cast<float>(settings_.procColCpuW),   64.0f, 240.0f);
-    float wMem   = std::clamp(static_cast<float>(settings_.procColMemW),   86.0f, 300.0f);
-    float wDisk  = std::clamp(static_cast<float>(settings_.procColDiskW),  72.0f, 240.0f);
+    float wPid   = std::clamp(static_cast<float>(settings_.procColPidW),   52.0f, 4096.0f);
+    float wCpu   = std::clamp(static_cast<float>(settings_.procColCpuW),   64.0f, 4096.0f);
+    float wMem   = std::clamp(static_cast<float>(settings_.procColMemW),   86.0f, 4096.0f);
+    float wDisk  = std::clamp(static_cast<float>(settings_.procColDiskW),  72.0f, 4096.0f);
     float defaultExtraW = (settings_.extraColumn == ExtraColumnMode::Commit) ? 92.0f : 72.0f;
     float wExtra = (settings_.procColExtraW > 0)
-        ? std::clamp(static_cast<float>(settings_.procColExtraW), 60.0f, 240.0f)
+        ? std::clamp(static_cast<float>(settings_.procColExtraW), 60.0f, 4096.0f)
         : defaultExtraW;
 
     // Name column flexes smoothly; if window shrinks, trim right columns gracefully down to minimums
@@ -112,21 +112,9 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
     // Virtualized Table Body
     rt_->PushAxisAlignedClip(rcTableBody_, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
-    auto measureTextWidth = [&](std::wstring_view text, IDWriteTextFormat* fmt, float maxW) -> float {
-        if (!dwriteFactory_ || !fmt || text.empty() || maxW <= 0.0f) return 0.0f;
-        ComPtr<IDWriteTextLayout> layout;
-        if (FAILED(dwriteFactory_->CreateTextLayout(
-                text.data(), static_cast<UINT32>(text.size()), fmt, maxW, 32.0f, layout.GetAddressOf()))) {
-            return static_cast<float>(text.size()) * 7.5f;
-        }
-        DWRITE_TEXT_METRICS tm{};
-        layout->GetMetrics(&tm);
-        return tm.widthIncludingTrailingWhitespace;
-    };
-
     auto drawPill = [&](float x, float centerY, std::wstring_view text, const D2D1_COLOR_F& fg, const D2D1_COLOR_F& bg, float maxRight, bool drawBorder = false) -> float {
         if (!fmtBadge_ || text.empty() || x + 22.0f > maxRight) return x;
-        float tw = measureTextWidth(text, fmtBadge_.Get(), maxRight - x - 12.0f);
+        float tw = MeasureTextWidthDip(text, fmtBadge_.Get(), maxRight - x - 12.0f);
         float pw = std::min(tw + 11.0f, maxRight - x);
         D2D1_RECT_F rcP = D2D1::RectF(x, centerY - 8.0f, x + pw, centerY + 8.0f);
         brush_->SetColor(bg);
@@ -144,8 +132,8 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
 
     auto drawWebViewAttributedIcon = [&](
         const D2D1_RECT_F& rcIcon,
-        const std::wstring& hostIconPath,
-        const std::wstring& wvExePath,
+        std::wstring_view hostIconPath,
+        std::wstring_view wvExePath,
         std::wstring_view fallbackName,
         bool isSys,
         const D2D1_COLOR_F& haloBg) {
@@ -310,7 +298,7 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
 
             float availTitle = std::max(16.0f, nameMaxRight - xCur);
             float maxTitleW = std::min(availTitle, std::max(60.0f, availTitle - badgeReserve));
-            float actualTitleW = measureTextWidth(grp.displayName, fmtGroupName_.Get(), maxTitleW);
+            float actualTitleW = MeasureTextWidthDip(grp.displayName, fmtGroupName_.Get(), maxTitleW);
             float titleDrawW = std::min(actualTitleW + 3.0f, maxTitleW);
 
             if (fmtGroupName_) {
@@ -372,7 +360,8 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
 
             // 5. Restrained Heat Tint (only for genuinely elevated CPU >= 15%, clean Task Manager style)
             if (grp.totalCpuPercent >= 15.0 && sortCol_ != SortColumn::Cpu) {
-                D2D1_RECT_F rcHeat = D2D1::RectF(cols_.cpuLeft + 8.0f, curY + 5.0f, cols_.cpuRight - 4.0f, nextY - 5.0f);
+                const float heatLeft = std::max(cols_.cpuLeft + 8.0f, cols_.cpuRight - 96.0f);
+                D2D1_RECT_F rcHeat = D2D1::RectF(heatLeft, curY + 5.0f, cols_.cpuRight - 4.0f, nextY - 5.0f);
                 brush_->SetColor(grp.totalCpuPercent >= 45.0 ? theme_.redSoft : theme_.amberSoft);
                 rt_->FillRoundedRectangle(D2D1::RoundedRect(rcHeat, 4.0f, 4.0f), brush_.Get());
             }
@@ -382,39 +371,43 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
                 fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                 fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
-                wchar_t pidStr[24];
-                std::swprintf(pidStr, 24, L"%u", grp.representativePid);
+                wchar_t numBuf[32];
+                int pidLen = std::swprintf(numBuf, 32, L"%u", grp.representativePid);
                 brush_->SetColor(theme_.textMuted);
-                rt_->DrawTextW(pidStr, static_cast<UINT32>(std::wcslen(pidStr)), fmtMetric_.Get(),
-                               D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 10.0f, nextY), brush_.Get());
+                if (pidLen > 0) {
+                    rt_->DrawTextW(numBuf, static_cast<UINT32>(pidLen), fmtMetric_.Get(),
+                                   D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 10.0f, nextY), brush_.Get());
+                }
 
-                std::wstring cpuStr = FormatPercent(grp.totalCpuPercent, settings_.showDecimals);
+                size_t cpuLen = FormatPercentBuf(grp.totalCpuPercent, settings_.showDecimals, numBuf, 32);
                 brush_->SetColor(grp.totalCpuPercent >= 35.0 ? theme_.red :
                                  (grp.totalCpuPercent >= 8.0 ? theme_.amber :
                                  (grp.totalCpuPercent >= 0.1 ? theme_.textPrimary : theme_.textMuted)));
-                rt_->DrawTextW(cpuStr.c_str(), static_cast<UINT32>(cpuStr.size()), fmtMetric_.Get(),
+                rt_->DrawTextW(numBuf, static_cast<UINT32>(cpuLen), fmtMetric_.Get(),
                                D2D1::RectF(cols_.cpuLeft + 4.0f, curY, cols_.cpuRight - 10.0f, nextY), brush_.Get());
 
-                std::wstring memStr = FormatBytesMemory(grp.totalPrivateWorkingSet);
+                size_t memLen = FormatBytesMemoryBuf(grp.totalPrivateWorkingSet, numBuf, 32);
                 brush_->SetColor(theme_.textPrimary);
-                rt_->DrawTextW(memStr.c_str(), static_cast<UINT32>(memStr.size()), fmtMetric_.Get(),
+                rt_->DrawTextW(numBuf, static_cast<UINT32>(memLen), fmtMetric_.Get(),
                                D2D1::RectF(cols_.memLeft + 4.0f, curY, cols_.memRight - 10.0f, nextY), brush_.Get());
 
-                std::wstring ioStr = FormatBytesRate(grp.totalIoBytesPerSec);
+                size_t ioLen = FormatBytesRateBuf(grp.totalIoBytesPerSec, numBuf, 32);
                 brush_->SetColor(grp.totalIoBytesPerSec >= 1024.0 ? theme_.green : theme_.textMuted);
-                rt_->DrawTextW(ioStr.c_str(), static_cast<UINT32>(ioStr.size()), fmtMetric_.Get(),
+                rt_->DrawTextW(numBuf, static_cast<UINT32>(ioLen), fmtMetric_.Get(),
                                D2D1::RectF(cols_.diskLeft + 4.0f, curY, cols_.diskRight - 10.0f, nextY), brush_.Get());
 
-                std::wstring extraStr;
+                size_t exLen = 0;
                 if (settings_.extraColumn == ExtraColumnMode::Handles) {
-                    wchar_t b[24]; std::swprintf(b, 24, L"%u", grp.totalHandles); extraStr = b;
+                    int n = std::swprintf(numBuf, 32, L"%u", grp.totalHandles);
+                    exLen = n > 0 ? static_cast<size_t>(n) : 0;
                 } else if (settings_.extraColumn == ExtraColumnMode::Commit) {
-                    extraStr = FormatBytesMemory(grp.totalCommitBytes);
+                    exLen = FormatBytesMemoryBuf(grp.totalCommitBytes, numBuf, 32);
                 } else {
-                    wchar_t b[24]; std::swprintf(b, 24, L"%u", grp.totalThreads); extraStr = b;
+                    int n = std::swprintf(numBuf, 32, L"%u", grp.totalThreads);
+                    exLen = n > 0 ? static_cast<size_t>(n) : 0;
                 }
                 brush_->SetColor(theme_.textSecondary);
-                rt_->DrawTextW(extraStr.c_str(), static_cast<UINT32>(extraStr.size()), fmtMetric_.Get(),
+                rt_->DrawTextW(numBuf, static_cast<UINT32>(exLen), fmtMetric_.Get(),
                                D2D1::RectF(cols_.extraLeft + 4.0f, curY, cols_.extraRight - 10.0f, nextY), brush_.Get());
             }
         } else if (row.memberIndex < grp.members.size()) {
@@ -428,13 +421,13 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
                                       row.isWatched, isHov, theme_);
                 xCur += 8.0f;
                 D2D1_RECT_F rcIcon = D2D1::RectF(xCur, midY - 9.0f, xCur + 18.0f, midY + 9.0f);
-                std::wstring exePath(m.FullPath());
+                std::wstring_view exePath = m.FullPath();
                 if (m.isWebView && !m.hostIconPath.empty()) {
                     drawWebViewAttributedIcon(rcIcon, m.hostIconPath, exePath,
                                               !m.hostAppName.empty() ? std::wstring_view(m.hostAppName) : std::wstring_view(m.imageName),
                                               grp.isBlacklistedHost, rowBgCol);
                 } else {
-                    ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt_, exePath.empty() ? grp.iconExePath : exePath, 24);
+                    ID2D1Bitmap* bmp = iconCache_.GetOrLoadIcon(rt_, exePath.empty() ? std::wstring_view(grp.iconExePath) : exePath, 24);
                     if (bmp) {
                         rt_->DrawBitmap(bmp, rcIcon, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
                     } else {
@@ -471,7 +464,7 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
             float availChild = std::max(0.0f, nameMaxRight - xCur);
             float maxChildW = std::min(availChild, std::max(50.0f, availChild - roleReserve));
             IDWriteTextFormat* nameFmt = row.isFlatDetail ? fmtGroupName_.Get() : fmtChildName_.Get();
-            float actualW = measureTextWidth(m.imageName, nameFmt, maxChildW);
+            float actualW = MeasureTextWidthDip(m.imageName, nameFmt, maxChildW);
             float drawW = std::min(actualW + 3.0f, maxChildW);
 
             if (nameFmt && drawW > 4.0f) {
@@ -484,7 +477,8 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
 
             float pillX = xCur + drawW + 6.0f;
             if (!role.empty()) {
-                std::wstring locRole = I18n::LocalizeRole(role);
+                wchar_t roleScratch[128];
+                std::wstring_view locRole = I18n::LocalizeRoleView(role, roleScratch, std::size(roleScratch));
                 D2D1_COLOR_F rFg = theme_.textSecondary;
                 D2D1_COLOR_F rBg = theme_.isDark ? ColorHex(0xFFFFFF, 0.048f) : theme_.bgElevated;
                 bool rBrd = true;
@@ -520,38 +514,42 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
                 fmtMetric_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                 fmtMetric_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
-                wchar_t pidStr[24];
-                std::swprintf(pidStr, 24, L"%u", m.pid);
+                wchar_t numBuf[32];
+                int pidLen = std::swprintf(numBuf, 32, L"%u", m.pid);
                 brush_->SetColor(theme_.textMuted);
-                rt_->DrawTextW(pidStr, static_cast<UINT32>(std::wcslen(pidStr)), fmtMetric_.Get(),
-                               D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 10.0f, nextY), brush_.Get());
+                if (pidLen > 0) {
+                    rt_->DrawTextW(numBuf, static_cast<UINT32>(pidLen), fmtMetric_.Get(),
+                                   D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 10.0f, nextY), brush_.Get());
+                }
 
-                std::wstring cpuStr = FormatPercent(m.cpuPercent, settings_.showDecimals);
+                size_t cpuLen = FormatPercentBuf(m.cpuPercent, settings_.showDecimals, numBuf, 32);
                 brush_->SetColor(m.cpuPercent >= 10.0 ? theme_.amber :
                                  (m.cpuPercent >= 0.1 ? (row.isFlatDetail ? theme_.textPrimary : theme_.textSecondary) : theme_.textMuted));
-                rt_->DrawTextW(cpuStr.c_str(), static_cast<UINT32>(cpuStr.size()), fmtMetric_.Get(),
+                rt_->DrawTextW(numBuf, static_cast<UINT32>(cpuLen), fmtMetric_.Get(),
                                D2D1::RectF(cols_.cpuLeft + 4.0f, curY, cols_.cpuRight - 10.0f, nextY), brush_.Get());
 
-                std::wstring memStr = FormatBytesMemory(m.privateWorkingSet);
+                size_t memLen = FormatBytesMemoryBuf(m.privateWorkingSet, numBuf, 32);
                 brush_->SetColor(row.isFlatDetail ? theme_.textPrimary : theme_.textSecondary);
-                rt_->DrawTextW(memStr.c_str(), static_cast<UINT32>(memStr.size()), fmtMetric_.Get(),
+                rt_->DrawTextW(numBuf, static_cast<UINT32>(memLen), fmtMetric_.Get(),
                                D2D1::RectF(cols_.memLeft + 4.0f, curY, cols_.memRight - 10.0f, nextY), brush_.Get());
 
-                std::wstring ioStr = FormatBytesRate(m.ioBytesPerSec);
+                size_t ioLen = FormatBytesRateBuf(m.ioBytesPerSec, numBuf, 32);
                 brush_->SetColor(m.ioBytesPerSec >= 1024.0 ? theme_.green : theme_.textMuted);
-                rt_->DrawTextW(ioStr.c_str(), static_cast<UINT32>(ioStr.size()), fmtMetric_.Get(),
+                rt_->DrawTextW(numBuf, static_cast<UINT32>(ioLen), fmtMetric_.Get(),
                                D2D1::RectF(cols_.diskLeft + 4.0f, curY, cols_.diskRight - 10.0f, nextY), brush_.Get());
 
-                std::wstring extraStr;
+                size_t exLen = 0;
                 if (settings_.extraColumn == ExtraColumnMode::Handles) {
-                    wchar_t b[24]; std::swprintf(b, 24, L"%u", m.handleCount); extraStr = b;
+                    int n = std::swprintf(numBuf, 32, L"%u", m.handleCount);
+                    exLen = n > 0 ? static_cast<size_t>(n) : 0;
                 } else if (settings_.extraColumn == ExtraColumnMode::Commit) {
-                    extraStr = FormatBytesMemory(m.commitBytes);
+                    exLen = FormatBytesMemoryBuf(m.commitBytes, numBuf, 32);
                 } else {
-                    wchar_t b[24]; std::swprintf(b, 24, L"%u", m.threadCount); extraStr = b;
+                    int n = std::swprintf(numBuf, 32, L"%u", m.threadCount);
+                    exLen = n > 0 ? static_cast<size_t>(n) : 0;
                 }
                 brush_->SetColor(theme_.textMuted);
-                rt_->DrawTextW(extraStr.c_str(), static_cast<UINT32>(extraStr.size()), fmtMetric_.Get(),
+                rt_->DrawTextW(numBuf, static_cast<UINT32>(exLen), fmtMetric_.Get(),
                                D2D1::RectF(cols_.extraLeft + 4.0f, curY, cols_.extraRight - 10.0f, nextY), brush_.Get());
             }
         }

@@ -3,7 +3,6 @@
 #include "core/common.h"
 #include "telemetry/process_grouper.h"
 #include "ui/icon_cache.h"
-#include <functional>
 
 class OverlayWindow {
 public:
@@ -25,7 +24,7 @@ public:
 
     void SetTheme(const ThemePalette& palette);
     void ApplySettings(const AppSettings& settings);
-    void UpdateData(const SystemSnapshot& sys, const std::vector<WatchedAppItem>& watchedItems);
+    void UpdateData(const OverlaySystemMetrics& sys, const std::vector<WatchedAppItem>& watchedItems);
     void SetRecordingState(bool isRecording, bool isPaused, const std::unordered_set<std::wstring>& recordedGroupKeys);
     void RenderToExternalTarget(ID2D1RenderTarget* externalRt);
     void RenderPreviewAt(ID2D1RenderTarget* externalRt, float originX, float originY, float width, float height, bool forceHoverBar = false);
@@ -34,12 +33,12 @@ public:
     void ComputeDesiredDipSize(float& outW, float& outH) const noexcept;
     bool GetCurrentWindowPos(int& outX, int& outY) const noexcept;
 
-    std::function<void()> onRequestShowMain;
-    std::function<void()> onRequestOpenSettings;
-    std::function<void()> onRequestToggleRecord;
-    std::function<void(const std::wstring& groupKey)> onRequestRemoveWatch;
-    std::function<void(const AppSettings& updated)> onSettingsChangedByOverlay;
-    std::function<void()> onStateChanged;
+    LightCallback<void()> onRequestShowMain;
+    LightCallback<void()> onRequestOpenSettings;
+    LightCallback<void()> onRequestToggleRecord;
+    LightCallback<void(const std::wstring&)> onRequestRemoveWatch;
+    LightCallback<void(const AppSettings&)> onSettingsChangedByOverlay;
+    LightCallback<void()> onStateChanged;
 
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -134,7 +133,7 @@ private:
     ThemePalette mainTheme_ = ThemePalette::Light();
     AppSettings settings_{};
 
-    SystemSnapshot sys_{};
+    OverlaySystemMetrics sys_{};
     std::vector<WatchedAppItem> items_;
 
     bool clickThrough_ = false;

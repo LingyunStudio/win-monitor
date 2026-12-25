@@ -9,14 +9,41 @@
 #include "ui/tray_popup.h"
 #include "ui/overlay/overlay_window.h"
 #include "ui/main_window/release_notes_dialog.h"
+#include "ui/main_window/process_inspector_dialog.h"
 #include <shellapi.h>
 
 enum class MainTab : uint8_t {
     Processes = 0,
     Performance = 1,
-    Services = 2,
-    Startup = 3,
-    Recorder = 4
+    Network = 2,
+    Services = 3,
+    Startup = 4,
+    Recorder = 5
+};
+
+enum class NetworkSortColumn : uint8_t {
+    Process = 0,
+    Pid = 1,
+    Protocol = 2,
+    Local = 3,
+    Remote = 4,
+    State = 5
+};
+
+enum class NetworkFilterMode : uint8_t {
+    All = 0,
+    Established = 1,
+    Listening = 2,
+    TcpOnly = 3,
+    UdpOnly = 4
+};
+
+enum class PerfDeviceKind : uint8_t {
+    Cpu = 0,
+    Memory = 1,
+    Disk = 2,
+    Network = 3,
+    Gpu = 4
 };
 
 enum class ServiceSortColumn : uint8_t {
@@ -47,8 +74,12 @@ private:
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
     bool InitDirect2D();
+    bool EnsureDirect2D();
+    void EnsureOverlayCreated();
+    void EnsureTrayPopupReady();
     bool CreateTextFormats();
     bool EnsureRenderTarget();
+    void ReleaseDibSurface() noexcept;
     void DiscardDeviceResources(bool trimWorkingSet = false);
     void ApplyWindowChromeAndTopmost();
     void ApplySettingsToAll(bool persist = true);
@@ -58,6 +89,10 @@ private:
     void RefreshTelemetry(bool forceFull = false);
     void RebuildRowsOnly();
     void SwitchTab(MainTab tab);
+    void ToggleSidebarCollapsed();
+    void RefreshNetworkData();
+    void RebuildFilteredConnections();
+    void SortFilteredConnections();
     void RefreshServicesData();
     void RefreshStartupData();
     void ReleaseSecondaryTabData();
@@ -78,7 +113,7 @@ private:
     void DrawActiveColumnDividerOverlay(const D2D1_RECT_F& hdrRc, const D2D1_RECT_F& bodyRc, const float* divXs, int divCount);
 
     // Rendering
-    void Render();
+    void Render(HDC targetDc = nullptr);
     void DrawAllToCurrentTarget();
     void RenderSidebar(float railW, float topY, float H, bool compact);
     void RenderListActions(const D2D1_RECT_F& bar);
@@ -87,6 +122,7 @@ private:
     void RenderTopCards(float contentL, float W, float topY, float cardH);
     void RenderProcessTable(float contentL, float W, float tableTop, float tableBottom);
     void RenderPerformanceView(float contentL, float W, float viewTop, float viewBottom);
+    void RenderNetworkView(float contentL, float W, float viewTop, float viewBottom);
     void RenderServicesView(float contentL, float W, float viewTop, float viewBottom);
     void RenderStartupView(float contentL, float W, float viewTop, float viewBottom);
     void RenderRecorderView(float contentL, float W, float viewTop, float viewBottom);
@@ -97,6 +133,15 @@ private:
     void OpenSettingsPage(int category = -1, bool scrollToBottom = false);
     void CloseSettingsPage();
     void OpenReleaseNotesDialog();
+    void OpenProcessInspectorForSelectedRow(InspectorTab tab = InspectorTab::Modules);
+    void OpenProcessInspectorForPid(uint32_t pid, InspectorTab tab = InspectorTab::Modules);
+    void LocateProcessByPid(uint32_t pid);
+    void ShowTableColumnHeaderMenu(int screenX, int screenY);
+
+    // Performance Master-Detail Interaction
+    bool HandlePerformanceMouseDown(float mx, float my);
+    bool HandlePerformanceMouseMove(float mx, float my);
+    bool HandlePerformanceMouseWheel(int delta, float mx, float my);
 
     // Resource Recorder & Auto-Chart Actions
     bool HandleRecorderMouseDown(float mx, float my);
@@ -154,6 +199,7 @@ private:
     void OpenSelectedFileProperties();
     void CopySelectedRowInfo();
     void ShowRowContextMenu(int screenX, int screenY, int rowIdx);
+    void ShowNetworkContextMenu(int screenX, int screenY, int connIdx);
     void ShowServiceContextMenu(int screenX, int screenY, int svcIdx);
     void ShowStartupContextMenu(int screenX, int screenY, int appIdx);
     void ToggleSelectedServiceRunning();
@@ -206,10 +252,30 @@ private:
 
     ComPtr<ID2D1Factory> d2dFactory_;
     ComPtr<IDWriteFactory> dwriteFactory_;
-    ComPtr<ID2D1HwndRenderTarget> hwndRt_;
+    ComPtr<ID2D1DCRenderTarget> dcRt_;
     ID2D1RenderTarget* rt_ = nullptr;
+    HDC     memDc_   = nullptr;
+    HBITMAP hBmp_    = nullptr;
+    HGDIOBJ oldBmp_  = nullptr;
+    uint32_t surfW_  = 0;
+    uint32_t surfH_  = 0;
+    float    surfDpi_ = 96.0f;
+    bool overlayCreated_ = false;
+    bool trayPopupReady_ = false;
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1StrokeStyle> roundStroke_;
+    ComPtr<ID2D1StrokeStyle> dashStroke_;
+
+    struct TextWidthCacheEntry {
+        const IDWriteTextFormat* fmt = nullptr;
+        uint32_t hash = 0;
+        uint16_t len = 0;
+        uint16_t maxWQuant = 0;
+        wchar_t  firstChar = 0;
+        wchar_t  lastChar = 0;
+        float    width = 0.0f;
+    };
+    mutable std::array<TextWidthCacheEntry, 256> textWidthCache_{};
 
     ComPtr<IDWriteTextFormat> fmtPageTitle_;
     ComPtr<IDWriteTextFormat> fmtNav_;
@@ -237,12 +303,18 @@ private:
     std::vector<WatchedAppItem> watchedSnapshots_;
 
     // Lazy-loaded Task Manager secondary tabs (0 KB when inactive!)
+    std::vector<NetworkConnectionItem> connections_;
+    std::vector<size_t> filteredConnIndices_;
+    size_t netTotalEstab_ = 0;
+    size_t netTotalListen_ = 0;
     std::vector<WindowsServiceItem> services_;
     std::vector<size_t> filteredServiceIndices_;
     std::vector<StartupAppItem> startupApps_;
     std::vector<size_t> filteredStartupIndices_;
 
     std::array<float, 60> histCpu_{};
+    std::array<float, 60> histCpuKernel_{};
+    std::vector<std::array<float, 60>> histCores_;
     std::array<float, 60> histMem_{};
     std::array<float, 60> histDiskRead_{};
     std::array<float, 60> histDiskWrite_{};
@@ -251,12 +323,54 @@ private:
     std::array<float, 60> histDiskTotal_{};
     std::array<float, 60> histNetTotal_{};
     std::array<float, 60> histGpu_{};
+
+    struct DiskHistRing {
+        uint32_t driveIndex = 0;
+        std::array<float, 60> active{};
+        std::array<float, 60> readMb{};
+        std::array<float, 60> writeMb{};
+    };
+    struct NicHistRing {
+        uint64_t luid = 0;
+        std::array<float, 60> recvMb{};
+        std::array<float, 60> sendMb{};
+    };
+    struct GpuHistRing {
+        uint32_t adapterIndex = 0;
+        std::array<float, 60> usage{};
+        std::array<float, 60> vramPct{};
+    };
+    std::vector<DiskHistRing> histDisks_;
+    std::vector<NicHistRing>  histNics_;
+    std::vector<GpuHistRing>  histGpus_;
     size_t histHead_ = 0;
     uint32_t tickCounter_ = 0;
+
+    // Windows 11 Task Manager Performance Master-Detail State
+    struct PerfRailHit {
+        PerfDeviceKind kind = PerfDeviceKind::Cpu;
+        uint32_t       index = 0;
+        uint64_t       luid = 0;
+        D2D1_RECT_F    rect{};
+    };
+    PerfDeviceKind perfSelKind_ = PerfDeviceKind::Cpu;
+    uint32_t       perfSelIndex_ = 0;
+    uint64_t       perfSelNetLuid_ = 0;
+    bool           perfCpuPerCoreGrid_ = true;
+    float          perfRailScrollY_ = 0.0f;
+    float          perfRailMaxScrollY_ = 0.0f;
+    int            perfHoveredRailIdx_ = -1;
+    int            perfHoveredModeBtn_ = -1;
+    D2D1_RECT_F    rcPerfRailViewport_{};
+    std::array<D2D1_RECT_F, 2> rcPerfCpuModeBtns_{};
+    std::vector<PerfRailHit> perfRailHits_;
 
     MainTab activeTab_ = MainTab::Processes;
     SortColumn sortCol_ = SortColumn::Memory;
     bool sortDesc_ = true;
+    NetworkSortColumn netSortCol_ = NetworkSortColumn::State;
+    bool netSortDesc_ = true;
+    NetworkFilterMode netFilterMode_ = NetworkFilterMode::All;
     ServiceSortColumn svcSortCol_ = ServiceSortColumn::Status;
     bool svcSortDesc_ = true;
     StartupSortColumn stSortCol_ = StartupSortColumn::Status;
@@ -302,8 +416,8 @@ private:
     bool hoveredSidebarSplitter_ = false;
     bool draggingSidebarSplitter_ = false;
     float sidebarDragStartMouseX_ = 0.0f;
-    float sidebarDragStartW_ = 136.0f;
-    float sidebarLastExpandedW_ = 136.0f;
+    float sidebarDragStartW_ = 150.0f;
+    float sidebarLastExpandedW_ = 150.0f;
     float lastClientW_ = 1120.0f;
 
     int hoveredColDivider_ = -1;
@@ -360,8 +474,10 @@ private:
     // Interactive layout rectangles (DIPs)
     std::array<D2D1_RECT_F, 4> rcCards_{};
     std::array<std::wstring, 4> cardDetails_{};
+    D2D1_RECT_F rcBtnSidebarToggle_{};
     D2D1_RECT_F rcTabProc_{};
     D2D1_RECT_F rcTabPerf_{};
+    D2D1_RECT_F rcTabNet_{};
     D2D1_RECT_F rcTabSvc_{};
     D2D1_RECT_F rcTabStartup_{};
     D2D1_RECT_F rcTabRecorder_{};
@@ -375,6 +491,9 @@ private:
     D2D1_RECT_F rcBtnTheme_{};
     D2D1_RECT_F rcBtnViewMode_{};
     D2D1_RECT_F rcBtnRunTask_{};
+    D2D1_RECT_F rcBtnInspect_{};
+    D2D1_RECT_F rcBtnLocateProc_{};
+    std::array<D2D1_RECT_F, 5> rcNetFilterPills_{};
     D2D1_RECT_F rcBtnRecordRow_{};
     D2D1_RECT_F rcBtnOpenLoc_{};
     D2D1_RECT_F rcBtnRestart_{};
@@ -404,6 +523,15 @@ private:
         float c3L = 700, c3R = 810;
     } svcCols_, stCols_;
 
+    struct NetworkTableColumns {
+        float c0L = 0, c0R = 186;
+        float c1L = 186, c1R = 258;
+        float c2L = 258, c2R = 334;
+        float c3L = 334, c3R = 530;
+        float c4L = 530, c4R = 726;
+        float c5L = 726, c5R = 840;
+    } netCols_;
+
     struct RecorderStatsColumns {
         D2D1_RECT_F hdrRect{};
         std::array<float, 7> edges{}; // 6 columns => 7 boundary X positions
@@ -411,6 +539,7 @@ private:
 
     AppUpdater updater_;
     ReleaseNotesDialog releaseNotesDlg_;
+    ProcessInspectorDialog inspectorDlg_;
 
     // Recorder Tab Interactive State & Hit Testing
     struct RecorderHitItem {

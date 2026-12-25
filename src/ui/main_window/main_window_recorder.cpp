@@ -57,31 +57,56 @@ float NiceAxisCeil(float rawPeak, float floorMin, float hardCap = 0.0f) noexcept
     return res;
 }
 
+void FormatMemMbBuf(float mb, wchar_t* buf, size_t cap) noexcept {
+    if (mb >= 1024.0f) {
+        std::swprintf(buf, cap, L"%.2f GB", static_cast<double>(mb) / 1024.0);
+    } else if (mb >= 100.0f) {
+        std::swprintf(buf, cap, L"%.0f MB", static_cast<double>(mb));
+    } else {
+        std::swprintf(buf, cap, L"%.1f MB", static_cast<double>(mb));
+    }
+}
+
+void FormatDiskKbBuf(float kb, wchar_t* buf, size_t cap) noexcept {
+    if (kb < 0.5f) {
+        wcsncpy_s(buf, cap, L"0 KB/s", _TRUNCATE);
+        return;
+    }
+    if (kb >= 1024.0f) {
+        float mb = kb / 1024.0f;
+        std::swprintf(buf, cap, mb >= 100.0f ? L"%.0f MB/s" : L"%.1f MB/s", static_cast<double>(mb));
+    } else {
+        std::swprintf(buf, cap, kb >= 100.0f ? L"%.0f KB/s" : L"%.1f KB/s", static_cast<double>(kb));
+    }
+}
+
 std::wstring FormatMemMb(float mb) {
     wchar_t buf[32]{};
-    if (mb >= 1024.0f) {
-        std::swprintf(buf, 32, L"%.2f GB", static_cast<double>(mb) / 1024.0);
-    } else if (mb >= 100.0f) {
-        std::swprintf(buf, 32, L"%.0f MB", static_cast<double>(mb));
-    } else {
-        std::swprintf(buf, 32, L"%.1f MB", static_cast<double>(mb));
-    }
+    FormatMemMbBuf(mb, buf, 32);
     return buf;
 }
 
 std::wstring FormatDiskKb(float kb) {
     wchar_t buf[32]{};
-    if (kb < 0.5f) return L"0 KB/s";
-    if (kb >= 1024.0f) {
-        float mb = kb / 1024.0f;
-        if (mb >= 100.0f) std::swprintf(buf, 32, L"%.0f MB/s", static_cast<double>(mb));
-        else std::swprintf(buf, 32, L"%.1f MB/s", static_cast<double>(mb));
-    } else {
-        if (kb >= 100.0f) std::swprintf(buf, 32, L"%.0f KB/s", static_cast<double>(kb));
-        else std::swprintf(buf, 32, L"%.1f KB/s", static_cast<double>(kb));
-    }
+    FormatDiskKbBuf(kb, buf, 32);
     return buf;
 }
+
+void FormatRecPctBuf(float v, wchar_t* buf, size_t cap) noexcept {
+    std::swprintf(buf, cap, L"%.1f%%", static_cast<double>(v));
+}
+
+void FormatRecUintBuf(float v, wchar_t* buf, size_t cap) noexcept {
+    std::swprintf(buf, cap, L"%u", static_cast<unsigned>(v + 0.5f));
+}
+
+float GetRecCpu(const AppMetricSample& s) noexcept { return s.cpuPercent; }
+float GetRecMem(const AppMetricSample& s) noexcept { return s.memPrivateMb; }
+float GetRecDisk(const AppMetricSample& s) noexcept { return s.diskIoKbPerSec; }
+float GetRecCommit(const AppMetricSample& s) noexcept { return s.memCommitMb; }
+float GetRecThreads(const AppMetricSample& s) noexcept { return static_cast<float>(s.threadCount); }
+float GetRecHandles(const AppMetricSample& s) noexcept { return static_cast<float>(s.handleCount); }
+float GetRecProcs(const AppMetricSample& s) noexcept { return static_cast<float>(s.processCount); }
 
 const wchar_t* DurationPresetLabel(uint32_t sec) noexcept {
     switch (sec) {
@@ -114,58 +139,6 @@ uint32_t NextIntervalPreset(uint32_t ms) noexcept {
     }
 }
 
-void AddSmoothMonotoneBezier(
-    ID2D1GeometrySink* sink,
-    const std::vector<D2D1_POINT_2F>& pts,
-    float minY,
-    float maxY) {
-    const size_t n = pts.size();
-    if (n < 2) return;
-    if (n == 2) {
-        sink->AddLine(pts[1]);
-        return;
-    }
-    std::vector<float> d(n - 1, 0.0f);
-    for (size_t i = 0; i + 1 < n; ++i) {
-        float dx = pts[i + 1].x - pts[i].x;
-        d[i] = (dx > 1e-4f) ? ((pts[i + 1].y - pts[i].y) / dx) : 0.0f;
-    }
-    std::vector<float> m(n, 0.0f);
-    m[0] = d[0];
-    m[n - 1] = d[n - 2];
-    for (size_t i = 1; i + 1 < n; ++i) {
-        m[i] = (d[i - 1] * d[i] <= 0.0f) ? 0.0f : (0.5f * (d[i - 1] + d[i]));
-    }
-    for (size_t i = 0; i + 1 < n; ++i) {
-        if (std::abs(d[i]) < 1e-6f) {
-            m[i] = 0.0f;
-            m[i + 1] = 0.0f;
-        } else {
-            float a = m[i] / d[i];
-            float b = m[i + 1] / d[i];
-            float h2 = a * a + b * b;
-            if (h2 > 9.0f) {
-                float tau = 3.0f / std::sqrt(h2);
-                m[i] = tau * a * d[i];
-                m[i + 1] = tau * b * d[i];
-            }
-        }
-    }
-    for (size_t i = 0; i + 1 < n; ++i) {
-        float dx = pts[i + 1].x - pts[i].x;
-        if (dx <= 1e-4f) {
-            sink->AddLine(pts[i + 1]);
-            continue;
-        }
-        float c1y = std::clamp(pts[i].y + m[i] * dx / 3.0f, minY, maxY);
-        float c2y = std::clamp(pts[i + 1].y - m[i + 1] * dx / 3.0f, minY, maxY);
-        sink->AddBezier(D2D1::BezierSegment(
-            D2D1::Point2F(pts[i].x + dx / 3.0f, c1y),
-            D2D1::Point2F(pts[i + 1].x - dx / 3.0f, c2y),
-            pts[i + 1]));
-    }
-}
-
 } // namespace
 
 void MainWindow::SyncRefreshTimer() {
@@ -184,6 +157,7 @@ void MainWindow::SyncRefreshTimer() {
 
 void MainWindow::AutoExportCompletedSession(RecordingSession& sess) {
     if (sess.samples.empty() || sess.targets.empty()) return;
+    EnsureDirect2D();
     std::wstring dir = ResourceRecorder::GetDefaultReportsDirectory(true);
     std::wstring base = ResourceRecorder::BuildSessionBaseFilename(sess);
     std::wstring htmlPath = dir + L"\\" + base + L".html";
@@ -257,6 +231,7 @@ void MainWindow::SyncOverlayRecordingState() {
 }
 
 void MainWindow::ToggleRecordFromOverlay() {
+    if (!EnsureDirect2D()) return;
     if (recorder_.IsActive()) {
         StopRecordingFlow(false);
         RestoreFromTray();
@@ -357,7 +332,7 @@ void MainWindow::ExportViewedSessionHtml(bool openAfter) {
 
 void MainWindow::ExportViewedSessionPng(bool promptSaveAs) {
     RecordingSession* sess = recorder_.GetViewedSession();
-    if (!sess || sess->samples.empty() || !d2dFactory_ || !dwriteFactory_) return;
+    if (!sess || sess->samples.empty() || !EnsureDirect2D()) return;
 
     std::wstring dir = ResourceRecorder::GetDefaultReportsDirectory(true);
     std::wstring outPath = dir + L"\\" + ResourceRecorder::BuildSessionBaseFilename(*sess) + L".png";
@@ -1143,20 +1118,17 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     const float chartsGap = 10.0f;
     const float chartsBottom = std::max(curY + 120.0f, viewBottom - statsH - chartsGap);
 
-    // Dashed grid stroke for crisp lightweight chart guides
-    ComPtr<ID2D1StrokeStyle> dashStroke;
-    if (d2dFactory_) {
-        float dashes[2] = { 3.0f, 3.0f };
-        D2D1_STROKE_STYLE_PROPERTIES dp = D2D1::StrokeStyleProperties(
-            D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
-            D2D1_LINE_JOIN_MITER, 2.0f, D2D1_DASH_STYLE_CUSTOM, 0.0f);
-        d2dFactory_->CreateStrokeStyle(dp, dashes, 2, dashStroke.GetAddressOf());
-    }
+    // Dashed grid stroke cached on MainWindow (zero per-frame stroke allocations!)
+    ID2D1StrokeStyle* dashStroke = dashStroke_.Get();
 
-    // Helper to draw a studio-grade multi-series smooth chart card
+    using RecGetValFn = float (*)(const AppMetricSample&) noexcept;
+    using RecFmtValFn = void (*)(float, wchar_t*, size_t) noexcept;
+    std::vector<D2D1_POINT_2F> pts;
+
+    // Non-templated helper to draw a studio-grade multi-series smooth chart card (1 instantiation instead of 7!)
     auto drawSeriesCard = [&](int chartKind, const D2D1_RECT_F& rcCard, const wchar_t* title,
                               const D2D1_COLOR_F& chartAccent,
-                              auto getVal, auto fmtVal, float floorMin, float hardCap,
+                              RecGetValFn getVal, RecFmtValFn fmtVal, float floorMin, float hardCap,
                               const float* (*getSysVal)(const RecordTickSample&, float&) = nullptr) {
         UiDraw::DrawSurfaceCard(rt_, brush_.Get(), rcCard, 10.5f, theme_, true);
 
@@ -1224,9 +1196,10 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                 hdrRight = rcM.left - 3.0f;
             }
         } else if (fmtBadge_) {
+            wchar_t pkStr[32]{};
+            fmtVal(rawPeak, pkStr, 32);
             wchar_t pkBuf[64]{};
-            std::wstring pkStr = fmtVal(rawPeak);
-            std::swprintf(pkBuf, 64, I18n::Tr(I18n::S::RecPeakFmt), pkStr.c_str());
+            std::swprintf(pkBuf, 64, I18n::Tr(I18n::S::RecPeakFmt), pkStr);
             float pkW = std::clamp(MeasureTextWidthDip(pkBuf, fmtBadge_.Get(), 132.0f) + 16.0f, 58.0f, 138.0f);
             D2D1_RECT_F rcPk = D2D1::RectF(hdrRight - pkW, rcCard.top + 7.0f, hdrRight, rcCard.top + 25.0f);
             D2D1_COLOR_F pkBg = chartAccent;
@@ -1271,14 +1244,15 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                 D2D1_COLOR_F glCol = theme_.borderSubtle;
                 glCol.a *= 0.9f;
                 brush_->SetColor(glCol);
-                rt_->DrawLine(D2D1::Point2F(rcPlot.left + 1.0f, gy), D2D1::Point2F(rcPlot.right - 1.0f, gy), brush_.Get(), 1.0f, dashStroke.Get());
+                rt_->DrawLine(D2D1::Point2F(rcPlot.left + 1.0f, gy), D2D1::Point2F(rcPlot.right - 1.0f, gy), brush_.Get(), 1.0f, dashStroke);
             }
             if (fmtBadge_) {
-                std::wstring yLbl = fmtVal(yMax * ratio);
+                wchar_t yLbl[32]{};
+                fmtVal(yMax * ratio, yLbl, 32);
                 fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                 fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 brush_->SetColor(theme_.textMuted);
-                rt_->DrawTextW(yLbl.c_str(), static_cast<UINT32>(yLbl.size()), fmtBadge_.Get(),
+                rt_->DrawTextW(yLbl, static_cast<UINT32>(std::wcslen(yLbl)), fmtBadge_.Get(),
                                D2D1::RectF(rcCard.left + 4.0f, gy - 8.0f, rcPlot.left - 7.0f, gy + 8.0f), brush_.Get());
             }
         }
@@ -1342,7 +1316,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                 D2D1_COLOR_F sc = theme_.textMuted;
                 sc.a = 0.55f;
                 brush_->SetColor(sc);
-                rt_->DrawGeometry(sysGeo.Get(), brush_.Get(), 1.25f, dashStroke.Get());
+                rt_->DrawGeometry(sysGeo.Get(), brush_.Get(), 1.25f, dashStroke);
             }
         }
 
@@ -1362,11 +1336,11 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                 continue;
             }
 
-            std::vector<D2D1_POINT_2F> pts;
+            pts.clear();
             float seriesMinY = rcPlot.bottom;
             const bool useBezier = (N <= maxSmoothPts);
             if (N <= maxCols * 2) {
-                pts.reserve(N);
+                if (pts.capacity() < N) pts.reserve(N);
                 for (size_t k = 0; k < N; ++k) {
                     float v = (a < sess->samples[k].apps.size()) ? getVal(sess->samples[k].apps[a]) : 0.0f;
                     float pyVal = yOf(v);
@@ -1374,7 +1348,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                     pts.push_back(D2D1::Point2F(xOf(k), pyVal));
                 }
             } else {
-                pts.reserve(maxCols * 2);
+                if (pts.capacity() < maxCols * 2) pts.reserve(maxCols * 2);
                 for (size_t c = 0; c < maxCols; ++c) {
                     size_t k0 = (c * N) / maxCols;
                     size_t k1 = std::min(N, std::max(k0 + 1, ((c + 1) * N) / maxCols));
@@ -1405,8 +1379,10 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                         fillSink->AddLine(pts[0]);
                     }
                     if (useBezier) {
-                        AddSmoothMonotoneBezier(lineSink.Get(), pts, rcPlot.top + 1.0f, rcPlot.bottom - 0.5f);
-                        if (doFill) AddSmoothMonotoneBezier(fillSink.Get(), pts, rcPlot.top + 1.0f, rcPlot.bottom - 0.5f);
+                        UiDraw::AddSmoothMonotoneBezier(
+                            lineSink.Get(), pts.data(), pts.size(),
+                            rcPlot.top + 1.0f, rcPlot.bottom - 0.5f,
+                            doFill ? fillSink.Get() : nullptr);
                     } else {
                         for (size_t i = 1; i < pts.size(); ++i) {
                             lineSink->AddLine(pts[i]);
@@ -1463,7 +1439,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
             D2D1_COLOR_F hairCol = theme_.textSecondary;
             hairCol.a = 0.55f;
             brush_->SetColor(hairCol);
-            rt_->DrawLine(D2D1::Point2F(hx, rcPlot.top), D2D1::Point2F(hx, rcPlot.bottom), brush_.Get(), 1.0f, dashStroke.Get());
+            rt_->DrawLine(D2D1::Point2F(hx, rcPlot.top), D2D1::Point2F(hx, rcPlot.bottom), brush_.Get(), 1.0f, dashStroke);
 
             for (size_t a = 0; a < nApps; ++a) {
                 if (!sess->targets[a].visibleInChart || a >= sess->samples[hk].apps.size()) continue;
@@ -1486,50 +1462,24 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     auto drawCpu = [&](const D2D1_RECT_F& rc) {
         drawSeriesCard(
             0, rc, I18n::Tr(I18n::S::RecChartCpuTitle), theme_.chartBlue,
-            [](const AppMetricSample& s) { return s.cpuPercent; },
-            [](float v) { wchar_t b[24]; std::swprintf(b, 24, L"%.1f%%", static_cast<double>(v)); return std::wstring(b); },
-            10.0f, 100.0f,
+            &GetRecCpu, &FormatRecPctBuf, 10.0f, 100.0f,
             [](const RecordTickSample& tk, float& out) -> const float* { out = tk.sysCpuPercent; return &out; });
     };
     auto drawMem = [&](const D2D1_RECT_F& rc) {
-        drawSeriesCard(
-            1, rc, I18n::Tr(I18n::S::RecChartMemTitle), theme_.purple,
-            [](const AppMetricSample& s) { return s.memPrivateMb; },
-            [](float v) { return FormatMemMb(v); },
-            32.0f, 0.0f);
+        drawSeriesCard(1, rc, I18n::Tr(I18n::S::RecChartMemTitle), theme_.purple, &GetRecMem, &FormatMemMbBuf, 32.0f, 0.0f);
     };
     auto drawDisk = [&](const D2D1_RECT_F& rc) {
-        drawSeriesCard(
-            2, rc, I18n::Tr(I18n::S::RecChartDiskTitle), theme_.green,
-            [](const AppMetricSample& s) { return s.diskIoKbPerSec; },
-            [](float v) { return FormatDiskKb(v); },
-            16.0f, 0.0f);
+        drawSeriesCard(2, rc, I18n::Tr(I18n::S::RecChartDiskTitle), theme_.green, &GetRecDisk, &FormatDiskKbBuf, 16.0f, 0.0f);
     };
     auto drawFourth = [&](const D2D1_RECT_F& rc) {
         if (recFourthMetric_ == RecorderFourthMetric::Threads) {
-            drawSeriesCard(
-                3, rc, I18n::Tr(I18n::S::RecChartThreadsTitle), theme_.cyan,
-                [](const AppMetricSample& s) { return static_cast<float>(s.threadCount); },
-                [](float v) { wchar_t b[24]; std::swprintf(b, 24, L"%u", static_cast<unsigned>(v + 0.5f)); return std::wstring(b); },
-                10.0f, 0.0f);
+            drawSeriesCard(3, rc, I18n::Tr(I18n::S::RecChartThreadsTitle), theme_.cyan, &GetRecThreads, &FormatRecUintBuf, 10.0f, 0.0f);
         } else if (recFourthMetric_ == RecorderFourthMetric::Handles) {
-            drawSeriesCard(
-                3, rc, I18n::Tr(I18n::S::RecChartHandlesTitle), theme_.cyan,
-                [](const AppMetricSample& s) { return static_cast<float>(s.handleCount); },
-                [](float v) { wchar_t b[24]; std::swprintf(b, 24, L"%u", static_cast<unsigned>(v + 0.5f)); return std::wstring(b); },
-                50.0f, 0.0f);
+            drawSeriesCard(3, rc, I18n::Tr(I18n::S::RecChartHandlesTitle), theme_.cyan, &GetRecHandles, &FormatRecUintBuf, 50.0f, 0.0f);
         } else if (recFourthMetric_ == RecorderFourthMetric::Processes) {
-            drawSeriesCard(
-                3, rc, I18n::Tr(I18n::S::RecChartProcsTitle), theme_.cyan,
-                [](const AppMetricSample& s) { return static_cast<float>(s.processCount); },
-                [](float v) { wchar_t b[24]; std::swprintf(b, 24, L"%u", static_cast<unsigned>(v + 0.5f)); return std::wstring(b); },
-                4.0f, 0.0f);
+            drawSeriesCard(3, rc, I18n::Tr(I18n::S::RecChartProcsTitle), theme_.cyan, &GetRecProcs, &FormatRecUintBuf, 4.0f, 0.0f);
         } else {
-            drawSeriesCard(
-                3, rc, I18n::Tr(I18n::S::RecChartCommitTitle), theme_.cyan,
-                [](const AppMetricSample& s) { return s.memCommitMb; },
-                [](float v) { return FormatMemMb(v); },
-                32.0f, 0.0f);
+            drawSeriesCard(3, rc, I18n::Tr(I18n::S::RecChartCommitTitle), theme_.cyan, &GetRecCommit, &FormatMemMbBuf, 32.0f, 0.0f);
         }
     };
 
@@ -1557,11 +1507,11 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     const float c5R = rcStats.right - 16.0f;
     const float stW = std::max(360.0f, c5R - c0);
 
-    float wPth   = (settings_.recColPthW   > 0) ? static_cast<float>(settings_.recColPthW)   : std::clamp(stW * 0.15f, 118.0f, 165.0f);
-    float wDisk  = (settings_.recColDiskW  > 0) ? static_cast<float>(settings_.recColDiskW)  : std::clamp(stW * 0.16f, 146.0f, 180.0f);
-    float wDelta = (settings_.recColDeltaW > 0) ? static_cast<float>(settings_.recColDeltaW) : std::clamp(stW * 0.11f, 84.0f,  120.0f);
-    float wMem   = (settings_.recColMemW   > 0) ? static_cast<float>(settings_.recColMemW)   : std::clamp(stW * 0.18f, 130.0f, 200.0f);
-    float wCpu   = (settings_.recColCpuW   > 0) ? static_cast<float>(settings_.recColCpuW)   : std::clamp(stW * 0.14f, 108.0f, 155.0f);
+    float wPth   = (settings_.recColPthW   > 0) ? std::clamp(static_cast<float>(settings_.recColPthW),   88.0f,  4096.0f) : std::clamp(stW * 0.15f, 118.0f, 165.0f);
+    float wDisk  = (settings_.recColDiskW  > 0) ? std::clamp(static_cast<float>(settings_.recColDiskW),  96.0f,  4096.0f) : std::clamp(stW * 0.16f, 146.0f, 180.0f);
+    float wDelta = (settings_.recColDeltaW > 0) ? std::clamp(static_cast<float>(settings_.recColDeltaW), 72.0f,  4096.0f) : std::clamp(stW * 0.11f, 84.0f,  120.0f);
+    float wMem   = (settings_.recColMemW   > 0) ? std::clamp(static_cast<float>(settings_.recColMemW),   100.0f, 4096.0f) : std::clamp(stW * 0.18f, 130.0f, 200.0f);
+    float wCpu   = (settings_.recColCpuW   > 0) ? std::clamp(static_cast<float>(settings_.recColCpuW),   84.0f,  4096.0f) : std::clamp(stW * 0.14f, 108.0f, 155.0f);
 
     const float minAppW = 110.0f;
     float rightSum = wCpu + wMem + wDelta + wDisk + wPth;

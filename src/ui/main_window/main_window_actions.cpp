@@ -23,6 +23,8 @@ void MainWindow::CycleRefreshRate() {
 }
 
 void MainWindow::ToggleOverlayWithFreshData() {
+    if (!EnsureDirect2D()) return;
+    EnsureOverlayCreated();
     const bool turningOn = !overlay_.IsVisible();
     overlay_.Toggle();
     if (turningOn && overlay_.IsPhysicallyVisible()) {
@@ -449,6 +451,14 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
 
     menu.push_back(UiMenuItem::Separator());
 
+    // ---- Section 3.5: Deep Process Inspector (Modules / Threads / Handles / Network) ----
+    menu.push_back(UiMenuItem::Action(CMD_INSPECT_MODULES, I18n::Tr(I18n::S::MenuInspectModules), MenuIcon::Layout, L"", targetPid > 4));
+    menu.push_back(UiMenuItem::Action(CMD_INSPECT_THREADS, I18n::Tr(I18n::S::MenuInspectThreads), MenuIcon::Gauge,  L"", targetPid > 0));
+    menu.push_back(UiMenuItem::Action(CMD_INSPECT_HANDLES, I18n::Tr(I18n::S::MenuInspectHandles), MenuIcon::Info,   L"", targetPid > 4));
+    menu.push_back(UiMenuItem::Action(CMD_INSPECT_NETWORK, I18n::Tr(I18n::S::MenuInspectNetwork), MenuIcon::OverlayPip, L"", targetPid > 0));
+
+    menu.push_back(UiMenuItem::Separator());
+
     // ---- Section 4: Expand, Open File Location, Copy Submenu, Properties ----
     if (!settings_.flatProcessView && totalProcCount > 1) {
         const bool expanded = grouper_.IsGroupExpanded(groupKey);
@@ -555,6 +565,10 @@ void MainWindow::ShowRowContextMenu(int screenX, int screenY, int rowIdx) {
     case CMD_RESUME_PROC:   applyToTargetOrGroupSafe([](uint32_t p) { return NtTelemetryCollector::SuspendOrResumeProcessSafe(p, false); }, false, [&](uint32_t p) { suspendedPids_.erase(p); }); break;
     case CMD_OPEN_LOCATION: OpenFileLocationPath(targetExePath); break;
     case CMD_FILE_PROPERTIES: OpenFilePropertiesPath(targetExePath); break;
+    case CMD_INSPECT_MODULES: OpenProcessInspectorForPid(targetPid, InspectorTab::Modules); break;
+    case CMD_INSPECT_THREADS: OpenProcessInspectorForPid(targetPid, InspectorTab::Threads); break;
+    case CMD_INSPECT_HANDLES: OpenProcessInspectorForPid(targetPid, InspectorTab::Handles); break;
+    case CMD_INSPECT_NETWORK: OpenProcessInspectorForPid(targetPid, InspectorTab::Network); break;
     case CMD_COPY_INFO:     CopySelectedRowInfo(); break;
     case CMD_COPY_NAME:     CopyTextToClipboard(hwnd_, targetProcName.c_str()); break;
     case CMD_COPY_PID: {
@@ -698,6 +712,7 @@ void MainWindow::OpenSelectedStartupLocation() {
 
 void MainWindow::ShowTrayContextMenu() {
     HideTrayPopup();
+    if (!EnsureDirect2D()) return;
     POINT pt{};
     GetCursorPos(&pt);
 
@@ -763,6 +778,208 @@ void MainWindow::ShowTrayContextMenu() {
     case CMD_TRAY_EXIT:
         DestroyWindow(hwnd_);
         break;
+    }
+}
+
+void MainWindow::OpenProcessInspectorForSelectedRow(InspectorTab tab) {
+    if (activeTab_ == MainTab::Network) {
+        if (selectedRow_ >= 0 && static_cast<size_t>(selectedRow_) < filteredConnIndices_.size()) {
+            const uint32_t pid = connections_[filteredConnIndices_[selectedRow_]].pid;
+            if (pid > 0) OpenProcessInspectorForPid(pid, tab);
+        }
+        return;
+    }
+    if (activeTab_ != MainTab::Processes || selectedRow_ < 0 || static_cast<size_t>(selectedRow_) >= flatRows_.size()) {
+        return;
+    }
+    const auto& row = flatRows_[selectedRow_];
+    const auto& groups = grouper_.GetFullGroups();
+    if (row.groupIndex >= groups.size()) return;
+    const auto& grp = groups[row.groupIndex];
+    uint32_t pid = grp.representativePid;
+    if ((!row.isGroupHeader || row.isFlatDetail) && row.memberIndex < grp.members.size()) {
+        pid = grp.members[row.memberIndex].pid;
+    }
+    if (pid > 0) {
+        OpenProcessInspectorForPid(pid, tab);
+    }
+}
+
+void MainWindow::OpenProcessInspectorForPid(uint32_t pid, InspectorTab tab) {
+    if (pid == 0) return;
+    if (rawProcs_.empty()) {
+        collector_.Collect(rawProcs_, sysSnap_);
+        grouper_.UpdateFullTree(rawProcs_, collector_);
+    }
+
+    std::wstring dispName;
+    std::wstring iconPath;
+    std::vector<InspectorMemberOption> memberOpts;
+
+    const auto& groups = grouper_.GetFullGroups();
+    for (const auto& grp : groups) {
+        bool foundInGrp = false;
+        for (const auto& m : grp.members) {
+            if (m.pid == pid) {
+                foundInGrp = true;
+                dispName = m.imageName;
+                iconPath = !m.FullPath().empty() ? std::wstring(m.FullPath()) : grp.iconExePath;
+                break;
+            }
+        }
+        if (foundInGrp) {
+            if (grp.members.size() > 1) {
+                memberOpts.reserve(grp.members.size());
+                for (const auto& m : grp.members) {
+                    InspectorMemberOption opt{};
+                    opt.pid       = m.pid;
+                    opt.imageName = m.imageName;
+                    opt.roleLabel = I18n::LocalizeRole(m.RoleLabel());
+                    opt.exePath   = !m.FullPath().empty() ? std::wstring(m.FullPath()) : grp.iconExePath;
+                    memberOpts.push_back(std::move(opt));
+                }
+            }
+            break;
+        }
+    }
+
+    if (dispName.empty()) {
+        for (const auto& p : rawProcs_) {
+            if (p.pid == pid) {
+                dispName = p.imageName;
+                if (const auto* meta = collector_.GetStaticMeta(p.pid, p.createTime)) {
+                    iconPath = meta->fullPath;
+                }
+                break;
+            }
+        }
+    }
+    if (dispName.empty()) {
+        dispName = L"PID " + std::to_wstring(pid);
+    }
+
+    if (!EnsureDirect2D()) return;
+    inspectorDlg_.Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(),
+                       theme_, &collector_, pid, dispName, iconPath, memberOpts, rawProcs_, tab);
+}
+
+void MainWindow::LocateProcessByPid(uint32_t pid) {
+    if (pid == 0) return;
+    CloseSettingsPage();
+    onlyWatchedFilter_ = false;
+    if (!searchText_.empty()) {
+        searchText_.clear();
+        searchCaret_ = 0;
+        searchSelAnchor_ = 0;
+        searchScrollX_ = 0.0f;
+    }
+    SwitchTab(MainTab::Processes);
+    if (rawProcs_.empty()) {
+        RefreshTelemetry(true);
+    }
+
+    const auto& groups = grouper_.GetFullGroups();
+    for (const auto& grp : groups) {
+        for (const auto& m : grp.members) {
+            if (m.pid == pid) {
+                selectedGroupKey_ = grp.groupKey;
+                if (!settings_.flatProcessView && grp.members.size() > 1) {
+                    if (!grouper_.IsGroupExpanded(grp.groupKey)) {
+                        grouper_.ToggleExpandGroup(grp.groupKey);
+                    }
+                    selectedMemberPid_ = pid;
+                } else if (settings_.flatProcessView) {
+                    selectedMemberPid_ = pid;
+                } else {
+                    selectedMemberPid_ = 0;
+                }
+                RebuildRowsOnly();
+                EnsureSelectedRowVisible();
+                if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+                return;
+            }
+        }
+    }
+}
+
+void MainWindow::ShowNetworkContextMenu(int screenX, int screenY, int connIdx) {
+    if (connIdx < 0 || static_cast<size_t>(connIdx) >= filteredConnIndices_.size()) return;
+    const NetworkConnectionItem item = connections_[filteredConnIndices_[connIdx]];
+    const bool hasPath = IsSafeExistingFilePath(item.iconPath);
+
+    std::vector<UiMenuItem> menu = {
+        UiMenuItem::Action(CMD_NET_LOCATE_PROC,  I18n::Tr(I18n::S::NetBtnLocateProc),   MenuIcon::Expand,     L"", item.pid > 0),
+        UiMenuItem::Action(CMD_NET_INSPECT_PROC, I18n::Tr(I18n::S::MenuInspectModules), MenuIcon::Layout,     L"", item.pid > 4),
+        UiMenuItem::Separator(),
+        UiMenuItem::Action(CMD_NET_COPY_LOCAL,   I18n::Tr(I18n::S::NetMenuCopyLocal),   MenuIcon::Copy),
+        UiMenuItem::Action(CMD_NET_COPY_REMOTE,  I18n::Tr(I18n::S::NetMenuCopyRemote),  MenuIcon::Copy,       L"", item.remoteEndpoint != L"*:*"),
+        UiMenuItem::Action(CMD_NET_COPY_ROW,     I18n::Tr(I18n::S::MenuCopyAllInfo),    MenuIcon::Copy),
+        UiMenuItem::Action(CMD_NET_OPEN_LOC,     I18n::Tr(I18n::S::MenuOpenFileLoc),    MenuIcon::Folder,     L"", hasPath),
+        UiMenuItem::Separator(),
+        UiMenuItem::Action(CMD_NET_KILL_PROC,    I18n::Tr(I18n::S::MenuEndProcess),     MenuIcon::KillCircle, L"", item.pid > 4, false, true),
+        UiMenuItem::Action(CMD_NET_REFRESH,      I18n::Tr(I18n::S::SvcMenuRefresh),     MenuIcon::Restart,    L"F5")
+    };
+
+    const UINT cmd = UiContextMenu::Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, menu, screenX, screenY);
+    switch (cmd) {
+    case CMD_NET_LOCATE_PROC:
+        LocateProcessByPid(item.pid);
+        break;
+    case CMD_NET_INSPECT_PROC:
+        OpenProcessInspectorForPid(item.pid, InspectorTab::Modules);
+        break;
+    case CMD_NET_COPY_LOCAL:
+        CopyTextToClipboard(hwnd_, item.localEndpoint.c_str());
+        break;
+    case CMD_NET_COPY_REMOTE:
+        CopyTextToClipboard(hwnd_, item.remoteEndpoint.c_str());
+        break;
+    case CMD_NET_COPY_ROW: {
+        const wchar_t* pStr = (item.protocol == NetProtocol::Tcp4) ? L"TCP" :
+                              (item.protocol == NetProtocol::Tcp6) ? L"TCPv6" :
+                              (item.protocol == NetProtocol::Udp4) ? L"UDP" : L"UDPv6";
+        std::wstring line = item.processName + L" (PID " + std::to_wstring(item.pid) + L")  " +
+                            pStr + L"  " + item.localEndpoint + L" -> " + item.remoteEndpoint;
+        CopyTextToClipboard(hwnd_, line.c_str());
+        break;
+    }
+    case CMD_NET_OPEN_LOC:
+        OpenFileLocationPath(item.iconPath);
+        break;
+    case CMD_NET_KILL_PROC:
+        TerminateTargetsWithConfirm(false, item.processName, { { item.pid, item.processName } });
+        RefreshNetworkData();
+        if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        break;
+    case CMD_NET_REFRESH:
+        RefreshNetworkData();
+        if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        break;
+    }
+}
+
+void MainWindow::ShowTableColumnHeaderMenu(int screenX, int screenY) {
+    std::vector<UiMenuItem> menu;
+    if (activeTab_ == MainTab::Processes) {
+        menu.push_back(UiMenuItem::Action(CMD_COL_THREADS, I18n::Tr(I18n::S::ExtraThreads), MenuIcon::None, L"", true, settings_.extraColumn == ExtraColumnMode::Threads));
+        menu.push_back(UiMenuItem::Action(CMD_COL_HANDLES, I18n::Tr(I18n::S::ExtraHandles), MenuIcon::None, L"", true, settings_.extraColumn == ExtraColumnMode::Handles));
+        menu.push_back(UiMenuItem::Action(CMD_COL_COMMIT,  I18n::Tr(I18n::S::ExtraCommit),  MenuIcon::None, L"", true, settings_.extraColumn == ExtraColumnMode::Commit));
+        menu.push_back(UiMenuItem::Separator());
+    }
+    menu.push_back(UiMenuItem::Action(CMD_COL_RESET_WIDTHS, I18n::Tr(I18n::S::MenuResetColWidths), MenuIcon::Restart));
+
+    const UINT cmd = UiContextMenu::Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, menu, screenX, screenY);
+    if (cmd == CMD_COL_THREADS) {
+        settings_.extraColumn = ExtraColumnMode::Threads;
+        ApplySettingsToAll(true);
+    } else if (cmd == CMD_COL_HANDLES) {
+        settings_.extraColumn = ExtraColumnMode::Handles;
+        ApplySettingsToAll(true);
+    } else if (cmd == CMD_COL_COMMIT) {
+        settings_.extraColumn = ExtraColumnMode::Commit;
+        ApplySettingsToAll(true);
+    } else if (cmd == CMD_COL_RESET_WIDTHS) {
+        ResetActiveTableColumnWidths();
     }
 }
 

@@ -1,20 +1,23 @@
 cmake_minimum_required(VERSION 3.20)
-project(WinMonitor VERSION 1.6.0 LANGUAGES CXX)
+project(WinMonitor VERSION 1.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(WinMonitor WIN32
     src/main.cpp
+    src/core/common.cpp
     src/core/i18n.cpp
     src/core/updater.cpp
     src/telemetry/nt_queries.cpp
     src/telemetry/nt_queries_meta.cpp
     src/telemetry/nt_queries_devices.cpp
     src/telemetry/nt_queries_system.cpp
+    src/telemetry/nt_queries_inspector.cpp
     src/telemetry/process_grouper.cpp
     src/telemetry/resource_recorder.cpp
     src/telemetry/resource_recorder_export.cpp
+    src/ui/ui_drawing.cpp
     src/ui/icon_cache.cpp
     src/ui/context_menu.cpp
     src/ui/tray_popup.cpp
@@ -23,6 +26,7 @@ add_executable(WinMonitor WIN32
     src/ui/main_window/main_window.cpp
     src/ui/main_window/main_window_views.cpp
     src/ui/main_window/main_window_process_table.cpp
+    src/ui/main_window/main_window_perf.cpp
     src/ui/main_window/main_window_tabs.cpp
     src/ui/main_window/main_window_recorder.cpp
     src/ui/main_window/main_window_settings.cpp
@@ -31,6 +35,7 @@ add_executable(WinMonitor WIN32
     src/ui/main_window/main_window_input.cpp
     src/ui/main_window/main_window_preview.cpp
     src/ui/main_window/release_notes_dialog.cpp
+    src/ui/main_window/process_inspector_dialog.cpp
     src/resources/app.rc
 )
 
@@ -52,18 +57,20 @@ if(MSVC)
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
     )
     target_compile_definitions(WinMonitor PRIVATE
-        $<$<CONFIG:Release>:_HAS_EXCEPTIONS=0>
+        $<$<CONFIG:Release>:_HAS_EXCEPTIONS=0 _DISABLE_VECTORIZED_ALGORITHMS=1>
     )
     target_compile_options(WinMonitor PRIVATE
         /utf-8
         /W4
         /GR-
         $<$<CONFIG:Debug>:/EHsc>
-        $<$<CONFIG:Release>:/EHs-c- /GL /Gy /Gw /GF /Zc:inline>
+        $<$<CONFIG:Release>:/EHs-c- /GL /Gy /Gw /GF /Zc:inline /Zc:threadSafeInit->
     )
     target_link_options(WinMonitor PRIVATE
         /MANIFEST:EMBED
         /MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/resources/app.manifest
+        /DELAYLOAD:d2d1.dll
+        /DELAYLOAD:dwrite.dll
         /DELAYLOAD:shell32.dll
         /DELAYLOAD:version.dll
         /DELAYLOAD:winhttp.dll

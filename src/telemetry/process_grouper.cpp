@@ -83,28 +83,19 @@ void ProcessGroupingEngine::UpdateFullTree(
         const auto& p = rawProcs[i];
         if (IsBlacklistedPublicHost(p.imageName)) continue;
         const ProcessStaticMeta* m = metasScratch_[i];
-        std::wstring gKey;
-        if (m && !m->packageFamilyName.empty()) {
-            gKey = L"PFN:" + ToLowerW(m->packageFamilyName);
-        } else if (m && !m->aumid.empty()) {
-            gKey = L"AUMID:" + ToLowerW(m->aumid);
-        } else if (m && !m->fullPath.empty()) {
-            gKey = L"PATH:" + ToLowerW(m->fullPath);
-        }
-        if (!gKey.empty()) {
-            std::wstring lowerExe = ToLowerW(p.imageName);
-            std::wstring fPath = m ? m->fullPath : L"";
-            std::wstring dName = (m && !m->friendlyAppName.empty()) ? m->friendlyAppName : StripExeExtension(p.imageName);
+        if (m && !m->cachedGroupKey.empty()) {
+            const std::wstring& lowerExe = !m->lowerImageName.empty() ? m->lowerImageName : p.imageName;
             auto it = exeCandScratch_.find(lowerExe);
             if (it == exeCandScratch_.end()) {
-                exeCandScratch_.emplace(std::move(lowerExe),
-                    HostExeCandidate{ std::move(gKey), std::move(fPath), std::move(dName), false, false });
+                std::wstring dName = !m->friendlyAppName.empty() ? m->friendlyAppName : StripExeExtension(p.imageName);
+                exeCandScratch_.emplace(lowerExe,
+                    HostExeCandidate{ m->cachedGroupKey, m->fullPath, std::move(dName), false, false });
             } else {
-                if (it->second.groupKey != gKey) it->second.ambiguous = true;
-                if (!fPath.empty() && !it->second.fullPath.empty() && !EqualsIgnoreCase(it->second.fullPath, fPath)) {
+                if (it->second.groupKey != m->cachedGroupKey) it->second.ambiguous = true;
+                if (!m->fullPath.empty() && !it->second.fullPath.empty() && !EqualsIgnoreCase(it->second.fullPath, m->fullPath)) {
                     it->second.pathAmbiguous = true;
-                } else if (it->second.fullPath.empty() && !fPath.empty()) {
-                    it->second.fullPath = std::move(fPath);
+                } else if (it->second.fullPath.empty() && !m->fullPath.empty()) {
+                    it->second.fullPath = m->fullPath;
                 }
             }
         }
@@ -133,13 +124,8 @@ void ProcessGroupingEngine::UpdateFullTree(
         }
 
         // Layer 1: Same Application Package Identity (PackageFamilyName / AUMID)
-        if (meta && !meta->packageFamilyName.empty()) {
-            asg.groupKey = L"PFN:" + ToLowerW(meta->packageFamilyName);
-            asg.origin = GroupLayerOrigin::Package;
-            continue;
-        }
-        if (meta && !meta->aumid.empty()) {
-            asg.groupKey = L"AUMID:" + ToLowerW(meta->aumid);
+        if (meta && meta->cachedGroupOrigin == 1) {
+            asg.groupKey.assign(meta->cachedGroupKey);
             asg.origin = GroupLayerOrigin::Package;
             continue;
         }
@@ -172,7 +158,7 @@ void ProcessGroupingEngine::UpdateFullTree(
                 ++hops;
 
                 const ProcessStaticMeta* parMeta = metasScratch_[curIdx];
-                if (parMeta && !parMeta->packageFamilyName.empty()) {
+                if (parMeta && !parMeta->PackageFamilyName().empty()) {
                     break;
                 }
             }
@@ -182,23 +168,19 @@ void ProcessGroupingEngine::UpdateFullTree(
         const auto& rootProc = rawProcs[curIdx];
         const ProcessStaticMeta* rootMeta = metasScratch_[curIdx];
 
-        if (rootMeta && !rootMeta->packageFamilyName.empty()) {
-            asg.groupKey = L"PFN:" + ToLowerW(rootMeta->packageFamilyName);
-            asg.origin = GroupLayerOrigin::Package;
-            continue;
-        }
-        if (rootMeta && !rootMeta->aumid.empty()) {
-            asg.groupKey = L"AUMID:" + ToLowerW(rootMeta->aumid);
+        if (rootMeta && rootMeta->cachedGroupOrigin == 1) {
+            asg.groupKey.assign(rootMeta->cachedGroupKey);
             asg.origin = GroupLayerOrigin::Package;
             continue;
         }
 
         // Layer 3: Public Host Blacklist Isolation + Cmdline Attribution
         if (IsBlacklistedPublicHost(rootProc.imageName)) {
-            if (rootMeta) {
+            if (rootMeta && rootMeta->ext) {
+                const auto& rExt = *rootMeta->ext;
                 // 3a. Exact live host PID from --mojo-named-platform-channel-pipe=<HostPid>.<...>
-                if (rootMeta->attributedHostPid != 0 && rootMeta->attributedHostPid != rootProc.pid) {
-                    auto hIt = pidToIdxScratch_.find(rootMeta->attributedHostPid);
+                if (rExt.attributedHostPid != 0 && rExt.attributedHostPid != rootProc.pid) {
+                    auto hIt = pidToIdxScratch_.find(rExt.attributedHostPid);
                     if (hIt != pidToIdxScratch_.end()) {
                         const size_t hIdx = hIt->second;
                         const auto& hProc = rawProcs[hIdx];
@@ -207,65 +189,60 @@ void ProcessGroupingEngine::UpdateFullTree(
                             hProc.createTime <= rootProc.createTime) {
                             asg.attributedHostIdx = static_cast<int32_t>(hIdx);
                             const ProcessStaticMeta* hMeta = metasScratch_[hIdx];
-                            if (hMeta && !hMeta->packageFamilyName.empty()) {
-                                asg.groupKey = L"PFN:" + ToLowerW(hMeta->packageFamilyName);
-                                asg.origin = GroupLayerOrigin::Package;
-                                continue;
-                            }
-                            if (hMeta && !hMeta->aumid.empty()) {
-                                asg.groupKey = L"AUMID:" + ToLowerW(hMeta->aumid);
-                                asg.origin = GroupLayerOrigin::Package;
-                                continue;
-                            }
-                            if (hMeta && !hMeta->fullPath.empty()) {
-                                asg.groupKey = L"PATH:" + ToLowerW(hMeta->fullPath);
-                                asg.origin = GroupLayerOrigin::ProcessTree;
+                            if (hMeta && !hMeta->cachedGroupKey.empty()) {
+                                asg.groupKey.assign(hMeta->cachedGroupKey);
+                                asg.origin = (hMeta->cachedGroupOrigin == 1)
+                                    ? GroupLayerOrigin::Package
+                                    : GroupLayerOrigin::ProcessTree;
                                 continue;
                             }
                         }
                     }
                 }
-                if (!rootMeta->attributedPfn.empty()) {
-                    asg.groupKey = L"PFN:" + ToLowerW(rootMeta->attributedPfn);
+                if (!rExt.attributedPfnGroupKey.empty()) {
+                    asg.groupKey.assign(rExt.attributedPfnGroupKey);
                     asg.origin = GroupLayerOrigin::Package;
                     continue;
                 }
-                if (!rootMeta->attributedHostExe.empty()) {
-                    std::wstring hostLower = ToLowerW(rootMeta->attributedHostExe);
-                    auto candIt = exeCandScratch_.find(hostLower);
+                if (!rExt.attributedHostLower.empty()) {
+                    auto candIt = exeCandScratch_.find(rExt.attributedHostLower);
                     if (candIt != exeCandScratch_.end() && !candIt->second.ambiguous) {
-                        asg.groupKey = candIt->second.groupKey;
+                        asg.groupKey.assign(candIt->second.groupKey);
                         asg.origin = GroupLayerOrigin::HostIsolated;
                         continue;
                     }
-                    asg.groupKey = L"WV2:" + hostLower + L"|" + rootMeta->webviewUserDataTag;
+                    asg.groupKey.assign(L"WV2:");
+                    asg.groupKey.append(rExt.attributedHostLower);
+                    asg.groupKey.push_back(L'|');
+                    asg.groupKey.append(rExt.webviewUserDataTag);
                     asg.origin = GroupLayerOrigin::HostIsolated;
                     continue;
                 }
-                if (IsWebViewProcess(rootProc.imageName) && !rootMeta->webviewUserDataTag.empty()) {
-                    asg.groupKey = L"WV2:|" + rootMeta->webviewUserDataTag;
+                if (IsWebViewProcess(rootProc.imageName) && !rExt.webviewUserDataTag.empty()) {
+                    asg.groupKey.assign(L"WV2:|");
+                    asg.groupKey.append(rExt.webviewUserDataTag);
                     asg.origin = GroupLayerOrigin::HostIsolated;
                     continue;
                 }
             }
 
             wchar_t keyBuf[96];
-            std::swprintf(keyBuf, 96, L"HOST:%u:%lld",
-                          rootProc.pid, static_cast<long long>(rootProc.createTime));
-            asg.groupKey = keyBuf;
+            int kLen = std::swprintf(keyBuf, 96, L"HOST:%u:%lld",
+                                     rootProc.pid, static_cast<long long>(rootProc.createTime));
+            asg.groupKey.assign(keyBuf, kLen > 0 ? static_cast<size_t>(kLen) : 0);
             asg.origin = GroupLayerOrigin::HostIsolated;
             continue;
         }
 
         // Layer 4: Non-Blacklisted Processes Fallback-Merged by Executable Path
-        if (rootMeta && !rootMeta->fullPath.empty()) {
-            asg.groupKey = L"PATH:" + ToLowerW(rootMeta->fullPath);
+        if (rootMeta && !rootMeta->cachedGroupKey.empty()) {
+            asg.groupKey.assign(rootMeta->cachedGroupKey);
             asg.origin = tracedUp ? GroupLayerOrigin::ProcessTree : GroupLayerOrigin::SameExePath;
         } else {
             wchar_t keyBuf[96];
-            std::swprintf(keyBuf, 96, L"KERNEL:%u:%lld",
-                          rootProc.pid, static_cast<long long>(rootProc.createTime));
-            asg.groupKey = keyBuf;
+            int kLen = std::swprintf(keyBuf, 96, L"KERNEL:%u:%lld",
+                                     rootProc.pid, static_cast<long long>(rootProc.createTime));
+            asg.groupKey.assign(keyBuf, kLen > 0 ? static_cast<size_t>(kLen) : 0);
             asg.origin = tracedUp ? GroupLayerOrigin::ProcessTree : GroupLayerOrigin::SameExePath;
         }
     }
@@ -345,16 +322,21 @@ void ProcessGroupingEngine::UpdateFullTree(
 
             const ProcessStaticMeta* rm = metasScratch_[wvRoot];
             const ProcessStaticMeta* pm = metasScratch_[procIdx];
-            auto pickMeta = [&](auto getter) -> const std::wstring& {
-                if (rm && !getter(*rm).empty()) return getter(*rm);
-                if (pm && !getter(*pm).empty()) return getter(*pm);
-                static const std::wstring kEmpty;
-                return kEmpty;
+            auto pickMeta = [&](std::wstring_view (ProcessStaticMeta::*getter)() const noexcept) -> std::wstring_view {
+                if (rm) {
+                    std::wstring_view v = (rm->*getter)();
+                    if (!v.empty()) return v;
+                }
+                if (pm) {
+                    std::wstring_view v = (pm->*getter)();
+                    if (!v.empty()) return v;
+                }
+                return {};
             };
 
             // Also check live mojo PID directly in case WebView2 merged via Layer 1 PFN
-            uint32_t mojoPid = (rm && rm->attributedHostPid) ? rm->attributedHostPid
-                             : ((pm && pm->attributedHostPid) ? pm->attributedHostPid : 0);
+            uint32_t mojoPid = (rm && rm->AttributedHostPid()) ? rm->AttributedHostPid()
+                             : ((pm && pm->AttributedHostPid()) ? pm->AttributedHostPid() : 0);
             if (mojoPid != 0 && mojoPid != rawProcs[wvRoot].pid) {
                 auto hIt = pidToIdxScratch_.find(mojoPid);
                 if (hIt != pidToIdxScratch_.end() &&
@@ -366,9 +348,10 @@ void ProcessGroupingEngine::UpdateFullTree(
             }
 
             // Tier 3: Match --webview-exe-name against running non-blacklisted processes
-            const std::wstring& hostExe = pickMeta([](const ProcessStaticMeta& m) -> const std::wstring& { return m.attributedHostExe; });
-            if (!hostExe.empty()) {
-                auto candIt = exeCandScratch_.find(ToLowerW(hostExe));
+            std::wstring_view hostExe   = pickMeta(&ProcessStaticMeta::AttributedHostExe);
+            std::wstring_view hostLower = pickMeta(&ProcessStaticMeta::AttributedHostLower);
+            if (!hostLower.empty()) {
+                auto candIt = exeCandScratch_.find(std::wstring(hostLower));
                 if (candIt != exeCandScratch_.end()) {
                     if (!candIt->second.displayName.empty()) outName = candIt->second.displayName;
                     if (!candIt->second.pathAmbiguous && !candIt->second.fullPath.empty()) {
@@ -378,18 +361,18 @@ void ProcessGroupingEngine::UpdateFullTree(
             }
 
             // Tier 4: Disk-resolved host exe path & PE friendly name (works even after host app exited!)
-            const std::wstring& diskPath = pickMeta([](const ProcessStaticMeta& m) -> const std::wstring& { return m.attributedHostPath; });
-            const std::wstring& diskName = pickMeta([](const ProcessStaticMeta& m) -> const std::wstring& { return m.attributedHostName; });
-            if (outIconPath.empty() && !diskPath.empty()) outIconPath = diskPath;
-            if (outName.empty() && !diskName.empty()) outName = diskName;
+            std::wstring_view diskPath = pickMeta(&ProcessStaticMeta::AttributedHostPath);
+            std::wstring_view diskName = pickMeta(&ProcessStaticMeta::AttributedHostName);
+            if (outIconPath.empty() && !diskPath.empty()) outIconPath.assign(diskPath);
+            if (outName.empty() && !diskName.empty()) outName.assign(diskName);
 
             // Tier 5: Packaged app (PFN) fallback
             if (outName.empty()) {
-                const std::wstring& pfn = pickMeta([](const ProcessStaticMeta& m) -> const std::wstring& { return m.attributedPfn; });
+                std::wstring_view pfn = pickMeta(&ProcessStaticMeta::AttributedPfn);
                 if (!pfn.empty()) {
                     outName = PrettifyPackageName(pfn);
-                } else if (pm && !pm->packageFamilyName.empty()) {
-                    outName = PrettifyPackageName(pm->packageFamilyName);
+                } else if (pm && !pm->PackageFamilyName().empty()) {
+                    outName = PrettifyPackageName(pm->PackageFamilyName());
                 }
             }
 
@@ -407,7 +390,7 @@ void ProcessGroupingEngine::UpdateFullTree(
             grp.isBlacklistedHost = IsBlacklistedPublicHost(repProc.imageName);
             if (repMeta) {
                 grp.iconExePath = repMeta->fullPath;
-                grp.packageFamilyName = repMeta->packageFamilyName;
+                grp.packageFamilyName.assign(repMeta->PackageFamilyName());
             }
 
             if (grp.groupKey.starts_with(L"WV2:") || IsWebViewProcess(repProc.imageName)) {
@@ -423,14 +406,15 @@ void ProcessGroupingEngine::UpdateFullTree(
                     grp.subtitle = repProc.imageName;
                 } else {
                     grp.displayName = L"WebView2";
-                    grp.subtitle = (repMeta && !repMeta->attributedHostExe.empty())
-                        ? repMeta->attributedHostExe : repProc.imageName;
+                    std::wstring_view attrExe = repMeta ? repMeta->AttributedHostExe() : std::wstring_view{};
+                    grp.subtitle = !attrExe.empty() ? std::wstring(attrExe) : repProc.imageName;
                 }
             } else if (grp.isBlacklistedHost) {
                 if (EqualsIgnoreCase(repProc.imageName, L"svchost.exe")) {
                     grp.displayName = L"系统服务宿主";
-                    if (repMeta && !repMeta->serviceNames.empty()) {
-                        grp.subtitle = repMeta->serviceNames;
+                    std::wstring_view svcNames = repMeta ? repMeta->ServiceNames() : std::wstring_view{};
+                    if (!svcNames.empty()) {
+                        grp.subtitle.assign(svcNames);
                     } else if (repMeta && !repMeta->roleLabel.empty()) {
                         grp.subtitle = repMeta->roleLabel;
                     } else {
@@ -450,8 +434,8 @@ void ProcessGroupingEngine::UpdateFullTree(
                 if (!EqualsIgnoreCase(grp.displayName, repProc.imageName)) {
                     grp.subtitle = repProc.imageName;
                 }
-            } else if (repMeta && !repMeta->packageFamilyName.empty()) {
-                grp.displayName = PrettifyPackageName(repMeta->packageFamilyName);
+            } else if (repMeta && !repMeta->PackageFamilyName().empty()) {
+                grp.displayName = PrettifyPackageName(repMeta->PackageFamilyName());
                 grp.subtitle = repProc.imageName;
             } else {
                 grp.displayName = repProc.imageName;
@@ -597,27 +581,59 @@ std::vector<std::wstring> ProcessGroupingEngine::SplitSearchKeywords(std::wstrin
             --end;
         }
         if (end > start) {
-            out.emplace_back(query.substr(start, end - start));
+            // Pre-lowercase keyword once so per-process matching skips redundant needle lowercasing!
+            out.push_back(ToLowerW(query.substr(start, end - start)));
         }
     }
     return out;
+}
+
+static bool ContainsPreLowered(std::wstring_view haystack, std::wstring_view needleLower) noexcept {
+    if (needleLower.empty()) return true;
+    if (haystack.size() < needleLower.size()) return false;
+    const wchar_t firstN = needleLower[0];
+    const size_t limit = haystack.size() - needleLower.size();
+    for (size_t i = 0; i <= limit; ++i) {
+        if (FastLowerW(haystack[i]) != firstN) continue;
+        bool match = true;
+        for (size_t j = 1; j < needleLower.size(); ++j) {
+            if (FastLowerW(haystack[i + j]) != needleLower[j]) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
 }
 
 bool ProcessGroupingEngine::MatchesAnyKeyword(
     const ProcessMemberNode& m,
     const std::vector<std::wstring>& keywords) {
     if (keywords.empty()) return true;
-    wchar_t pidBuf[24];
-    std::swprintf(pidBuf, 24, L"%u", m.pid);
+
+    // Fast integer-to-wchar PID formatting without swprintf varargs overhead
+    wchar_t pidRev[16];
+    size_t pidLen = 0;
+    uint32_t tmpPid = m.pid;
+    do {
+        pidRev[pidLen++] = static_cast<wchar_t>(L'0' + (tmpPid % 10u));
+        tmpPid /= 10u;
+    } while (tmpPid != 0);
+    wchar_t pidBuf[16];
+    for (size_t k = 0; k < pidLen; ++k) {
+        pidBuf[k] = pidRev[pidLen - 1 - k];
+    }
+    const std::wstring_view pidView(pidBuf, pidLen);
 
     for (const auto& kw : keywords) {
-        if (ContainsIgnoreCase(m.imageName, kw) ||
-            ContainsIgnoreCase(m.FriendlyName(), kw) ||
-            ContainsIgnoreCase(m.RoleLabel(), kw) ||
-            ContainsIgnoreCase(m.hostAppName, kw) ||
-            ContainsIgnoreCase(m.FullPath(), kw) ||
-            ContainsIgnoreCase(m.CommandLine(), kw) ||
-            ContainsIgnoreCase(pidBuf, kw)) {
+        if (ContainsPreLowered(m.imageName, kw) ||
+            ContainsPreLowered(m.FriendlyName(), kw) ||
+            ContainsPreLowered(m.RoleLabel(), kw) ||
+            ContainsPreLowered(m.hostAppName, kw) ||
+            ContainsPreLowered(m.FullPath(), kw) ||
+            ContainsPreLowered(m.CommandLine(), kw) ||
+            (pidView.find(kw) != std::wstring_view::npos)) {
             return true;
         }
     }
@@ -629,10 +645,10 @@ bool ProcessGroupingEngine::GroupHeaderMatchesAnyKeyword(
     const std::vector<std::wstring>& keywords) {
     if (keywords.empty()) return true;
     for (const auto& kw : keywords) {
-        if (ContainsIgnoreCase(g.displayName, kw) ||
-            ContainsIgnoreCase(g.subtitle, kw) ||
-            ContainsIgnoreCase(g.packageFamilyName, kw) ||
-            ContainsIgnoreCase(g.iconExePath, kw)) {
+        if (ContainsPreLowered(g.displayName, kw) ||
+            ContainsPreLowered(g.subtitle, kw) ||
+            ContainsPreLowered(g.packageFamilyName, kw) ||
+            ContainsPreLowered(g.iconExePath, kw)) {
             return true;
         }
     }

@@ -18,29 +18,6 @@ constexpr float kCardH        = 144.0f;
 constexpr float kPadX         = 15.0f;
 constexpr float kRowH         = 24.0f;
 
-bool HasFontFamily(IDWriteFactory* factory, const wchar_t* familyName) noexcept {
-    if (!factory || !familyName) return false;
-    ComPtr<IDWriteFontCollection> sysFonts;
-    if (FAILED(factory->GetSystemFontCollection(sysFonts.GetAddressOf())) || !sysFonts) return false;
-    UINT32 idx = 0;
-    BOOL exists = FALSE;
-    return SUCCEEDED(sysFonts->FindFamilyName(familyName, &idx, &exists)) && exists;
-}
-
-const wchar_t* PickUiFont(IDWriteFactory* factory, uint8_t langIdx) noexcept {
-    switch (langIdx) {
-    case 0: return L"Microsoft YaHei UI";
-    case 1: return L"Microsoft JhengHei UI";
-    case 3: return L"Yu Gothic UI";
-    default:
-        return HasFontFamily(factory, L"Segoe UI Variable Text") ? L"Segoe UI Variable Text" : L"Segoe UI";
-    }
-}
-
-const wchar_t* PickMetricFont(IDWriteFactory* factory) noexcept {
-    return HasFontFamily(factory, L"Segoe UI Variable Text") ? L"Segoe UI Variable Text" : L"Segoe UI";
-}
-
 struct PopupFonts {
     ComPtr<IDWriteTextFormat> title;
     ComPtr<IDWriteTextFormat> label;
@@ -52,8 +29,8 @@ void BuildPopupFonts(IDWriteFactory* factory, PopupFonts& out) {
     if (!factory) return;
     const wchar_t* locale   = I18n::GetLocaleName();
     const uint8_t  langIdx  = I18n::ActiveLangIndex();
-    const wchar_t* uiFont     = PickUiFont(factory, langIdx);
-    const wchar_t* metricFont = PickMetricFont(factory);
+    const wchar_t* uiFont     = UiDraw::PickUiFontFamily(factory, langIdx);
+    const wchar_t* metricFont = UiDraw::PickMetricFontFamily(factory);
 
     auto makeFmt = [&](const wchar_t* family, DWRITE_FONT_WEIGHT weight, float sz, ComPtr<IDWriteTextFormat>& dst) {
         dst.Reset();
@@ -163,9 +140,10 @@ void DrawSimpleTrayTooltip(
             D2D1::RectF(iconCX - 1.5f, cy - 5.0f, iconCX + 1.5f, cy + 5.0f), 1.5f, 1.5f), brush);
         drawText(f.label.Get(), L"CPU", D2D1::RectF(labelX, y, labelX + 64.0f, y + kRowH),
                  theme.textSecondary, DWRITE_TEXT_ALIGNMENT_LEADING);
-        std::wstring cpuStr = FormatPercent(data.sys.totalCpuPercent, data.showDecimals);
+        wchar_t cpuBuf[24];
+        size_t cpuLen = FormatPercentBuf(data.sys.totalCpuPercent, data.showDecimals, cpuBuf, std::size(cpuBuf));
         D2D1_COLOR_F cpuCol = (data.sys.totalCpuPercent >= 85.0) ? theme.red : theme.textPrimary;
-        drawText(f.value.Get(), cpuStr, D2D1::RectF(labelX + 64.0f, y, xR, y + kRowH),
+        drawText(f.value.Get(), std::wstring_view(cpuBuf, cpuLen), D2D1::RectF(labelX + 64.0f, y, xR, y + kRowH),
                  cpuCol, DWRITE_TEXT_ALIGNMENT_TRAILING);
         y += kRowH;
     }
@@ -180,7 +158,9 @@ void DrawSimpleTrayTooltip(
         drawText(f.label.Get(), memLbl, D2D1::RectF(labelX, y, labelX + 44.0f, y + kRowH),
                  theme.textSecondary, DWRITE_TEXT_ALIGNMENT_LEADING);
 
-        std::wstring memPct = FormatPercent(data.sys.memUsagePercent, data.showDecimals);
+        wchar_t memBuf[24];
+        size_t memLen = FormatPercentBuf(data.sys.memUsagePercent, data.showDecimals, memBuf, std::size(memBuf));
+        std::wstring_view memPct(memBuf, memLen);
         D2D1_COLOR_F memCol = (data.sys.memUsagePercent >= 88.0) ? theme.red : theme.textPrimary;
 
         if (data.sys.memTotalBytes > 0) {
@@ -207,8 +187,9 @@ void DrawSimpleTrayTooltip(
         UiDraw::DrawIconArrowVertical(rt, brush, roundStroke, iconCX, cy, 4.2f, true, theme.green);
         drawText(f.label.Get(), I18n::Tr(I18n::S::OvDown), D2D1::RectF(labelX, y, labelX + 76.0f, y + kRowH),
                  theme.textSecondary, DWRITE_TEXT_ALIGNMENT_LEADING);
-        std::wstring dnStr = FormatCompactRate(data.sys.netRecvBytesPerSec, data.netUnitMode);
-        drawText(f.value.Get(), dnStr, D2D1::RectF(labelX + 76.0f, y, xR, y + kRowH),
+        wchar_t dnBuf[32];
+        size_t dnLen = FormatCompactRateBuf(data.sys.netRecvBytesPerSec, data.netUnitMode, dnBuf, std::size(dnBuf));
+        drawText(f.value.Get(), std::wstring_view(dnBuf, dnLen), D2D1::RectF(labelX + 76.0f, y, xR, y + kRowH),
                  theme.textPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
         y += kRowH;
     }
@@ -219,8 +200,9 @@ void DrawSimpleTrayTooltip(
         UiDraw::DrawIconArrowVertical(rt, brush, roundStroke, iconCX, cy, 4.2f, false, theme.amber);
         drawText(f.label.Get(), I18n::Tr(I18n::S::OvUp), D2D1::RectF(labelX, y, labelX + 76.0f, y + kRowH),
                  theme.textSecondary, DWRITE_TEXT_ALIGNMENT_LEADING);
-        std::wstring upStr = FormatCompactRate(data.sys.netSendBytesPerSec, data.netUnitMode);
-        drawText(f.value.Get(), upStr, D2D1::RectF(labelX + 76.0f, y, xR, y + kRowH),
+        wchar_t upBuf[32];
+        size_t upLen = FormatCompactRateBuf(data.sys.netSendBytesPerSec, data.netUnitMode, upBuf, std::size(upBuf));
+        drawText(f.value.Get(), std::wstring_view(upBuf, upLen), D2D1::RectF(labelX + 76.0f, y, xR, y + kRowH),
                  theme.textPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
 }

@@ -116,6 +116,8 @@ struct HttpFetchResult {
     uint64_t bytesWritten = 0;
 };
 
+using ProgressFn = void (*)(void* ctx, uint64_t downloaded, uint64_t total);
+
 // Perform HTTPS GET with manual trusted redirect handling, optional streaming to file, and instant cancellation
 bool ExecuteHttpsGetOnce(
     const std::wstring& startUrl,
@@ -123,15 +125,14 @@ bool ExecuteHttpsGetOnce(
     const SystemProxyInfo& proxyInfo,
     bool isJsonApi,
     const std::wstring& saveFilePath,
-    const std::atomic<bool>* cancelFlag,
-    const std::function<void(void*)>& onSessionOpen,
-    const std::function<bool(void*)>& onSessionTake,
-    const std::function<void(uint64_t downloaded, uint64_t total)>& onProgress,
+    AppUpdater::SharedState* sharedState,
+    ProgressFn onProgress,
+    void* progressCtx,
     HttpFetchResult& out) {
 
     out = HttpFetchResult{};
     out.usedProxy = useSystemProxy;
-    if (cancelFlag && cancelFlag->load()) return false;
+    if (sharedState && sharedState->cancel.load()) return false;
 
     const std::wstring ua = std::wstring(L"WinMonitor/") + WINMONITOR_VERSION_STR_W;
     WinHttpHandle hSession;
@@ -162,18 +163,18 @@ bool ExecuteHttpsGetOnce(
 
     struct SessionScopeGuard {
         WinHttpHandle& handle;
-        const std::function<bool(void*)>& onTake;
+        AppUpdater::SharedState* st;
         ~SessionScopeGuard() {
-            if (onTake && handle.h) {
-                if (!onTake(handle.h)) {
+            if (st && handle.h) {
+                if (!st->TakeActiveHttpSession(handle.h)) {
                     // Already closed by CancelAndJoin(); detach to guarantee single close!
                     handle.h = nullptr;
                 }
             }
         }
     };
-    if (onSessionOpen) onSessionOpen(hSession.h);
-    SessionScopeGuard sessGuard{ hSession, onSessionTake };
+    if (sharedState) sharedState->SetActiveHttpSession(hSession.h);
+    SessionScopeGuard sessGuard{ hSession, sharedState };
 
     // Enforce modern TLS 1.2 / 1.3
     DWORD tlsFlags = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
@@ -185,7 +186,7 @@ bool ExecuteHttpsGetOnce(
 
     std::wstring currentUrl = startUrl;
     for (int hop = 0; hop < 6; ++hop) {
-        if (cancelFlag && cancelFlag->load()) return false;
+        if (sharedState && sharedState->cancel.load()) return false;
 
         ParsedHttpsUrl parsed{};
         if (!ParseHttpsUrl(currentUrl, parsed) || !IsTrustedGitHubHost(parsed.host)) {
@@ -268,7 +269,7 @@ bool ExecuteHttpsGetOnce(
         uint64_t totalRead = 0;
         bool readOk = true;
         for (;;) {
-            if (cancelFlag && cancelFlag->load()) {
+            if (sharedState && sharedState->cancel.load()) {
                 readOk = false;
                 break;
             }
@@ -304,7 +305,7 @@ bool ExecuteHttpsGetOnce(
             }
 
             if (onProgress) {
-                onProgress(totalRead, contentLen);
+                onProgress(progressCtx, totalRead, contentLen);
             }
         }
 
@@ -325,21 +326,20 @@ bool FetchWithSystemProxyFallback(
     const std::wstring& url,
     bool isJsonApi,
     const std::wstring& saveFilePath,
-    const std::atomic<bool>* cancelFlag,
-    const std::function<void(void*)>& onSessionOpen,
-    const std::function<bool(void*)>& onSessionTake,
-    const std::function<void(uint64_t, uint64_t)>& onProgress,
+    AppUpdater::SharedState* sharedState,
+    ProgressFn onProgress,
+    void* progressCtx,
     HttpFetchResult& out) {
 
     SystemProxyInfo proxyInfo = DetectSystemProxy();
     if (proxyInfo.hasManualProxy || proxyInfo.hasAutoProxy) {
-        if (ExecuteHttpsGetOnce(url, true, proxyInfo, isJsonApi, saveFilePath, cancelFlag, onSessionOpen, onSessionTake, onProgress, out)) {
+        if (ExecuteHttpsGetOnce(url, true, proxyInfo, isJsonApi, saveFilePath, sharedState, onProgress, progressCtx, out)) {
             return true;
         }
-        if (cancelFlag && cancelFlag->load()) return false;
+        if (sharedState && sharedState->cancel.load()) return false;
     }
     // No system proxy or proxy failed -> fall back cleanly to direct connection!
-    return ExecuteHttpsGetOnce(url, false, proxyInfo, isJsonApi, saveFilePath, cancelFlag, onSessionOpen, onSessionTake, onProgress, out);
+    return ExecuteHttpsGetOnce(url, false, proxyInfo, isJsonApi, saveFilePath, sharedState, onProgress, progressCtx, out);
 }
 
 std::wstring Utf8ToWide(std::string_view s) {
@@ -615,12 +615,16 @@ UpdateStatus ParseReleaseFetchResult(bool ok, const HttpFetchResult& res) {
 
 } // namespace
 
-AppUpdater::AppUpdater() : state_(std::make_shared<SharedState>()) {
+AppUpdater::AppUpdater() : state_(new SharedState()) {
     state_->status.currentVersion = WINMONITOR_VERSION_STR_W;
 }
 
 AppUpdater::~AppUpdater() {
     CancelAndJoin();
+    if (state_) {
+        state_->Release();
+        state_ = nullptr;
+    }
 }
 
 void AppUpdater::SharedState::SetActiveHttpSession(void* hSession) noexcept {
@@ -642,7 +646,7 @@ bool AppUpdater::SharedState::TakeActiveHttpSession(void* hSession) noexcept {
 }
 
 void AppUpdater::SharedState::PublishStatus(const UpdateStatus& st) {
-    std::function<void()> cb;
+    LightCallback<void()> cb;
     {
         SrwLockGuard lk(lock);
         if (cancel.load()) return;
@@ -650,6 +654,23 @@ void AppUpdater::SharedState::PublishStatus(const UpdateStatus& st) {
         cb = notifyCb;
     }
     if (cb) cb();
+}
+
+void AppUpdater::SharedState::NotifyOnly() const {
+    LightCallback<void()> cb;
+    {
+        SrwLockGuard lk(lock);
+        if (cancel.load()) return;
+        cb = notifyCb;
+    }
+    if (cb) cb();
+}
+
+void AppUpdater::ReapFinishedWorker() noexcept {
+    if (workerThread_ && WaitForSingleObject(workerThread_, 0) == WAIT_OBJECT_0) {
+        CloseHandle(workerThread_);
+        workerThread_ = nullptr;
+    }
 }
 
 void AppUpdater::CancelAndJoin() {
@@ -669,22 +690,23 @@ void AppUpdater::CancelAndJoin() {
         CloseHandle(workerThread_);
         workerThread_ = nullptr;
         if (wr == WAIT_TIMEOUT && state_) {
-            // Detached thread still owns old shared_ptr<SharedState>; allocate fresh state for future calls
-            auto fresh = std::make_shared<SharedState>();
+            // Detached thread still owns a ref on old SharedState; allocate fresh state for future calls
+            auto* fresh = new SharedState();
             {
                 SrwLockGuard lk(state_->lock);
                 fresh->status = state_->status;
             }
-            state_ = std::move(fresh);
+            state_->Release();
+            state_ = fresh;
             return;
         }
     }
     if (state_) state_->cancel.store(false);
 }
 
-void AppUpdater::SetNotifyCallback(std::function<void()> cb) {
+void AppUpdater::SetNotifyCallback(LightCallback<void()> cb) {
     SrwLockGuard lk(state_->lock);
-    state_->notifyCb = std::move(cb);
+    state_->notifyCb = cb;
 }
 
 UpdateStatus AppUpdater::GetStatus() const {
@@ -726,12 +748,12 @@ UpdateStatus AppUpdater::CheckForUpdatesSync() {
         WINMONITOR_GITHUB_OWNER_W + L"/" + WINMONITOR_GITHUB_REPO_W + L"/releases/latest";
 
     HttpFetchResult res{};
-    bool ok = FetchWithSystemProxyFallback(apiUrl, true, L"", nullptr, nullptr, nullptr, nullptr, res);
+    bool ok = FetchWithSystemProxyFallback(apiUrl, true, L"", nullptr, nullptr, nullptr, res);
     return ParseReleaseFetchResult(ok, res);
 }
 
 void AppUpdater::CheckForUpdatesAsync(bool silent) {
-    std::function<void()> savedCb;
+    LightCallback<void()> savedCb;
     {
         SrwLockGuard lk(state_->lock);
         savedCb = state_->notifyCb;
@@ -739,7 +761,7 @@ void AppUpdater::CheckForUpdatesAsync(bool silent) {
     CancelAndJoin();
     {
         SrwLockGuard lk(state_->lock);
-        state_->notifyCb = std::move(savedCb);
+        state_->notifyCb = savedCb;
     }
 
     UpdateStatus initSt{};
@@ -750,25 +772,27 @@ void AppUpdater::CheckForUpdatesAsync(bool silent) {
     }
 
     struct CheckCtx {
-        std::shared_ptr<SharedState> st;
+        SharedState* st;
         bool silent;
     };
+    state_->AddRef();
     auto* ctx = new CheckCtx{ state_, silent };
-    workerThread_ = CreateThread(nullptr, 0, [](LPVOID param) -> DWORD {
-        std::unique_ptr<CheckCtx> guard(static_cast<CheckCtx*>(param));
-        auto st = std::move(guard->st);
-        const bool silentMode = guard->silent;
+    workerThread_ = CreateThread(nullptr, 65536, [](LPVOID param) -> DWORD {
+        auto* rawCtx = static_cast<CheckCtx*>(param);
+        SharedState* st = rawCtx->st;
+        const bool silentMode = rawCtx->silent;
+        delete rawCtx;
+        struct StateRefGuard {
+            SharedState* p;
+            ~StateRefGuard() { if (p) p->Release(); }
+        } refGuard{ st };
 
         const std::wstring apiUrl =
             std::wstring(L"https://api.github.com/repos/") +
             WINMONITOR_GITHUB_OWNER_W + L"/" + WINMONITOR_GITHUB_REPO_W + L"/releases/latest";
 
         HttpFetchResult fetchRes{};
-        bool ok = FetchWithSystemProxyFallback(
-            apiUrl, true, L"", &st->cancel,
-            [&st](void* h) { st->SetActiveHttpSession(h); },
-            [&st](void* h) -> bool { return st->TakeActiveHttpSession(h); },
-            nullptr, fetchRes);
+        bool ok = FetchWithSystemProxyFallback(apiUrl, true, L"", st, nullptr, nullptr, fetchRes);
         if (st->cancel.load()) return 0;
 
         UpdateStatus res = ParseReleaseFetchResult(ok, fetchRes);
@@ -778,21 +802,24 @@ void AppUpdater::CheckForUpdatesAsync(bool silent) {
                 SrwLockGuard lk(st->lock);
                 st->status = res;
             }
+            // Always notify UI so workerThread_ is reaped and one-time WinHTTP/TLS pages are trimmed!
+            st->NotifyOnly();
             return 0;
         }
         st->PublishStatus(res);
         return 0;
-    }, ctx, 0, nullptr);
+    }, ctx, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (!workerThread_) {
+        state_->Release();
         delete ctx;
     }
 }
 
-void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
+void AppUpdater::DownloadAndApplyAsync(LightCallback<void()> onReadyToExitApp) {
     UpdateStatus cur = GetStatus();
     if (cur.phase != UpdatePhase::Available || cur.downloadUrl.empty()) return;
 
-    std::function<void()> savedCb;
+    LightCallback<void()> savedCb;
     {
         SrwLockGuard lk(state_->lock);
         savedCb = state_->notifyCb;
@@ -800,20 +827,26 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
     CancelAndJoin();
     {
         SrwLockGuard lk(state_->lock);
-        state_->notifyCb = std::move(savedCb);
+        state_->notifyCb = savedCb;
     }
 
     struct DlCtx {
-        std::shared_ptr<SharedState> st;
+        SharedState* st;
         UpdateStatus cur;
-        std::function<void()> onExit;
+        LightCallback<void()> onExit;
     };
-    auto* ctx = new DlCtx{ state_, std::move(cur), std::move(onReadyToExitApp) };
-    workerThread_ = CreateThread(nullptr, 0, [](LPVOID param) -> DWORD {
-        std::unique_ptr<DlCtx> guard(static_cast<DlCtx*>(param));
-        auto st = std::move(guard->st);
-        UpdateStatus cur = std::move(guard->cur);
-        std::function<void()> onExit = std::move(guard->onExit);
+    state_->AddRef();
+    auto* ctx = new DlCtx{ state_, std::move(cur), onReadyToExitApp };
+    workerThread_ = CreateThread(nullptr, 65536, [](LPVOID param) -> DWORD {
+        auto* rawCtx = static_cast<DlCtx*>(param);
+        SharedState* st = rawCtx->st;
+        UpdateStatus cur = std::move(rawCtx->cur);
+        LightCallback<void()> onExit = rawCtx->onExit;
+        delete rawCtx;
+        struct StateRefGuard {
+            SharedState* p;
+            ~StateRefGuard() { if (p) p->Release(); }
+        } refGuard{ st };
 
         cur.phase = UpdatePhase::Downloading;
         cur.error = UpdateError::None;
@@ -857,23 +890,28 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
             downloadTarget = std::wstring(tmpDir, tLen) + L"WinMonitor_update.exe";
         }
 
-        int lastReportedPct = -1;
+        struct DlProgressCtx {
+            SharedState* st;
+            UpdateStatus* cur;
+            int lastPct;
+        } progCtx{ st, &cur, -1 };
+
         HttpFetchResult dlRes{};
         bool ok = FetchWithSystemProxyFallback(
-            cur.downloadUrl, false, downloadTarget, &st->cancel,
-            [&st](void* h) { st->SetActiveHttpSession(h); },
-            [&st](void* h) -> bool { return st->TakeActiveHttpSession(h); },
-            [&](uint64_t got, uint64_t total) {
-                uint64_t denom = (total > 0) ? total : cur.assetSizeBytes;
+            cur.downloadUrl, false, downloadTarget, st,
+            [](void* raw, uint64_t got, uint64_t total) {
+                auto* pc = static_cast<DlProgressCtx*>(raw);
+                uint64_t denom = (total > 0) ? total : pc->cur->assetSizeBytes;
                 int pct = (denom > 0) ? static_cast<int>(std::min<uint64_t>(100, (got * 100ULL) / denom)) : 0;
-                if (pct != lastReportedPct) {
-                    lastReportedPct = pct;
-                    cur.downloadedBytes = got;
-                    if (denom > 0) cur.assetSizeBytes = denom;
-                    cur.progressPercent = pct;
-                    st->PublishStatus(cur);
+                if (pct != pc->lastPct) {
+                    pc->lastPct = pct;
+                    pc->cur->downloadedBytes = got;
+                    if (denom > 0) pc->cur->assetSizeBytes = denom;
+                    pc->cur->progressPercent = pct;
+                    pc->st->PublishStatus(*pc->cur);
                 }
             },
+            &progCtx,
             dlRes);
 
         if (st->cancel.load()) {
@@ -965,8 +1003,9 @@ void AppUpdater::DownloadAndApplyAsync(std::function<void()> onReadyToExitApp) {
             st->PublishStatus(cur);
         }
         return 0;
-    }, ctx, 0, nullptr);
+    }, ctx, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (!workerThread_) {
+        state_->Release();
         delete ctx;
     }
 }

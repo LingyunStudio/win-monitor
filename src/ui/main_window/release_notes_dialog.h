@@ -2,7 +2,6 @@
 
 #include "core/common.h"
 #include "core/updater.h"
-#include <functional>
 
 class ReleaseNotesDialog {
 public:
@@ -35,8 +34,8 @@ public:
         const UpdateStatus& status,
         float W, float H);
 
-    std::function<void()> onRequestDownload;
-    std::function<void()> onRequestCheck;
+    LightCallback<void()> onRequestDownload;
+    LightCallback<void()> onRequestCheck;
 
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);

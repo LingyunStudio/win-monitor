@@ -352,10 +352,11 @@ void NtTelemetryCollector::ParseCommandLineAttribution(
     }
 
     if (EqualsIgnoreCase(imageName, L"msedgewebview2.exe")) {
-        meta.attributedHostExe = ExtractCmdFlagValue(cmdLine, L"--webview-exe-name=");
-        meta.attributedHostPid = ParseMojoHostPid(cmdLine);
+        std::wstring hostExe = ExtractCmdFlagValue(cmdLine, L"--webview-exe-name=");
+        uint32_t hostPid     = ParseMojoHostPid(cmdLine);
 
         std::wstring userDataDir = ExtractCmdFlagValue(cmdLine, L"--user-data-dir=");
+        std::wstring attrPfn, attrHostPath, attrHostName, wvTag;
         if (!userDataDir.empty()) {
             const std::wstring_view needle = L"\\Packages\\";
             for (size_t i = 0; i + needle.size() < userDataDir.size(); ++i) {
@@ -365,7 +366,7 @@ void NtTelemetryCollector::ParseCommandLineAttribution(
                     std::wstring candidate = userDataDir.substr(
                         pfnStart, pfnEnd == std::wstring::npos ? userDataDir.size() - pfnStart : pfnEnd - pfnStart);
                     if (candidate.find(L'_') != std::wstring::npos) {
-                        meta.attributedPfn = candidate;
+                        attrPfn = std::move(candidate);
                     }
                     break;
                 }
@@ -378,17 +379,17 @@ void NtTelemetryCollector::ParseCommandLineAttribution(
                 EqualsIgnoreCase(std::wstring_view(cleanDir).substr(cleanDir.size() - 13), L".exe.webview2")) {
                 std::wstring candExe = cleanDir.substr(0, cleanDir.size() - 9); // strip ".WebView2"
                 if (FileExistsOnDisk(candExe)) {
-                    meta.attributedHostPath = std::move(candExe);
+                    attrHostPath = std::move(candExe);
                 }
             }
 
             // Tier 4b: Probe 1-2 parent dirs of userDataDir for --webview-exe-name
-            if (meta.attributedHostPath.empty() && !meta.attributedHostExe.empty()) {
+            if (attrHostPath.empty() && !hostExe.empty()) {
                 std::wstring probeDir = cleanDir;
                 for (int up = 0; up < 3 && !probeDir.empty(); ++up) {
-                    std::wstring candExe = probeDir + L"\\" + meta.attributedHostExe;
+                    std::wstring candExe = probeDir + L"\\" + hostExe;
                     if (FileExistsOnDisk(candExe)) {
-                        meta.attributedHostPath = std::move(candExe);
+                        attrHostPath = std::move(candExe);
                         break;
                     }
                     size_t slash = probeDir.find_last_of(L"\\/");
@@ -397,20 +398,35 @@ void NtTelemetryCollector::ParseCommandLineAttribution(
                 }
             }
 
-            meta.webviewUserDataTag = ToLowerW(userDataDir);
-            if (meta.webviewUserDataTag.size() > 140) {
-                meta.webviewUserDataTag = meta.webviewUserDataTag.substr(meta.webviewUserDataTag.size() - 140);
+            wvTag = ToLowerW(userDataDir);
+            if (wvTag.size() > 140) {
+                wvTag = wvTag.substr(wvTag.size() - 140);
             }
         }
 
         // Tier 4c: Registry App Paths lookup for --webview-exe-name (e.g. Outlook, Teams, WeChat)
-        if (meta.attributedHostPath.empty() && !meta.attributedHostExe.empty()) {
-            meta.attributedHostPath = LookupRegisteredAppPath(meta.attributedHostExe);
+        if (attrHostPath.empty() && !hostExe.empty()) {
+            attrHostPath = LookupRegisteredAppPath(hostExe);
         }
 
         // Tier 4d: Infer host friendly name from userDataDir folder if no PE description later
-        if (!userDataDir.empty() && meta.attributedPfn.empty()) {
-            meta.attributedHostName = InferAppFolderFromUserDataDir(userDataDir);
+        if (!userDataDir.empty() && attrPfn.empty()) {
+            attrHostName = InferAppFolderFromUserDataDir(userDataDir);
+        }
+
+        if (!hostExe.empty() || hostPid != 0 || !attrPfn.empty() ||
+            !wvTag.empty() || !attrHostPath.empty() || !attrHostName.empty()) {
+            auto& ext = meta.EnsureExt();
+            ext.attributedHostPid  = hostPid;
+            ext.attributedHostLower = ToLowerW(hostExe);
+            ext.attributedHostExe  = std::move(hostExe);
+            if (!attrPfn.empty()) {
+                ext.attributedPfnGroupKey = L"PFN:" + ToLowerW(attrPfn);
+                ext.attributedPfn = std::move(attrPfn);
+            }
+            ext.webviewUserDataTag = std::move(wvTag);
+            ext.attributedHostPath = std::move(attrHostPath);
+            ext.attributedHostName = std::move(attrHostName);
         }
 
         if (meta.roleLabel.empty()) {
@@ -444,6 +460,7 @@ void NtTelemetryCollector::ParseCommandLineAttribution(
 void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, ProcessStaticMeta& meta) {
     meta.pid = proc.pid;
     meta.createTime = proc.createTime;
+    meta.lowerImageName = ToLowerW(proc.imageName);
 
     if (proc.pid == 0) {
         meta.friendlyAppName = L"System Idle Process";
@@ -476,10 +493,9 @@ void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, 
             UINT32 pfnLen = 0;
             LONG rc = g_GetPackageFamilyName(hProc, &pfnLen, nullptr);
             if (rc == ERROR_INSUFFICIENT_BUFFER && pfnLen > 0 && pfnLen < 256) {
-                std::wstring pfn(pfnLen, L'\0');
-                if (g_GetPackageFamilyName(hProc, &pfnLen, pfn.data()) == ERROR_SUCCESS) {
-                    if (!pfn.empty() && pfn.back() == L'\0') pfn.pop_back();
-                    meta.packageFamilyName = std::move(pfn);
+                wchar_t pfnBuf[256]{};
+                if (g_GetPackageFamilyName(hProc, &pfnLen, pfnBuf) == ERROR_SUCCESS && pfnBuf[0] != L'\0') {
+                    meta.EnsureExt().packageFamilyName.assign(pfnBuf);
                 }
             }
         }
@@ -487,10 +503,9 @@ void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, 
             UINT32 aumidLen = 0;
             LONG rc = g_GetApplicationUserModelId(hProc, &aumidLen, nullptr);
             if (rc == ERROR_INSUFFICIENT_BUFFER && aumidLen > 0 && aumidLen < 256) {
-                std::wstring aumid(aumidLen, L'\0');
-                if (g_GetApplicationUserModelId(hProc, &aumidLen, aumid.data()) == ERROR_SUCCESS) {
-                    if (!aumid.empty() && aumid.back() == L'\0') aumid.pop_back();
-                    meta.aumid = std::move(aumid);
+                wchar_t aumidBuf[256]{};
+                if (g_GetApplicationUserModelId(hProc, &aumidLen, aumidBuf) == ERROR_SUCCESS && aumidBuf[0] != L'\0') {
+                    meta.EnsureExt().aumid.assign(aumidBuf);
                 }
             }
         }
@@ -575,10 +590,10 @@ void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, 
     if (!meta.fullPath.empty()) {
         meta.friendlyAppName = LookupExeDescription(meta.fullPath);
     }
-    if (!meta.attributedHostPath.empty()) {
-        std::wstring hostDesc = LookupExeDescription(meta.attributedHostPath);
+    if (meta.ext && !meta.ext->attributedHostPath.empty()) {
+        std::wstring hostDesc = LookupExeDescription(meta.ext->attributedHostPath);
         if (!hostDesc.empty()) {
-            meta.attributedHostName = std::move(hostDesc);
+            meta.ext->attributedHostName = std::move(hostDesc);
         }
     }
 
@@ -590,26 +605,44 @@ void NtTelemetryCollector::PopulateStaticMetaOnce(const RawProcessSample& proc, 
         }
         auto svcIt = servicePidMap_.find(proc.pid);
         if (svcIt != servicePidMap_.end() && !svcIt->second.empty()) {
-            meta.serviceNames = svcIt->second;
+            meta.EnsureExt().serviceNames = svcIt->second;
             if (meta.roleLabel.empty() || EqualsIgnoreCase(proc.imageName, L"svchost.exe")) {
                 meta.roleLabel = L"服务: " + svcIt->second;
             }
         }
     }
 
+    // Precompute primary group key once so UpdateFullTree does ZERO ToLowerW allocations per tick!
+    if (!meta.PackageFamilyName().empty()) {
+        meta.cachedGroupKey = L"PFN:" + ToLowerW(meta.PackageFamilyName());
+        meta.cachedGroupOrigin = 1;
+    } else if (!meta.Aumid().empty()) {
+        meta.cachedGroupKey = L"AUMID:" + ToLowerW(meta.Aumid());
+        meta.cachedGroupOrigin = 1;
+    } else if (!meta.fullPath.empty()) {
+        meta.cachedGroupKey = L"PATH:" + ToLowerW(meta.fullPath);
+        meta.cachedGroupOrigin = 4;
+    }
+
     // Tighten capacity once on creation to eliminate heap slack across 300+ processes
     meta.fullPath.shrink_to_fit();
     meta.friendlyAppName.shrink_to_fit();
-    meta.packageFamilyName.shrink_to_fit();
-    meta.aumid.shrink_to_fit();
     meta.commandLine.shrink_to_fit();
     meta.roleLabel.shrink_to_fit();
-    meta.attributedHostExe.shrink_to_fit();
-    meta.attributedPfn.shrink_to_fit();
-    meta.webviewUserDataTag.shrink_to_fit();
-    meta.attributedHostPath.shrink_to_fit();
-    meta.attributedHostName.shrink_to_fit();
-    meta.serviceNames.shrink_to_fit();
+    meta.cachedGroupKey.shrink_to_fit();
+    meta.lowerImageName.shrink_to_fit();
+    if (meta.ext) {
+        meta.ext->packageFamilyName.shrink_to_fit();
+        meta.ext->aumid.shrink_to_fit();
+        meta.ext->attributedHostExe.shrink_to_fit();
+        meta.ext->attributedHostLower.shrink_to_fit();
+        meta.ext->attributedPfn.shrink_to_fit();
+        meta.ext->attributedPfnGroupKey.shrink_to_fit();
+        meta.ext->webviewUserDataTag.shrink_to_fit();
+        meta.ext->attributedHostPath.shrink_to_fit();
+        meta.ext->attributedHostName.shrink_to_fit();
+        meta.ext->serviceNames.shrink_to_fit();
+    }
 }
 
 const ProcessStaticMeta* NtTelemetryCollector::GetStaticMeta(uint32_t pid, int64_t createTime) const noexcept {

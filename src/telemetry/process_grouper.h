@@ -153,8 +153,7 @@ public:
     const std::vector<ProcessGroupNode>& GetFullGroups() const noexcept { return fullGroups_; }
     const ProcessGroupNode* FindGroupByKey(const std::wstring& groupKey) const noexcept;
     const std::wstring& GetRowGroupKey(const FlatTableRow& row) const noexcept {
-        static const std::wstring kEmpty;
-        return (row.groupIndex < fullGroups_.size()) ? fullGroups_[row.groupIndex].groupKey : kEmpty;
+        return (row.groupIndex < fullGroups_.size()) ? fullGroups_[row.groupIndex].groupKey : emptyGroupKey_;
     }
 
     static bool IsCutoffProcess(std::wstring_view imageName, uint32_t pid) noexcept;
@@ -170,6 +169,7 @@ private:
 private:
     std::vector<ProcessGroupNode> fullGroups_;
     std::unordered_map<std::wstring, size_t> groupKeyToIndex_;
+    std::wstring emptyGroupKey_;
 
     // Reusable scratch containers to prevent per-tick heap churn/fragmentation
     struct HostExeCandidate {

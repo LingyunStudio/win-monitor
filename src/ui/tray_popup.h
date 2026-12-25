@@ -4,9 +4,9 @@
 #include "telemetry/nt_queries.h"
 
 struct TrayPopupData {
-    SystemSnapshot sys{};
-    NetUnitMode    netUnitMode  = NetUnitMode::AutoBytes;
-    bool           showDecimals = true;
+    OverlaySystemMetrics sys{};
+    NetUnitMode          netUnitMode  = NetUnitMode::AutoBytes;
+    bool                 showDecimals = true;
 };
 
 class TrayPopupWindow {

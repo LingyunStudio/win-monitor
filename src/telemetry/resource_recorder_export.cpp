@@ -1,5 +1,6 @@
 #include "telemetry/resource_recorder.h"
 #include "ui/icon_cache.h"
+#include "ui/ui_drawing.h"
 #include "core/i18n.h"
 #include <wincodec.h>
 #include <cmath>
@@ -99,92 +100,49 @@ float ComputeNiceScaleMax(float rawPeak, float floorMin, float hardCap = 0.0f) n
     return res;
 }
 
+void FormatMemMbCompactBuf(float mb, wchar_t* buf, size_t cap) noexcept {
+    if (mb >= 1024.0f) {
+        std::swprintf(buf, cap, L"%.2f GB", static_cast<double>(mb) / 1024.0);
+    } else if (mb >= 100.0f) {
+        std::swprintf(buf, cap, L"%.0f MB", static_cast<double>(mb));
+    } else {
+        std::swprintf(buf, cap, L"%.1f MB", static_cast<double>(mb));
+    }
+}
+
+void FormatDiskKbCompactBuf(float kb, wchar_t* buf, size_t cap) noexcept {
+    if (kb < 0.5f) {
+        wcsncpy_s(buf, cap, L"0 KB/s", _TRUNCATE);
+        return;
+    }
+    if (kb >= 1024.0f) {
+        float mb = kb / 1024.0f;
+        std::swprintf(buf, cap, mb >= 100.0f ? L"%.0f MB/s" : L"%.1f MB/s", static_cast<double>(mb));
+    } else {
+        std::swprintf(buf, cap, kb >= 100.0f ? L"%.0f KB/s" : L"%.1f KB/s", static_cast<double>(kb));
+    }
+}
+
+void FormatPctCompactBuf(float v, wchar_t* buf, size_t cap) noexcept {
+    std::swprintf(buf, cap, L"%.1f%%", static_cast<double>(v));
+}
+
 std::wstring FormatMemMbCompact(float mb) {
     wchar_t buf[32]{};
-    if (mb >= 1024.0f) {
-        std::swprintf(buf, 32, L"%.2f GB", static_cast<double>(mb) / 1024.0);
-    } else if (mb >= 100.0f) {
-        std::swprintf(buf, 32, L"%.0f MB", static_cast<double>(mb));
-    } else {
-        std::swprintf(buf, 32, L"%.1f MB", static_cast<double>(mb));
-    }
+    FormatMemMbCompactBuf(mb, buf, 32);
     return buf;
 }
 
 std::wstring FormatDiskKbCompact(float kb) {
     wchar_t buf[32]{};
-    if (kb < 0.5f) return L"0 KB/s";
-    if (kb >= 1024.0f) {
-        float mb = kb / 1024.0f;
-        if (mb >= 100.0f) std::swprintf(buf, 32, L"%.0f MB/s", static_cast<double>(mb));
-        else std::swprintf(buf, 32, L"%.1f MB/s", static_cast<double>(mb));
-    } else {
-        if (kb >= 100.0f) std::swprintf(buf, 32, L"%.0f KB/s", static_cast<double>(kb));
-        else std::swprintf(buf, 32, L"%.1f KB/s", static_cast<double>(kb));
-    }
+    FormatDiskKbCompactBuf(kb, buf, 32);
     return buf;
 }
 
-// Fritsch-Carlson monotone cubic Bezier path builder (silky smooth curves with ZERO overshoot!)
-void AddMonotoneSmoothCurve(
-    ID2D1GeometrySink* sink,
-    const std::vector<D2D1_POINT_2F>& pts,
-    float clampMinY,
-    float clampMaxY) {
-    const size_t n = pts.size();
-    if (n < 2) return;
-    if (n == 2) {
-        sink->AddLine(pts[1]);
-        return;
-    }
-
-    std::vector<float> d(n - 1, 0.0f);
-    for (size_t i = 0; i + 1 < n; ++i) {
-        float dx = pts[i + 1].x - pts[i].x;
-        d[i] = (dx > 1e-4f) ? ((pts[i + 1].y - pts[i].y) / dx) : 0.0f;
-    }
-
-    std::vector<float> m(n, 0.0f);
-    m[0]     = d[0];
-    m[n - 1] = d[n - 2];
-    for (size_t i = 1; i + 1 < n; ++i) {
-        if (d[i - 1] * d[i] <= 0.0f) {
-            m[i] = 0.0f;
-        } else {
-            m[i] = 0.5f * (d[i - 1] + d[i]);
-        }
-    }
-
-    for (size_t i = 0; i + 1 < n; ++i) {
-        if (std::abs(d[i]) < 1e-6f) {
-            m[i] = 0.0f;
-            m[i + 1] = 0.0f;
-        } else {
-            float a = m[i] / d[i];
-            float b = m[i + 1] / d[i];
-            float h2 = a * a + b * b;
-            if (h2 > 9.0f) {
-                float tau = 3.0f / std::sqrt(h2);
-                m[i]     = tau * a * d[i];
-                m[i + 1] = tau * b * d[i];
-            }
-        }
-    }
-
-    for (size_t i = 0; i + 1 < n; ++i) {
-        float dx = pts[i + 1].x - pts[i].x;
-        if (dx <= 1e-4f) {
-            sink->AddLine(pts[i + 1]);
-            continue;
-        }
-        float c1y = std::clamp(pts[i].y + m[i] * dx / 3.0f, clampMinY, clampMaxY);
-        float c2y = std::clamp(pts[i + 1].y - m[i + 1] * dx / 3.0f, clampMinY, clampMaxY);
-        sink->AddBezier(D2D1::BezierSegment(
-            D2D1::Point2F(pts[i].x + dx / 3.0f, c1y),
-            D2D1::Point2F(pts[i + 1].x - dx / 3.0f, c2y),
-            pts[i + 1]));
-    }
-}
+float ExpGetCpu(const AppMetricSample& s) noexcept { return s.cpuPercent; }
+float ExpGetMem(const AppMetricSample& s) noexcept { return s.memPrivateMb; }
+float ExpGetDisk(const AppMetricSample& s) noexcept { return s.diskIoKbPerSec; }
+float ExpGetCommit(const AppMetricSample& s) noexcept { return s.memCommitMb; }
 
 struct SessionKpiHighlights {
     float cpuPeak = 0.0f;
@@ -474,7 +432,7 @@ bool ResourceRecorder::ExportHtmlReport(const RecordingSession& sess, const std:
         "</div>\n",
         useZh ? "CPU 峰值占用" : "Peak CPU Usage", static_cast<double>(kpi.cpuPeak),
         useZh ? "均值" : "Avg", static_cast<double>(kpi.cpuAvgTop), EscapeHtml(WideToUtf8Exp(kpi.cpuPeakApp)).c_str(),
-        useZh ? "私有内存峰值" : "Peak Private Memory", WideToUtf8Exp(FormatMemMbCompact(kpi.memPeakMb)).c_str(),
+        useZh ? "内存峰值" : "Peak Memory", WideToUtf8Exp(FormatMemMbCompact(kpi.memPeakMb)).c_str(),
         useZh ? "均值" : "Avg", WideToUtf8Exp(FormatMemMbCompact(kpi.memAvgTopMb)).c_str(), EscapeHtml(WideToUtf8Exp(kpi.memPeakApp)).c_str(),
         deltaTone, useZh ? "最大内存变化 Δ" : "Max Memory Delta", static_cast<double>(kpi.maxSignedDeltaMb),
         EscapeHtml(WideToUtf8Exp(kpi.deltaApp)).c_str(),
@@ -492,136 +450,35 @@ bool ResourceRecorder::ExportHtmlReport(const RecordingSession& sess, const std:
     html += " — ";
     html += startTs;
     html += "</title>\n<style>\n";
-    html += R"CSS(
-:root {
-  --bg: #F3F4F7; --surface: #FFFFFF; --elev: #F8F9FB; --border: rgba(15,23,42,0.08);
-  --border-strong: rgba(15,23,42,0.16); --text: #111827; --text2: #4B5563; --muted: #6B7280;
-  --accent: #1F2329; --accent-soft: rgba(24,24,27,0.06); --grid: rgba(15,23,42,0.065);
-  --shadow: 0 4px 18px rgba(15,23,42,0.055), 0 1px 3px rgba(15,23,42,0.04);
-  --tip-bg: rgba(17,24,39,0.96); --tip-fg: #F8FAFC;
-  --up-bg: rgba(220,38,38,0.10); --up-fg: #DC2626;
-  --dn-bg: rgba(5,150,105,0.10); --dn-fg: #059669;
-  --blue: #2563EB; --purple: #7C3AED; --green: #059669; --cyan: #0891B2; --red: #DC2626;
-}
-html[data-theme="dark"] {
-  --bg: #12151B; --surface: #1B1F27; --elev: #222731; --border: rgba(255,255,255,0.075);
-  --border-strong: rgba(255,255,255,0.16); --text: #F3F4F6; --text2: #9CA3AF; --muted: #6B7280;
-  --accent: #E5E7EB; --accent-soft: rgba(255,255,255,0.08); --grid: rgba(255,255,255,0.065);
-  --shadow: 0 8px 24px rgba(0,0,0,0.34);
-  --tip-bg: rgba(10,13,18,0.97); --tip-fg: #F8FAFC;
-  --up-bg: rgba(248,113,113,0.16); --up-fg: #F87171;
-  --dn-bg: rgba(52,211,153,0.16); --dn-fg: #34D399;
-  --blue: #60A5FA; --purple: #A78BFA; --green: #34D399; --cyan: #22D3EE; --red: #F87171;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0; padding: 26px; background: var(--bg); color: var(--text);
-  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-  line-height: 1.45;
-}
-.wrap { max-width: 1380px; margin: 0 auto; }
-.header {
-  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 14px;
-  margin-bottom: 16px;
-}
-.title-row { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
-.brand-pill {
-  font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
-  padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--text2);
-  border: 1px solid var(--border);
-}
-.title { font-size: 22px; font-weight: 700; letter-spacing: -0.015em; margin: 0; }
-.meta { font-size: 12.5px; color: var(--text2); }
-.cpu-tag { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.btn {
-  border: 1px solid var(--border); background: var(--surface); color: var(--text);
-  padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 500; cursor: pointer;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.03); transition: all .14s;
-}
-.btn:hover { background: var(--elev); border-color: var(--border-strong); }
-.btn.active { background: var(--accent-soft); border-color: var(--border-strong); font-weight: 600; }
-.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
-@media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.kpi {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 11px;
-  padding: 13px 16px; box-shadow: var(--shadow); position: relative; overflow: hidden;
-}
-.kpi::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3.5px; border-radius: 0 3px 3px 0; }
-.kpi-blue::before { background: var(--blue); }
-.kpi-purple::before { background: var(--purple); }
-.kpi-green::before { background: var(--green); }
-.kpi-cyan::before { background: var(--cyan); }
-.kpi-red::before { background: var(--red); }
-.kpi-lbl { font-size: 11.8px; color: var(--text2); font-weight: 500; margin-bottom: 4px; }
-.kpi-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.kpi-red .kpi-val { color: var(--red); }
-.kpi-green .kpi-val { color: var(--green); }
-.kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.legend { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
-.chip {
-  display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px;
-  background: var(--surface); border: 1px solid var(--border); font-size: 12.5px; font-weight: 500;
-  cursor: pointer; user-select: none; box-shadow: 0 1px 2px rgba(0,0,0,0.03); transition: all .14s;
-}
-.chip:hover { border-color: var(--border-strong); transform: translateY(-1px); }
-.chip.off { opacity: 0.36; text-decoration: line-through; }
-.swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
-@media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-.card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-  padding: 15px 18px 13px; box-shadow: var(--shadow);
-}
-.card-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
-.card-title-wrap { display: inline-flex; align-items: center; gap: 8px; }
-.card-accent { width: 3.5px; height: 14px; border-radius: 2px; }
-.card-title { font-size: 14px; font-weight: 600; }
-.card-peak {
-  font-size: 11.5px; font-weight: 600; color: var(--text2); background: var(--elev);
-  border: 1px solid var(--border); padding: 2px 9px; border-radius: 999px; font-variant-numeric: tabular-nums;
-}
-.sub-tabs { display: inline-flex; gap: 3px; background: var(--elev); padding: 2.5px; border-radius: 7px; border: 1px solid var(--border); }
-.sub-tab {
-  border: 0; background: transparent; color: var(--text2); font-size: 11.5px; padding: 3px 9px;
-  border-radius: 5px; cursor: pointer; font-weight: 500;
-}
-.sub-tab.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,0.08); font-weight: 600; }
-.chart-box { position: relative; width: 100%; height: 245px; }
-.chart-box svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.axis-lbl { font-size: 10.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
-.grid-line { stroke: var(--grid); stroke-width: 1; stroke-dasharray: 3 3; }
-.grid-v { stroke: var(--grid); stroke-width: 1; opacity: 0.65; }
-.base-line { stroke: var(--border-strong); stroke-width: 1; opacity: 0.7; }
-.crosshair { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
-table { width: 100%; border-collapse: collapse; font-size: 12.8px; font-variant-numeric: tabular-nums; }
-th {
-  text-align: left; font-size: 11.8px; font-weight: 600; color: var(--text2);
-  padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--elev);
-}
-th.num, td.num { text-align: right; }
-td { padding: 10px 14px; border-bottom: 1px solid var(--border); }
-tr:last-child td { border-bottom: 0; }
-.muted { color: var(--muted); font-weight: 400; }
-.delta { display: inline-block; padding: 2px 8px; border-radius: 6px; font-weight: 600; font-size: 12px; }
-.delta-up { background: var(--up-bg); color: var(--up-fg); }
-.delta-down { background: var(--dn-bg); color: var(--dn-fg); }
-.delta-flat { background: var(--accent-soft); color: var(--text2); }
-#tooltip {
-  position: fixed; pointer-events: none; z-index: 999; display: none;
-  background: var(--tip-bg); color: var(--tip-fg); border: 1px solid rgba(255,255,255,0.14);
-  border-radius: 10px; padding: 9px 12px; font-size: 12px; min-width: 200px;
-  box-shadow: 0 12px 30px rgba(0,0,0,0.38); font-variant-numeric: tabular-nums; backdrop-filter: blur(8px);
-}
-.tip-hdr { font-weight: 600; margin-bottom: 6px; padding-bottom: 5px; border-bottom: 1px solid rgba(255,255,255,0.12); color: #CBD5E1; }
-.tip-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 3px 0; }
-.tip-name { display: inline-flex; align-items: center; gap: 6px; }
-.footer { text-align: center; font-size: 11.5px; color: var(--muted); margin-top: 14px; }
-@media print {
-  body { background: #FFF; padding: 10px; }
-  .toolbar { display: none; }
-  .card, .kpi { box-shadow: none; break-inside: avoid; }
-}
+    html += R"CSS(:root{--bg:#F3F4F7;--surface:#FFF;--elev:#F8F9FB;--border:rgba(15,23,42,.08);--border-strong:rgba(15,23,42,.16);--text:#111827;--text2:#4B5563;--muted:#6B7280;--accent:#1F2329;--accent-soft:rgba(24,24,27,.06);--grid:rgba(15,23,42,.065);--shadow:0 4px 18px rgba(15,23,42,.055),0 1px 3px rgba(15,23,42,.04);--tip-bg:rgba(17,24,39,.96);--tip-fg:#F8FAFC;--up-bg:rgba(220,38,38,.10);--up-fg:#DC2626;--dn-bg:rgba(5,150,105,.10);--dn-fg:#059669;--blue:#2563EB;--purple:#7C3AED;--green:#059669;--cyan:#0891B2;--red:#DC2626}
+html[data-theme="dark"]{--bg:#12151B;--surface:#1B1F27;--elev:#222731;--border:rgba(255,255,255,.075);--border-strong:rgba(255,255,255,.16);--text:#F3F4F6;--text2:#9CA3AF;--muted:#6B7280;--accent:#E5E7EB;--accent-soft:rgba(255,255,255,.08);--grid:rgba(255,255,255,.065);--shadow:0 8px 24px rgba(0,0,0,.34);--tip-bg:rgba(10,13,18,.97);--tip-fg:#F8FAFC;--up-bg:rgba(248,113,113,.16);--up-fg:#F87171;--dn-bg:rgba(52,211,153,.16);--dn-fg:#34D399;--blue:#60A5FA;--purple:#A78BFA;--green:#34D399;--cyan:#22D3EE;--red:#F87171}
+*{box-sizing:border-box}body{margin:0;padding:26px;background:var(--bg);color:var(--text);font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,-apple-system,sans-serif;line-height:1.45}
+.wrap{max-width:1380px;margin:0 auto}.header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:16px}
+.title-row{display:flex;align-items:center;gap:10px;margin-bottom:4px}.brand-pill{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 8px;border-radius:6px;background:var(--accent-soft);color:var(--text2);border:1px solid var(--border)}
+.title{font-size:22px;font-weight:700;letter-spacing:-.015em;margin:0}.meta{font-size:12.5px;color:var(--text2)}.cpu-tag{font-size:12px;color:var(--muted);margin-top:2px}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.btn{border:1px solid var(--border);background:var(--surface);color:var(--text);padding:6px 13px;border-radius:8px;font-size:12.5px;font-weight:500;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.03);transition:all .14s}
+.btn:hover{background:var(--elev);border-color:var(--border-strong)}.btn.active{background:var(--accent-soft);border-color:var(--border-strong);font-weight:600}
+.kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}@media(max-width:900px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:13px 16px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.kpi::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3.5px;border-radius:0 3px 3px 0}.kpi-blue::before{background:var(--blue)}.kpi-purple::before{background:var(--purple)}.kpi-green::before{background:var(--green)}.kpi-cyan::before{background:var(--cyan)}.kpi-red::before{background:var(--red)}
+.kpi-lbl{font-size:11.8px;color:var(--text2);font-weight:500;margin-bottom:4px}.kpi-val{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.kpi-red .kpi-val{color:var(--red)}.kpi-green .kpi-val{color:var(--green)}.kpi-sub{font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;align-items:center}.chip{display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;background:var(--surface);border:1px solid var(--border);font-size:12.5px;font-weight:500;cursor:pointer;user-select:none;box-shadow:0 1px 2px rgba(0,0,0,.03);transition:all .14s}
+.chip:hover{border-color:var(--border-strong);transform:translateY(-1px)}.chip.off{opacity:.36;text-decoration:line-through}.swatch{display:inline-block;width:9px;height:9px;border-radius:50%;flex-shrink:0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:16px}@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:15px 18px 13px;box-shadow:var(--shadow)}
+.card-hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px}.card-title-wrap{display:inline-flex;align-items:center;gap:8px}.card-accent{width:3.5px;height:14px;border-radius:2px}.card-title{font-size:14px;font-weight:600}
+.card-peak{font-size:11.5px;font-weight:600;color:var(--text2);background:var(--elev);border:1px solid var(--border);padding:2px 9px;border-radius:999px;font-variant-numeric:tabular-nums}
+.sub-tabs{display:inline-flex;gap:3px;background:var(--elev);padding:2.5px;border-radius:7px;border:1px solid var(--border)}.sub-tab{border:0;background:transparent;color:var(--text2);font-size:11.5px;padding:3px 9px;border-radius:5px;cursor:pointer;font-weight:500}
+.sub-tab.active{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.08);font-weight:600}
+.chart-box{position:relative;width:100%;height:245px}.chart-box svg{width:100%;height:100%;display:block;overflow:visible}.axis-lbl{font-size:10.5px;fill:var(--muted);font-variant-numeric:tabular-nums}
+.grid-line{stroke:var(--grid);stroke-width:1;stroke-dasharray:3 3}.grid-v{stroke:var(--grid);stroke-width:1;opacity:.65}.base-line{stroke:var(--border-strong);stroke-width:1;opacity:.7}.crosshair{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3;pointer-events:none}
+table{width:100%;border-collapse:collapse;font-size:12.8px;font-variant-numeric:tabular-nums}th{text-align:left;font-size:11.8px;font-weight:600;color:var(--text2);padding:10px 14px;border-bottom:1px solid var(--border);background:var(--elev)}
+th.num,td.num{text-align:right}td{padding:10px 14px;border-bottom:1px solid var(--border)}tr:last-child td{border-bottom:0}.muted{color:var(--muted);font-weight:400}
+.delta{display:inline-block;padding:2px 8px;border-radius:6px;font-weight:600;font-size:12px}.delta-up{background:var(--up-bg);color:var(--up-fg)}.delta-down{background:var(--dn-bg);color:var(--dn-fg)}.delta-flat{background:var(--accent-soft);color:var(--text2)}
+#tooltip{position:fixed;pointer-events:none;z-index:999;display:none;background:var(--tip-bg);color:var(--tip-fg);border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:9px 12px;font-size:12px;min-width:200px;box-shadow:0 12px 30px rgba(0,0,0,.38);font-variant-numeric:tabular-nums;backdrop-filter:blur(8px)}
+.tip-hdr{font-weight:600;margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid rgba(255,255,255,.12);color:#CBD5E1}.tip-row{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:3px 0}.tip-name{display:inline-flex;align-items:center;gap:6px}
+.footer{text-align:center;font-size:11.5px;color:var(--muted);margin-top:14px}@media print{body{background:#FFF;padding:10px}.toolbar{display:none}.card,.kpi{box-shadow:none;break-inside:avoid}}
 )CSS";
     html += "</style>\n</head>\n<body>\n<div class=\"wrap\">\n";
 
@@ -653,7 +510,7 @@ tr:last-child td { border-bottom: 0; }
     html += "</span></span><span class=\"card-peak\" id=\"peak-cpu\"></span></div><div class=\"chart-box\" id=\"chart-cpu\"></div></div>\n";
 
     html += "<div class=\"card\"><div class=\"card-hdr\"><span class=\"card-title-wrap\"><span class=\"card-accent\" style=\"background:var(--purple)\"></span><span class=\"card-title\">";
-    html += useZh ? "私有内存占用趋势 (Private Working Set)" : "Private Memory Usage (Working Set)";
+    html += useZh ? "内存占用趋势 (MB / GB)" : "Memory Usage (MB / GB)";
     html += "</span></span><span class=\"card-peak\" id=\"peak-mem\"></span></div><div class=\"chart-box\" id=\"chart-mem\"></div></div>\n";
 
     html += "<div class=\"card\"><div class=\"card-hdr\"><span class=\"card-title-wrap\"><span class=\"card-accent\" style=\"background:var(--green)\"></span><span class=\"card-title\">";
@@ -674,7 +531,7 @@ tr:last-child td { border-bottom: 0; }
     html += "</th><th class=\"num\">";
     html += useZh ? "CPU 平均 / 峰值" : "CPU Avg / Peak";
     html += "</th><th class=\"num\">";
-    html += useZh ? "私有内存 平均 / 峰值" : "Memory Avg / Peak";
+    html += useZh ? "内存 平均 / 峰值" : "Memory Avg / Peak";
     html += "</th><th class=\"num\">";
     html += useZh ? "内存变化 Δ" : "Mem Delta";
     html += "</th><th class=\"num\">";
@@ -692,260 +549,32 @@ tr:last-child td { border-bottom: 0; }
     html += ";\nconst USE_ZH = ";
     html += useZh ? "true" : "false";
     html += ";\n";
-    html += R"JS(
-let showSys = false;
-let extraMetric = 'commit';
-let hoverIdx = -1;
-const visible = DATA.targets.map(t => t.visible !== false);
-
-function isDark() { return document.documentElement.getAttribute('data-theme') === 'dark'; }
-function colOf(i) { return isDark() ? DATA.targets[i].colorDark : DATA.targets[i].colorLight; }
-function fmtMem(mb) { return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : (mb >= 100 ? mb.toFixed(0) : mb.toFixed(1)) + ' MB'; }
-function fmtDisk(kb) { return kb >= 1024 ? (kb / 1024).toFixed(2) + ' MB/s' : (kb >= 100 ? kb.toFixed(0) : kb.toFixed(1)) + ' KB/s'; }
-function niceMax(peak, floorMin, cap) {
-  let v = Math.max(peak * 1.18, floorMin);
-  if (cap && v > cap) v = cap;
-  const p = Math.pow(10, Math.floor(Math.log10(v)));
-  const f = v / p;
-  const nf = f <= 1 ? 1 : f <= 1.5 ? 1.5 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 3 ? 3 : f <= 4 ? 4 : f <= 5 ? 5 : f <= 8 ? 8 : 10;
-  let r = nf * p;
-  if (cap && r > cap) r = cap;
-  return r;
-}
-function fmtElapsed(sec) {
-  const s = Math.max(0, Math.round(sec));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  const p2 = n => (n < 10 ? '0' : '') + n;
-  return h > 0 ? (h + ':' + p2(m) + ':' + p2(r)) : (p2(m) + ':' + p2(r));
-}
-function monotonePath(pts, minY, maxY) {
-  const n = pts.length;
-  if (n === 0) return '';
-  if (n === 1) return 'M' + pts[0][0].toFixed(1) + ',' + pts[0][1].toFixed(1);
-  if (n === 2) return 'M' + pts[0][0].toFixed(1) + ',' + pts[0][1].toFixed(1) + ' L' + pts[1][0].toFixed(1) + ',' + pts[1][1].toFixed(1);
-  const d = new Array(n - 1);
-  for (let i = 0; i < n - 1; i++) {
-    const dx = pts[i + 1][0] - pts[i][0];
-    d[i] = dx > 1e-4 ? (pts[i + 1][1] - pts[i][1]) / dx : 0;
-  }
-  const m = new Array(n);
-  m[0] = d[0]; m[n - 1] = d[n - 2];
-  for (let i = 1; i < n - 1; i++) m[i] = (d[i - 1] * d[i] <= 0) ? 0 : 0.5 * (d[i - 1] + d[i]);
-  for (let i = 0; i < n - 1; i++) {
-    if (Math.abs(d[i]) < 1e-6) { m[i] = 0; m[i + 1] = 0; }
-    else {
-      const a = m[i] / d[i], b = m[i + 1] / d[i], h2 = a * a + b * b;
-      if (h2 > 9) { const t = 3 / Math.sqrt(h2); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
-    }
-  }
-  const clampY = y => Math.max(minY, Math.min(maxY, y));
-  let s = 'M' + pts[0][0].toFixed(1) + ',' + pts[0][1].toFixed(1);
-  for (let i = 0; i < n - 1; i++) {
-    const dx = pts[i + 1][0] - pts[i][0];
-    const c1x = pts[i][0] + dx / 3, c1y = clampY(pts[i][1] + m[i] * dx / 3);
-    const c2x = pts[i + 1][0] - dx / 3, c2y = clampY(pts[i + 1][1] - m[i + 1] * dx / 3);
-    s += ' C' + c1x.toFixed(1) + ',' + c1y.toFixed(1) + ' ' + c2x.toFixed(1) + ',' + c2y.toFixed(1) + ' ' +
-         pts[i + 1][0].toFixed(1) + ',' + pts[i + 1][1].toFixed(1);
-  }
-  return s;
-}
-
-function renderLegend() {
-  const el = document.getElementById('legend');
-  el.innerHTML = '';
-  DATA.targets.forEach((t, i) => {
-    const chip = document.createElement('div');
-    chip.className = 'chip' + (visible[i] ? '' : ' off');
-    chip.innerHTML = '<span class="swatch" style="background:' + colOf(i) + '"></span><span></span>';
-    chip.lastChild.textContent = t.name;
-    chip.onclick = () => {
-      if (visible[i] && visible.filter(Boolean).length <= 1) return;
-      visible[i] = !visible[i];
-      renderAll();
-    };
-    el.appendChild(chip);
-  });
-}
-
-function drawChart(containerId, metricKey, fmtVal, floorMin, hardCap, peakElId, sysArr) {
-  const box = document.getElementById(containerId);
-  const W = Math.max(320, box.clientWidth || 580);
-  const H = Math.max(190, box.clientHeight || 245);
-  const padL = 62, padR = 14, padT = 14, padB = 26;
-  const cw = W - padL - padR, ch = H - padT - padB;
-  const N = DATA.t.length;
-  if (N === 0) return;
-
-  let rawPeak = 0, peakSeries = -1, peakK = -1;
-  DATA.series.forEach((s, i) => {
-    if (!visible[i]) return;
-    const arr = s[metricKey];
-    for (let k = 0; k < arr.length; k++) {
-      if (arr[k] > rawPeak) { rawPeak = arr[k]; peakSeries = i; peakK = k; }
-    }
-  });
-  let sysPeak = 0;
-  if (showSys && sysArr) {
-    for (let k = 0; k < sysArr.length; k++) if (sysArr[k] > sysPeak) sysPeak = sysArr[k];
-  }
-  const yMax = niceMax(Math.max(rawPeak, sysPeak), floorMin, hardCap);
-  if (peakElId) {
-    document.getElementById(peakElId).textContent = (USE_ZH ? '峰值 ' : 'Peak ') + fmtVal(rawPeak);
-  }
-
-  const xOf = k => padL + (N > 1 ? (k / (N - 1)) * cw : cw * 0.5);
-  const yOf = v => padT + ch - Math.min(1, Math.max(0, v / yMax)) * ch;
-  const activeCount = visible.filter(Boolean).length;
-  const topOp = activeCount === 1 ? '0.24' : (activeCount === 2 ? '0.16' : '0.11');
-
-  let defs = '<defs>';
-  DATA.series.forEach((_, i) => {
-    if (!visible[i]) return;
-    const col = colOf(i);
-    defs += '<linearGradient id="g-' + containerId + '-' + i + '" x1="0" y1="0" x2="0" y2="1">' +
-            '<stop offset="0%" stop-color="' + col + '" stop-opacity="' + topOp + '"/>' +
-            '<stop offset="65%" stop-color="' + col + '" stop-opacity="0.03"/>' +
-            '<stop offset="100%" stop-color="' + col + '" stop-opacity="0"/>' +
-            '</linearGradient>';
-  });
-  defs += '</defs>';
-
-  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '">' + defs;
-  // Horizontal dashed grid + Y labels
-  for (let g = 0; g <= 4; g++) {
-    const val = (yMax * g) / 4;
-    const y = yOf(val);
-    svg += '<line class="' + (g === 0 ? 'base-line' : 'grid-line') + '" x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '"/>';
-    svg += '<text class="axis-lbl" x="' + (padL - 8) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end">' + fmtVal(val) + '</text>';
-  }
-  // Vertical time guides + X labels
-  const xTicks = Math.min(5, N);
-  for (let i = 0; i < xTicks; i++) {
-    const k = xTicks > 1 ? Math.round((i * (N - 1)) / (xTicks - 1)) : 0;
-    const x = xOf(k);
-    if (i > 0 && i < xTicks - 1) {
-      svg += '<line class="grid-v" x1="' + x.toFixed(1) + '" y1="' + padT + '" x2="' + x.toFixed(1) + '" y2="' + (padT + ch) + '"/>';
-    }
-    const anchor = i === 0 ? 'start' : (i === xTicks - 1 ? 'end' : 'middle');
-    svg += '<text class="axis-lbl" x="' + x.toFixed(1) + '" y="' + (H - 5) + '" text-anchor="' + anchor + '">' + DATA.clock[k] + '</text>';
-  }
-
-  // Optional System Baseline
-  if (showSys && sysArr && N > 1) {
-    const sPts = sysArr.map((v, k) => [xOf(k), yOf(v)]);
-    svg += '<path fill="none" stroke="var(--muted)" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.65" d="' + monotonePath(sPts, padT, padT + ch) + '"/>';
-  }
-
-  // App series (smooth monotone cubic Bezier + luminous vertical gradient fill)
-  DATA.series.forEach((s, i) => {
-    if (!visible[i]) return;
-    const arr = s[metricKey];
-    const col = colOf(i);
-    if (N === 1) {
-      svg += '<circle cx="' + xOf(0).toFixed(1) + '" cy="' + yOf(arr[0]).toFixed(1) + '" r="4" fill="' + col + '"/>';
-      return;
-    }
-    const pts = arr.map((v, k) => [xOf(k), yOf(v)]);
-    const dLine = monotonePath(pts, padT, padT + ch);
-    const dArea = dLine + ' L' + xOf(N - 1).toFixed(1) + ',' + (padT + ch).toFixed(1) +
-                  ' L' + xOf(0).toFixed(1) + ',' + (padT + ch).toFixed(1) + ' Z';
-    svg += '<path fill="url(#g-' + containerId + '-' + i + ')" d="' + dArea + '"/>';
-    svg += '<path fill="none" stroke="' + col + '" stroke-width="2.15" stroke-linejoin="round" stroke-linecap="round" d="' + dLine + '"/>';
-  });
-
-  // Highlight global peak dot when not hovering
-  if (hoverIdx < 0 && peakSeries >= 0 && peakK >= 0 && rawPeak > 0) {
-    const px = xOf(peakK), py = yOf(rawPeak), pc = colOf(peakSeries);
-    svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="7" fill="' + pc + '" fill-opacity="0.22"/>';
-    svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="3.6" fill="' + pc + '" stroke="var(--surface)" stroke-width="1.8"/>';
-  }
-
-  // Synchronized crosshair
-  if (hoverIdx >= 0 && hoverIdx < N) {
-    const cx = xOf(hoverIdx);
-    svg += '<line class="crosshair" x1="' + cx.toFixed(1) + '" y1="' + padT + '" x2="' + cx.toFixed(1) + '" y2="' + (padT + ch) + '"/>';
-    DATA.series.forEach((s, i) => {
-      if (!visible[i]) return;
-      const cy = yOf(s[metricKey][hoverIdx]);
-      svg += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.2" fill="' + colOf(i) + '" stroke="var(--surface)" stroke-width="1.8"/>';
-    });
-  }
-
-  svg += '<rect class="hit" x="' + padL + '" y="' + padT + '" width="' + cw + '" height="' + ch + '" fill="transparent" style="cursor:crosshair"/>';
-  svg += '</svg>';
-  box.innerHTML = svg;
-
-  const hit = box.querySelector('.hit');
-  hit.onmousemove = e => {
-    const rect = hit.getBoundingClientRect();
-    const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
-    const idx = Math.round(frac * (N - 1));
-    if (idx !== hoverIdx) { hoverIdx = idx; renderCharts(); }
-    showTooltip(e.clientX, e.clientY, idx, metricKey, fmtVal, sysArr);
-  };
-  hit.onmouseleave = () => {
-    hoverIdx = -1;
-    document.getElementById('tooltip').style.display = 'none';
-    renderCharts();
-  };
-}
-
-function showTooltip(mx, my, idx, metricKey, fmtVal, sysArr) {
-  const tip = document.getElementById('tooltip');
-  let h = '<div class="tip-hdr">' + DATA.clock[idx] + ' (+' + fmtElapsed(DATA.t[idx]) + ')</div>';
-  DATA.targets.forEach((t, i) => {
-    if (!visible[i]) return;
-    h += '<div class="tip-row"><span class="tip-name"><span class="swatch" style="background:' + colOf(i) + '"></span>' +
-         t.name.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</span><strong>' + fmtVal(DATA.series[i][metricKey][idx]) + '</strong></div>';
-  });
-  if (showSys && sysArr) {
-    h += '<div class="tip-row" style="opacity:.75;margin-top:4px;border-top:1px solid rgba(255,255,255,.1);padding-top:4px"><span>' +
-         (USE_ZH ? '系统总计' : 'System Total') + '</span><span>' + fmtVal(sysArr[idx]) + '</span></div>';
-  }
-  tip.innerHTML = h;
-  tip.style.display = 'block';
-  const tw = tip.offsetWidth, th = tip.offsetHeight;
-  let tx = mx + 14, ty = my + 14;
-  if (tx + tw > window.innerWidth - 10) tx = mx - tw - 14;
-  if (ty + th > window.innerHeight - 10) ty = my - th - 14;
-  tip.style.left = Math.max(8, tx) + 'px';
-  tip.style.top  = Math.max(8, ty) + 'px';
-}
-
-function renderCharts() {
-  drawChart('chart-cpu', 'cpu', v => v.toFixed(1) + '%', 10, 100, 'peak-cpu', DATA.sysCpu);
-  drawChart('chart-mem', 'mem', fmtMem, 32, 0, 'peak-mem', null);
-  drawChart('chart-disk', 'disk', fmtDisk, 16, 0, 'peak-disk', null);
-  if (extraMetric === 'commit') {
-    drawChart('chart-extra', 'commit', fmtMem, 32, 0, null, null);
-  } else if (extraMetric === 'threads') {
-    drawChart('chart-extra', 'threads', v => Math.round(v) + '', 10, 0, null, null);
-  } else {
-    drawChart('chart-extra', 'handles', v => Math.round(v) + '', 50, 0, null, null);
-  }
-}
-
-function renderAll() { renderLegend(); renderCharts(); }
-
-document.getElementById('btnSys').onclick = function() {
-  showSys = !showSys;
-  this.classList.toggle('active', showSys);
-  this.textContent = USE_ZH ? ('系统基线: ' + (showSys ? '开' : '关')) : ('System Baseline: ' + (showSys ? 'On' : 'Off'));
-  renderCharts();
-};
-document.getElementById('btnTheme').onclick = () => {
-  document.documentElement.setAttribute('data-theme', isDark() ? 'light' : 'dark');
-  renderAll();
-};
-document.querySelectorAll('#extraTabs .sub-tab').forEach(btn => {
-  btn.onclick = () => {
-    extraMetric = btn.getAttribute('data-m');
-    document.querySelectorAll('#extraTabs .sub-tab').forEach(b => b.classList.toggle('active', b === btn));
-    renderCharts();
-  };
-});
-window.addEventListener('resize', renderCharts);
-renderAll();
+    html += R"JS(let showSys=false,extraMetric='commit',hoverIdx=-1;const visible=DATA.targets.map(t=>t.visible!==false);
+const isDark=()=>document.documentElement.getAttribute('data-theme')==='dark';
+const colOf=i=>isDark()?DATA.targets[i].colorDark:DATA.targets[i].colorLight;
+const fmtMem=mb=>mb>=1024?(mb/1024).toFixed(2)+' GB':(mb>=100?mb.toFixed(0):mb.toFixed(1))+' MB';
+const fmtDisk=kb=>kb>=1024?(kb/1024).toFixed(2)+' MB/s':(kb>=100?kb.toFixed(0):kb.toFixed(1))+' KB/s';
+function niceMax(peak,floorMin,cap){let v=Math.max(peak*1.18,floorMin);if(cap&&v>cap)v=cap;const p=Math.pow(10,Math.floor(Math.log10(v))),f=v/p,nf=f<=1?1:f<=1.5?1.5:f<=2?2:f<=2.5?2.5:f<=3?3:f<=4?4:f<=5?5:f<=8?8:10;let r=nf*p;return cap&&r>cap?cap:r;}
+function fmtElapsed(sec){const s=Math.max(0,Math.round(sec)),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),r=s%60,p2=n=>(n<10?'0':'')+n;return h>0?(h+':'+p2(m)+':'+p2(r)):(p2(m)+':'+p2(r));}
+function monotonePath(pts,minY,maxY){const n=pts.length;if(!n)return '';if(n===1)return 'M'+pts[0][0].toFixed(1)+','+pts[0][1].toFixed(1);if(n===2)return 'M'+pts[0][0].toFixed(1)+','+pts[0][1].toFixed(1)+' L'+pts[1][0].toFixed(1)+','+pts[1][1].toFixed(1);const d=new Array(n-1);for(let i=0;i<n-1;i++){const dx=pts[i+1][0]-pts[i][0];d[i]=dx>1e-4?(pts[i+1][1]-pts[i][1])/dx:0;}const m=new Array(n);m[0]=d[0];m[n-1]=d[n-2];for(let i=1;i<n-1;i++)m[i]=(d[i-1]*d[i]<=0)?0:.5*(d[i-1]+d[i]);for(let i=0;i<n-1;i++){if(Math.abs(d[i])<1e-6){m[i]=0;m[i+1]=0;}else{const a=m[i]/d[i],b=m[i+1]/d[i],h2=a*a+b*b;if(h2>9){const t=3/Math.sqrt(h2);m[i]=t*a*d[i];m[i+1]=t*b*d[i];}}}const clampY=y=>Math.max(minY,Math.min(maxY,y));let s='M'+pts[0][0].toFixed(1)+','+pts[0][1].toFixed(1);for(let i=0;i<n-1;i++){const dx=pts[i+1][0]-pts[i][0],c1x=pts[i][0]+dx/3,c1y=clampY(pts[i][1]+m[i]*dx/3),c2x=pts[i+1][0]-dx/3,c2y=clampY(pts[i+1][1]-m[i+1]*dx/3);s+=' C'+c1x.toFixed(1)+','+c1y.toFixed(1)+' '+c2x.toFixed(1)+','+c2y.toFixed(1)+' '+pts[i+1][0].toFixed(1)+','+pts[i+1][1].toFixed(1);}return s;}
+function renderLegend(){const el=document.getElementById('legend');el.innerHTML='';DATA.targets.forEach((t,i)=>{const chip=document.createElement('div');chip.className='chip'+(visible[i]?'':' off');chip.innerHTML='<span class="swatch" style="background:'+colOf(i)+'"></span><span></span>';chip.lastChild.textContent=t.name;chip.onclick=()=>{if(visible[i]&&visible.filter(Boolean).length<=1)return;visible[i]=!visible[i];renderAll();};el.appendChild(chip);});}
+function drawChart(containerId,metricKey,fmtVal,floorMin,hardCap,peakElId,sysArr){const box=document.getElementById(containerId),W=Math.max(320,box.clientWidth||580),H=Math.max(190,box.clientHeight||245),padL=62,padR=14,padT=14,padB=26,cw=W-padL-padR,ch=H-padT-padB,N=DATA.t.length;if(!N)return;let rawPeak=0,peakSeries=-1,peakK=-1;DATA.series.forEach((s,i)=>{if(!visible[i])return;const arr=s[metricKey];for(let k=0;k<arr.length;k++)if(arr[k]>rawPeak){rawPeak=arr[k];peakSeries=i;peakK=k;}});let sysPeak=0;if(showSys&&sysArr)for(let k=0;k<sysArr.length;k++)if(sysArr[k]>sysPeak)sysPeak=sysArr[k];const yMax=niceMax(Math.max(rawPeak,sysPeak),floorMin,hardCap);if(peakElId)document.getElementById(peakElId).textContent=(USE_ZH?'峰值 ':'Peak ')+fmtVal(rawPeak);const xOf=k=>padL+(N>1?(k/(N-1))*cw:cw*.5),yOf=v=>padT+ch-Math.min(1,Math.max(0,v/yMax))*ch,ac=visible.filter(Boolean).length,topOp=ac===1?'0.24':(ac===2?'0.16':'0.11');
+let defs='<defs>';DATA.series.forEach((_,i)=>{if(!visible[i])return;const col=colOf(i);defs+='<linearGradient id="g-'+containerId+'-'+i+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="'+col+'" stop-opacity="'+topOp+'"/><stop offset="65%" stop-color="'+col+'" stop-opacity="0.03"/><stop offset="100%" stop-color="'+col+'" stop-opacity="0"/></linearGradient>';});defs+='</defs>';
+let svg='<svg viewBox="0 0 '+W+' '+H+'">'+defs;for(let g=0;g<=4;g++){const val=(yMax*g)/4,y=yOf(val);svg+='<line class="'+(g===0?'base-line':'grid-line')+'" x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'"/><text class="axis-lbl" x="'+(padL-8)+'" y="'+(y+3.5).toFixed(1)+'" text-anchor="end">'+fmtVal(val)+'</text>';}
+const xTicks=Math.min(5,N);for(let i=0;i<xTicks;i++){const k=xTicks>1?Math.round((i*(N-1))/(xTicks-1)):0,x=xOf(k);if(i>0&&i<xTicks-1)svg+='<line class="grid-v" x1="'+x.toFixed(1)+'" y1="'+padT+'" x2="'+x.toFixed(1)+'" y2="'+(padT+ch)+'"/>';svg+='<text class="axis-lbl" x="'+x.toFixed(1)+'" y="'+(H-5)+'" text-anchor="'+(i===0?'start':(i===xTicks-1?'end':'middle'))+'">'+DATA.clock[k]+'</text>';}
+if(showSys&&sysArr&&N>1){const sPts=sysArr.map((v,k)=>[xOf(k),yOf(v)]);svg+='<path fill="none" stroke="var(--muted)" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.65" d="'+monotonePath(sPts,padT,padT+ch)+'"/>';}
+DATA.series.forEach((s,i)=>{if(!visible[i])return;const arr=s[metricKey],col=colOf(i);if(N===1){svg+='<circle cx="'+xOf(0).toFixed(1)+'" cy="'+yOf(arr[0]).toFixed(1)+'" r="4" fill="'+col+'"/>';return;}const pts=arr.map((v,k)=>[xOf(k),yOf(v)]),dLine=monotonePath(pts,padT,padT+ch),dArea=dLine+' L'+xOf(N-1).toFixed(1)+','+(padT+ch).toFixed(1)+' L'+xOf(0).toFixed(1)+','+(padT+ch).toFixed(1)+' Z';svg+='<path fill="url(#g-'+containerId+'-'+i+')" d="'+dArea+'"/><path fill="none" stroke="'+col+'" stroke-width="2.15" stroke-linejoin="round" stroke-linecap="round" d="'+dLine+'"/>';});
+if(hoverIdx<0&&peakSeries>=0&&peakK>=0&&rawPeak>0){const px=xOf(peakK),py=yOf(rawPeak),pc=colOf(peakSeries);svg+='<circle cx="'+px.toFixed(1)+'" cy="'+py.toFixed(1)+'" r="7" fill="'+pc+'" fill-opacity="0.22"/><circle cx="'+px.toFixed(1)+'" cy="'+py.toFixed(1)+'" r="3.6" fill="'+pc+'" stroke="var(--surface)" stroke-width="1.8"/>';}
+if(hoverIdx>=0&&hoverIdx<N){const cx=xOf(hoverIdx);svg+='<line class="crosshair" x1="'+cx.toFixed(1)+'" y1="'+padT+'" x2="'+cx.toFixed(1)+'" y2="'+(padT+ch)+'"/>';DATA.series.forEach((s,i)=>{if(!visible[i])return;svg+='<circle cx="'+cx.toFixed(1)+'" cy="'+yOf(s[metricKey][hoverIdx]).toFixed(1)+'" r="4.2" fill="'+colOf(i)+'" stroke="var(--surface)" stroke-width="1.8"/>';});}
+svg+='<rect class="hit" x="'+padL+'" y="'+padT+'" width="'+cw+'" height="'+ch+'" fill="transparent" style="cursor:crosshair"/></svg>';box.innerHTML=svg;
+const hit=box.querySelector('.hit');hit.onmousemove=e=>{const rect=hit.getBoundingClientRect(),frac=Math.min(1,Math.max(0,(e.clientX-rect.left)/Math.max(1,rect.width))),idx=Math.round(frac*(N-1));if(idx!==hoverIdx){hoverIdx=idx;renderCharts();}showTooltip(e.clientX,e.clientY,idx,metricKey,fmtVal,sysArr);};hit.onmouseleave=()=>{hoverIdx=-1;document.getElementById('tooltip').style.display='none';renderCharts();};}
+function showTooltip(mx,my,idx,metricKey,fmtVal,sysArr){const tip=document.getElementById('tooltip');let h='<div class="tip-hdr">'+DATA.clock[idx]+' (+'+fmtElapsed(DATA.t[idx])+')</div>';DATA.targets.forEach((t,i)=>{if(!visible[i])return;h+='<div class="tip-row"><span class="tip-name"><span class="swatch" style="background:'+colOf(i)+'"></span>'+t.name.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</span><strong>'+fmtVal(DATA.series[i][metricKey][idx])+'</strong></div>';});if(showSys&&sysArr)h+='<div class="tip-row" style="opacity:.75;margin-top:4px;border-top:1px solid rgba(255,255,255,.1);padding-top:4px"><span>'+(USE_ZH?'系统总计':'System Total')+'</span><span>'+fmtVal(sysArr[idx])+'</span></div>';tip.innerHTML=h;tip.style.display='block';const tw=tip.offsetWidth,th=tip.offsetHeight;let tx=mx+14,ty=my+14;if(tx+tw>window.innerWidth-10)tx=mx-tw-14;if(ty+th>window.innerHeight-10)ty=my-th-14;tip.style.left=Math.max(8,tx)+'px';tip.style.top=Math.max(8,ty)+'px';}
+function renderCharts(){drawChart('chart-cpu','cpu',v=>v.toFixed(1)+'%',10,100,'peak-cpu',DATA.sysCpu);drawChart('chart-mem','mem',fmtMem,32,0,'peak-mem',null);drawChart('chart-disk','disk',fmtDisk,16,0,'peak-disk',null);if(extraMetric==='commit')drawChart('chart-extra','commit',fmtMem,32,0,null,null);else if(extraMetric==='threads')drawChart('chart-extra','threads',v=>Math.round(v)+'',10,0,null,null);else drawChart('chart-extra','handles',v=>Math.round(v)+'',50,0,null,null);}
+function renderAll(){renderLegend();renderCharts();}
+document.getElementById('btnSys').onclick=function(){showSys=!showSys;this.classList.toggle('active',showSys);this.textContent=USE_ZH?('系统基线: '+(showSys?'开':'关')):('System Baseline: '+(showSys?'On':'Off'));renderCharts();};
+document.getElementById('btnTheme').onclick=()=>{document.documentElement.setAttribute('data-theme',isDark()?'light':'dark');renderAll();};
+document.querySelectorAll('#extraTabs .sub-tab').forEach(btn=>{btn.onclick=()=>{extraMetric=btn.getAttribute('data-m');document.querySelectorAll('#extraTabs .sub-tab').forEach(b=>b.classList.toggle('active',b===btn));renderCharts();};});
+window.addEventListener('resize',renderCharts);renderAll();
 </script>
 </body>
 </html>
@@ -1151,7 +780,7 @@ bool ResourceRecorder::ExportPngChartReport(
                                 ((kpi.maxSignedDeltaMb <= -10.0f) ? theme.green : theme.cyan);
         KpiSpec specs[4] = {
             { useZh ? L"CPU 峰值占用" : L"Peak CPU Usage",        b1,                                      s1,            theme.chartBlue, false },
-            { useZh ? L"私有内存峰值" : L"Peak Private Memory",   FormatMemMbCompact(kpi.memPeakMb),       s2,            theme.purple,    false },
+            { useZh ? L"内存峰值" : L"Peak Memory",   FormatMemMbCompact(kpi.memPeakMb),       s2,            theme.purple,    false },
             { useZh ? L"最大内存变化 Δ" : L"Max Memory Delta",    b3,                                      kpi.deltaApp,  deltaCol,        std::abs(kpi.maxSignedDeltaMb) >= 10.0f },
             { useZh ? L"磁盘 I/O 峰值" : L"Peak Disk I/O",        FormatDiskKbCompact(kpi.diskPeakKb),     s4,            theme.green,     false }
         };
@@ -1244,8 +873,12 @@ bool ResourceRecorder::ExportPngChartReport(
     const float cellW      = (W - pad * 2.0f - gap) * 0.5f;
     const float cellH      = (gridBottom - gridTop - gap) * 0.5f;
 
+    using ExpGetValFn = float (*)(const AppMetricSample&) noexcept;
+    using ExpFmtValFn = void (*)(float, wchar_t*, size_t) noexcept;
+    std::vector<D2D1_POINT_2F> pts;
+
     auto drawChartPanel = [&](float px, float py, const wchar_t* title, const D2D1_COLOR_F& accentCol,
-                              auto getVal, auto fmtVal, float floorMin, float hardCap) {
+                              ExpGetValFn getVal, ExpFmtValFn fmtVal, float floorMin, float hardCap) {
         D2D1_RECT_F rcCard = D2D1::RectF(px, py, px + cellW, py + cellH);
         drawCardBase(rcCard, 12.0f);
 
@@ -1284,10 +917,14 @@ bool ResourceRecorder::ExportPngChartReport(
                             D2D1::RectF(px + 29.0f, py + 10.0f, px + cellW - 180.0f, py + 38.0f), brush.Get());
         }
         if (fmtPill) {
-            std::wstring peakLbl = (useZh ? L"峰值 " : L"Peak ") + fmtVal(rawPeak);
+            wchar_t pkValBuf[32]{};
+            fmtVal(rawPeak, pkValBuf, 32);
+            wchar_t peakLbl[64]{};
+            std::swprintf(peakLbl, 64, useZh ? L"峰值 %s" : L"Peak %s", pkValBuf);
+            const UINT32 peakLblLen = static_cast<UINT32>(std::wcslen(peakLbl));
             float pW = 96.0f;
             ComPtr<IDWriteTextLayout> tl;
-            if (SUCCEEDED(dwriteFactory->CreateTextLayout(peakLbl.c_str(), static_cast<UINT32>(peakLbl.size()),
+            if (SUCCEEDED(dwriteFactory->CreateTextLayout(peakLbl, peakLblLen,
                                                           fmtPill.Get(), 160.0f, 22.0f, tl.GetAddressOf())) && tl) {
                 DWRITE_TEXT_METRICS tm{};
                 tl->GetMetrics(&tm);
@@ -1301,7 +938,7 @@ bool ResourceRecorder::ExportPngChartReport(
             fmtPill->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtPill->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush->SetColor(accentCol);
-            dcRt->DrawTextW(peakLbl.c_str(), static_cast<UINT32>(peakLbl.size()), fmtPill.Get(), rcPk, brush.Get());
+            dcRt->DrawTextW(peakLbl, peakLblLen, fmtPill.Get(), rcPk, brush.Get());
         }
 
         D2D1_RECT_F rcPlot = D2D1::RectF(px + 84.0f, py + 48.0f, px + cellW - 22.0f, py + cellH - 32.0f);
@@ -1328,11 +965,12 @@ bool ResourceRecorder::ExportPngChartReport(
                 dcRt->DrawLine(D2D1::Point2F(rcPlot.left, gy), D2D1::Point2F(rcPlot.right, gy), brush.Get(), 1.0f, dashStroke.Get());
             }
             if (fmtAxis) {
-                std::wstring lbl = fmtVal(val);
+                wchar_t lbl[32]{};
+                fmtVal(val, lbl, 32);
                 fmtAxis->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                 fmtAxis->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 brush->SetColor(theme.textMuted);
-                dcRt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), fmtAxis.Get(),
+                dcRt->DrawTextW(lbl, static_cast<UINT32>(std::wcslen(lbl)), fmtAxis.Get(),
                                 D2D1::RectF(px + 8.0f, gy - 9.0f, rcPlot.left - 10.0f, gy + 9.0f), brush.Get());
             }
         }
@@ -1387,11 +1025,11 @@ bool ResourceRecorder::ExportPngChartReport(
                 continue;
             }
 
-            std::vector<D2D1_POINT_2F> pts;
+            pts.clear();
             float seriesMinY = rcPlot.bottom;
             bool useBezier = (N <= maxSmoothPts);
             if (useBezier) {
-                pts.reserve(N);
+                if (pts.capacity() < N) pts.reserve(N);
                 for (size_t k = 0; k < N; ++k) {
                     float v = (a < sess.samples[k].apps.size()) ? getVal(sess.samples[k].apps[a]) : 0.0f;
                     float pyVal = yOf(v);
@@ -1400,7 +1038,7 @@ bool ResourceRecorder::ExportPngChartReport(
                 }
             } else {
                 const size_t cols = static_cast<size_t>(std::max(160.0f, pw * 0.5f));
-                pts.reserve(cols * 2);
+                if (pts.capacity() < cols * 2) pts.reserve(cols * 2);
                 for (size_t c = 0; c < cols; ++c) {
                     size_t k0 = (c * N) / cols;
                     size_t k1 = std::min(N, std::max(k0 + 1, ((c + 1) * N) / cols));
@@ -1430,8 +1068,10 @@ bool ResourceRecorder::ExportPngChartReport(
                     fillSink->AddLine(pts[0]);
                 }
                 if (useBezier) {
-                    AddMonotoneSmoothCurve(lineSink.Get(), pts, rcPlot.top + 1.0f, rcPlot.bottom - 0.5f);
-                    if (doFill) AddMonotoneSmoothCurve(fillSink.Get(), pts, rcPlot.top + 1.0f, rcPlot.bottom - 0.5f);
+                    UiDraw::AddSmoothMonotoneBezier(
+                        lineSink.Get(), pts.data(), pts.size(),
+                        rcPlot.top + 1.0f, rcPlot.bottom - 0.5f,
+                        doFill ? fillSink.Get() : nullptr);
                 } else {
                     for (size_t i = 1; i < pts.size(); ++i) {
                         lineSink->AddLine(pts[i]);
@@ -1480,10 +1120,12 @@ bool ResourceRecorder::ExportPngChartReport(
             dcRt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(pkX, pkY), 3.4f, 3.4f), brush.Get());
 
             if (fmtPill) {
-                std::wstring tag = fmtVal(rawPeak);
+                wchar_t tag[32]{};
+                fmtVal(rawPeak, tag, 32);
+                const UINT32 tagLen = static_cast<UINT32>(std::wcslen(tag));
                 float tw = 64.0f;
                 ComPtr<IDWriteTextLayout> tl;
-                if (SUCCEEDED(dwriteFactory->CreateTextLayout(tag.c_str(), static_cast<UINT32>(tag.size()),
+                if (SUCCEEDED(dwriteFactory->CreateTextLayout(tag, tagLen,
                                                               fmtPill.Get(), 110.0f, 20.0f, tl.GetAddressOf())) && tl) {
                     DWRITE_TEXT_METRICS tm{};
                     tl->GetMetrics(&tm);
@@ -1503,7 +1145,7 @@ bool ResourceRecorder::ExportPngChartReport(
                 fmtPill->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 fmtPill->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 brush->SetColor(pkCol);
-                dcRt->DrawTextW(tag.c_str(), static_cast<UINT32>(tag.size()), fmtPill.Get(), rcTag, brush.Get());
+                dcRt->DrawTextW(tag, tagLen, fmtPill.Get(), rcTag, brush.Get());
             }
         }
         dcRt->PopAxisAlignedClip();
@@ -1515,34 +1157,22 @@ bool ResourceRecorder::ExportPngChartReport(
     drawChartPanel(
         pad, gridTop,
         useZh ? L"CPU 占用趋势 (%)" : L"CPU Utilization (%)",
-        theme.chartBlue,
-        [](const AppMetricSample& s) { return s.cpuPercent; },
-        [](float v) { wchar_t b[24]; std::swprintf(b, 24, L"%.1f%%", static_cast<double>(v)); return std::wstring(b); },
-        10.0f, 100.0f);
+        theme.chartBlue, &ExpGetCpu, &FormatPctCompactBuf, 10.0f, 100.0f);
 
     drawChartPanel(
         pad + cellW + gap, gridTop,
-        useZh ? L"私有内存占用趋势 (Private Working Set)" : L"Private Memory Usage (Working Set)",
-        theme.purple,
-        [](const AppMetricSample& s) { return s.memPrivateMb; },
-        [](float v) { return FormatMemMbCompact(v); },
-        32.0f, 0.0f);
+        useZh ? L"内存占用趋势 (MB / GB)" : L"Memory Usage (MB / GB)",
+        theme.purple, &ExpGetMem, &FormatMemMbCompactBuf, 32.0f, 0.0f);
 
     drawChartPanel(
         pad, gridTop + cellH + gap,
         useZh ? L"磁盘 I/O 速率趋势" : L"Disk I/O Throughput",
-        theme.green,
-        [](const AppMetricSample& s) { return s.diskIoKbPerSec; },
-        [](float v) { return FormatDiskKbCompact(v); },
-        16.0f, 0.0f);
+        theme.green, &ExpGetDisk, &FormatDiskKbCompactBuf, 16.0f, 0.0f);
 
     drawChartPanel(
         pad + cellW + gap, gridTop + cellH + gap,
         useZh ? L"提交内存趋势 (Commit)" : L"Commit Memory Usage",
-        theme.cyan,
-        [](const AppMetricSample& s) { return s.memCommitMb; },
-        [](float v) { return FormatMemMbCompact(v); },
-        32.0f, 0.0f);
+        theme.cyan, &ExpGetCommit, &FormatMemMbCompactBuf, 32.0f, 0.0f);
 
     // 5. Bottom Summary Statistics Table Card (with native App Icons + Memory Delta pills!)
     D2D1_RECT_F rcTbl = D2D1::RectF(pad, gridBottom + 18.0f, W - pad, H - pad);
@@ -1563,7 +1193,7 @@ bool ResourceRecorder::ExportPngChartReport(
         rcTbl.left + 1430.0f,
         rcTbl.right - 20.0f
     };
-    const wchar_t* hdrsZh[6] = { L"监测软件", L"CPU 平均 / 峰值", L"私有内存 平均 / 峰值", L"内存变化 Δ", L"磁盘 I/O 平均 / 峰值", L"峰值 进程 / 线程 / 句柄" };
+    const wchar_t* hdrsZh[6] = { L"监测软件", L"CPU 平均 / 峰值", L"内存 平均 / 峰值", L"内存变化 Δ", L"磁盘 I/O 平均 / 峰值", L"峰值 进程 / 线程 / 句柄" };
     const wchar_t* hdrsEn[6] = { L"Application", L"CPU Avg / Peak", L"Memory Avg / Peak", L"Mem Delta", L"Disk I/O Avg / Peak", L"Peak Procs / Thrds / Hndls" };
     if (fmtBold) {
         fmtBold->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);

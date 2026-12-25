@@ -37,6 +37,12 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 y += rh;
                 if (y > rcTableBody_.bottom) break;
             }
+        } else if (activeTab_ == MainTab::Network) {
+            for (size_t i = 0; i < filteredConnIndices_.size(); ++i) {
+                if (my >= y && my < y + sH) return static_cast<int>(i);
+                y += sH;
+                if (y > rcTableBody_.bottom) break;
+            }
         } else if (activeTab_ == MainTab::Services) {
             for (size_t i = 0; i < filteredServiceIndices_.size(); ++i) {
                 if (my >= y && my < y + sH) return static_cast<int>(i);
@@ -78,13 +84,6 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (wParam == SIZE_MINIMIZED) {
             DiscardDeviceResources(true);
             return 0;
-        }
-        if (hwndRt_) {
-            D2D1_SIZE_U pxSize{};
-            float effDpiX = 96.0f, effDpiY = 96.0f;
-            ComputeBoundedRtSpec(hwnd_, pxSize, effDpiX, effDpiY);
-            hwndRt_->Resize(pxSize);
-            hwndRt_->SetDpi(effDpiX, effDpiY);
         }
         if ((wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED) &&
             IsWindowVisible(hwnd_) && rawProcs_.empty() && activeTab_ == MainTab::Processes) {
@@ -255,21 +254,27 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
 
-    case kWmUpdateNotify:
+    case kWmUpdateNotify: {
+        updater_.ReapFinishedWorker();
+        const UpdateStatus ust = updater_.GetStatus();
         if (releaseNotesDlg_.IsOpen()) {
-            releaseNotesDlg_.UpdateStatusAndRedraw(updater_.GetStatus());
+            releaseNotesDlg_.UpdateStatusAndRedraw(ust);
         }
         if (hwnd_ && IsWindowVisible(hwnd_)) {
             InvalidateRect(hwnd_, nullptr, FALSE);
+            if (ust.phase == UpdatePhase::UpToDate || ust.phase == UpdatePhase::Failed) {
+                OptimizeProcessHeaps();
+                EmptyWorkingSet(GetCurrentProcess());
+            }
         } else {
-            const UpdatePhase ph = updater_.GetStatus().phase;
-            if (ph != UpdatePhase::Checking && ph != UpdatePhase::Downloading) {
+            if (ust.phase != UpdatePhase::Checking && ust.phase != UpdatePhase::Downloading) {
                 trayTrimPending_ = true;
                 OptimizeProcessHeaps();
                 EmptyWorkingSet(GetCurrentProcess());
             }
         }
         return 0;
+    }
 
     case kWmUpdateExit:
         DestroyWindow(hwnd_);
@@ -322,7 +327,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
                 return TRUE;
             }
-            if (hoveredBtnId_ != -1 || hoveredCard_ != -1 || hoveredColHdr_ != -1 || hoveredStartupPill_) {
+            if (hoveredBtnId_ != -1 || hoveredCard_ != -1 || hoveredColHdr_ != -1 || hoveredStartupPill_ ||
+                (!settingsOpen_ && activeTab_ == MainTab::Performance && (perfHoveredRailIdx_ >= 0 || perfHoveredModeBtn_ >= 0))) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
                 return TRUE;
             }
@@ -402,8 +408,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_PAINT: {
         PAINTSTRUCT ps{};
-        BeginPaint(hwnd_, &ps);
-        Render();
+        HDC paintDc = BeginPaint(hwnd_, &ps);
+        Render(paintDc);
         EndPaint(hwnd_, &ps);
         return 0;
     }
@@ -428,6 +434,13 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             HandleRecorderMouseWheel(delta, static_cast<float>(pt.x) / scale, static_cast<float>(pt.y) / scale);
             return 0;
         }
+        if (activeTab_ == MainTab::Performance) {
+            POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            ScreenToClient(hwnd_, &pt);
+            float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
+            HandlePerformanceMouseWheel(delta, static_cast<float>(pt.x) / scale, static_cast<float>(pt.y) / scale);
+            return 0;
+        }
         if (activeTab_ != MainTab::Performance) {
             scrollY_ -= (static_cast<float>(delta) / 120.0f) * (GroupRowH() * 3.0f);
             ClampScrollOffset();
@@ -445,11 +458,12 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         if (draggingSidebarSplitter_) {
             const float rawW = sidebarDragStartW_ + (mx - sidebarDragStartMouseX_);
-            const float maxSb = std::min(240.0f, lastClientW_ - 760.0f);
-            const uint16_t nextW = (rawW < 86.0f || maxSb < 116.0f)
+            const float minExp = I18n::ActiveLangIndex() >= 2 ? 152.0f : 142.0f;
+            const float maxSb  = std::min(240.0f, lastClientW_ - 720.0f);
+            const uint16_t nextW = (rawW < 86.0f || maxSb < minExp)
                 ? 56u
-                : static_cast<uint16_t>(std::clamp(std::round(rawW), 116.0f, maxSb));
-            if (nextW >= 116) {
+                : static_cast<uint16_t>(std::clamp(std::round(rawW), minExp, maxSb));
+            if (nextW >= static_cast<uint16_t>(minExp)) {
                 sidebarLastExpandedW_ = static_cast<float>(nextW);
             }
             if (nextW != settings_.sidebarWidthDip) {
@@ -504,8 +518,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             bool newSbSplit = HitRect(rcSidebarSplitter_, mx, my);
             int newBtn = -1;
             if (!newSbSplit) {
-                if (HitRect(rcTabProc_, mx, my)) newBtn = 1;
+                if (HitRect(rcBtnSidebarToggle_, mx, my)) newBtn = 28;
+                else if (HitRect(rcTabProc_, mx, my)) newBtn = 1;
                 else if (HitRect(rcTabPerf_, mx, my)) newBtn = 2;
+                else if (HitRect(rcTabNet_, mx, my)) newBtn = 29;
                 else if (HitRect(rcTabSvc_, mx, my)) newBtn = 11;
                 else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
                 else if (HitRect(rcTabRecorder_, mx, my)) newBtn = 27;
@@ -576,8 +592,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         int newBtn = -1;
         if (!newSbSplit && newColDiv == -1) {
-            if (HitRect(rcTabProc_, mx, my)) newBtn = 1;
+            if (HitRect(rcBtnSidebarToggle_, mx, my)) newBtn = 28;
+            else if (HitRect(rcTabProc_, mx, my)) newBtn = 1;
             else if (HitRect(rcTabPerf_, mx, my)) newBtn = 2;
+            else if (HitRect(rcTabNet_, mx, my)) newBtn = 29;
             else if (HitRect(rcTabSvc_, mx, my)) newBtn = 11;
             else if (HitRect(rcTabStartup_, mx, my)) newBtn = 12;
             else if (HitRect(rcTabRecorder_, mx, my)) newBtn = 27;
@@ -592,10 +610,29 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             else if (HitRect(rcBtnKill_, mx, my)) newBtn = 8;
             else if (HitRect(rcBtnSecAction_, mx, my)) newBtn = 18;
             else if (HitRect(rcBtnOpenLoc_, mx, my)) newBtn = 14;
+            else if (HitRect(rcBtnInspect_, mx, my)) newBtn = 36;
+            else if (HitRect(rcBtnLocateProc_, mx, my)) newBtn = 35;
             else if (HitRect(rcBtnRecordRow_, mx, my)) newBtn = 26;
             else if (HitRect(rcBtnRunTask_, mx, my)) newBtn = 15;
             else if (HitRect(rcBtnUpdateBadge_, mx, my)) newBtn = 17;
             else if (HitRect(rcBtnUnlockOverlay_, mx, my)) newBtn = 9;
+            else if (activeTab_ == MainTab::Network) {
+                for (int f = 0; f < 5; ++f) {
+                    if (HitRect(rcNetFilterPills_[static_cast<size_t>(f)], mx, my)) {
+                        newBtn = 30 + f;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (activeTab_ == MainTab::Performance) {
+            if (!newSbSplit && newColDiv == -1) {
+                HandlePerformanceMouseMove(mx, my);
+            }
+        } else {
+            perfHoveredRailIdx_ = -1;
+            perfHoveredModeBtn_ = -1;
         }
 
         if (activeTab_ == MainTab::Recorder) {
@@ -626,6 +663,13 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 else if (mx >= cols_.memLeft && mx < cols_.memRight) newColHdr = 3;
                 else if (mx >= cols_.diskLeft && mx < cols_.diskRight) newColHdr = 4;
                 else if (mx >= cols_.extraLeft && mx <= cols_.extraRight) newColHdr = 5;
+            } else if (activeTab_ == MainTab::Network) {
+                if (mx >= netCols_.c0L && mx < netCols_.c0R) newColHdr = 0;
+                else if (mx >= netCols_.c1L && mx < netCols_.c1R) newColHdr = 1;
+                else if (mx >= netCols_.c2L && mx < netCols_.c2R) newColHdr = 2;
+                else if (mx >= netCols_.c3L && mx < netCols_.c3R) newColHdr = 3;
+                else if (mx >= netCols_.c4L && mx < netCols_.c4R) newColHdr = 4;
+                else if (mx >= netCols_.c5L && mx <= netCols_.c5R) newColHdr = 5;
             } else if (activeTab_ == MainTab::Services) {
                 if (mx >= svcCols_.c0L && mx < svcCols_.c0R) newColHdr = 0;
                 else if (mx >= svcCols_.c1L && mx < svcCols_.c1R) newColHdr = 1;
@@ -667,6 +711,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             hoveredSettingsHitIdx_ != -1 || hoveredOpacitySlider_ || hoveredWidthSlider_ ||
             hoveredCornerSlider_ || hoveredFontScaleSlider_ || tooltipVisible_ ||
             recHoveredHitIdx_ != -1 || recHoverSampleIdx_ != -1 ||
+            perfHoveredRailIdx_ != -1 || perfHoveredModeBtn_ != -1 ||
             hoveredSidebarSplitter_ || hoveredColDivider_ != -1) {
             hoveredCard_ = -1;
             hoveredBtnId_ = -1;
@@ -684,6 +729,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             recHoveredHitIdx_ = -1;
             recHoverSampleIdx_ = -1;
             recHoverChartKind_ = -1;
+            perfHoveredRailIdx_ = -1;
+            perfHoveredModeBtn_ = -1;
             tooltipVisible_ = false;
             tooltipVisibleText_.clear();
             InvalidateRect(hwnd_, nullptr, FALSE);
@@ -757,8 +804,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
 
+        if (HitRect(rcBtnSidebarToggle_, mx, my)) { pressedBtnId_ = -1; ToggleSidebarCollapsed(); return 0; }
         if (HitRect(rcTabProc_, mx, my))     { CloseSettingsPage(); SwitchTab(MainTab::Processes); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
         if (HitRect(rcTabPerf_, mx, my))     { CloseSettingsPage(); SwitchTab(MainTab::Performance); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
+        if (HitRect(rcTabNet_, mx, my))      { CloseSettingsPage(); SwitchTab(MainTab::Network); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
         if (HitRect(rcTabSvc_, mx, my))      { CloseSettingsPage(); SwitchTab(MainTab::Services); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
         if (HitRect(rcTabStartup_, mx, my))  { CloseSettingsPage(); SwitchTab(MainTab::Startup); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
         if (HitRect(rcTabRecorder_, mx, my)) { CloseSettingsPage(); SwitchTab(MainTab::Recorder); InvalidateRect(hwnd_, nullptr, FALSE); return 0; }
@@ -805,6 +854,31 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             else OpenSelectedFileLocation();
             return 0;
         }
+        if (HitRect(rcBtnInspect_, mx, my)) {
+            pressedBtnId_ = -1;
+            OpenProcessInspectorForSelectedRow(InspectorTab::Modules);
+            return 0;
+        }
+        if (HitRect(rcBtnLocateProc_, mx, my)) {
+            pressedBtnId_ = -1;
+            if (activeTab_ == MainTab::Network && selectedRow_ >= 0 &&
+                static_cast<size_t>(selectedRow_) < filteredConnIndices_.size()) {
+                LocateProcessByPid(connections_[filteredConnIndices_[selectedRow_]].pid);
+            }
+            return 0;
+        }
+        if (activeTab_ == MainTab::Network) {
+            for (int f = 0; f < 5; ++f) {
+                if (HitRect(rcNetFilterPills_[static_cast<size_t>(f)], mx, my)) {
+                    pressedBtnId_ = -1;
+                    netFilterMode_ = static_cast<NetworkFilterMode>(f);
+                    scrollY_ = 0.0f;
+                    RebuildFilteredConnections();
+                    InvalidateRect(hwnd_, nullptr, FALSE);
+                    return 0;
+                }
+            }
+        }
         if (HitRect(rcBtnRecordRow_, mx, my)) {
             pressedBtnId_ = -1;
             ToggleSelectedRowRecordTarget();
@@ -834,7 +908,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
         }
 
-        if (activeTab_ == MainTab::Performance) return 0;
+        if (activeTab_ == MainTab::Performance) {
+            HandlePerformanceMouseDown(mx, my);
+            return 0;
+        }
 
         if (HitRect(rcScrollThumb_, mx, my)) {
             draggingScrollbar_ = true;
@@ -848,6 +925,29 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             scrollY_ = ratio * maxScrollY_;
             ClampScrollOffset();
             InvalidateRect(hwnd_, nullptr, FALSE);
+            return 0;
+        }
+
+        if (activeTab_ == MainTab::Network) {
+            if (HitRect(rcTableHeader_, mx, my)) {
+                auto toggleNetSort = [&](NetworkSortColumn sc) {
+                    if (netSortCol_ == sc) netSortDesc_ = !netSortDesc_;
+                    else { netSortCol_ = sc; netSortDesc_ = (sc == NetworkSortColumn::State); }
+                    SortFilteredConnections();
+                    InvalidateRect(hwnd_, nullptr, FALSE);
+                };
+                if (mx >= netCols_.c0L && mx < netCols_.c0R) toggleNetSort(NetworkSortColumn::Process);
+                else if (mx >= netCols_.c1L && mx < netCols_.c1R) toggleNetSort(NetworkSortColumn::Pid);
+                else if (mx >= netCols_.c2L && mx < netCols_.c2R) toggleNetSort(NetworkSortColumn::Protocol);
+                else if (mx >= netCols_.c3L && mx < netCols_.c3R) toggleNetSort(NetworkSortColumn::Local);
+                else if (mx >= netCols_.c4L && mx < netCols_.c4R) toggleNetSort(NetworkSortColumn::Remote);
+                else if (mx >= netCols_.c5L && mx <= netCols_.c5R) toggleNetSort(NetworkSortColumn::State);
+                return 0;
+            }
+            if (HitRect(rcTableBody_, mx, my)) {
+                selectedRow_ = hitRowAtDipY(my);
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
             return 0;
         }
 
@@ -1044,17 +1144,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         float mx = 0.0f, my = 0.0f;
         clientToDip(lParam, mx, my);
         if (HitRect(rcSidebarSplitter_, mx, my)) {
-            if (settings_.sidebarWidthDip <= 85) {
-                const float maxSb = std::min(240.0f, lastClientW_ - 760.0f);
-                if (maxSb >= 116.0f) {
-                    settings_.sidebarWidthDip = static_cast<uint16_t>(std::clamp(std::round(sidebarLastExpandedW_), 116.0f, maxSb));
-                }
-            } else {
-                sidebarLastExpandedW_ = static_cast<float>(settings_.sidebarWidthDip);
-                settings_.sidebarWidthDip = 56;
-            }
-            SaveAppSettings(settings_);
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            ToggleSidebarCollapsed();
             return 0;
         }
         if (!settingsOpen_ && HitTestColumnDivider(mx, my) >= 0) {
@@ -1071,6 +1161,15 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (settingsOpen_) return 0;
+        if (activeTab_ == MainTab::Network && HitRect(rcTableBody_, mx, my)) {
+            int rowIdx = hitRowAtDipY(my);
+            if (rowIdx >= 0 && static_cast<size_t>(rowIdx) < filteredConnIndices_.size()) {
+                const uint32_t pid = connections_[filteredConnIndices_[rowIdx]].pid;
+                if (pid > 4) OpenProcessInspectorForPid(pid, InspectorTab::Network);
+                else if (pid > 0) LocateProcessByPid(pid);
+                return 0;
+            }
+        }
         if (activeTab_ == MainTab::Processes && !settings_.flatProcessView &&
             HitRect(rcTableBody_, mx, my) && mx > cols_.watchRight) {
             int rowIdx = hitRowAtDipY(my);
@@ -1090,13 +1189,25 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (settingsOpen_) return 0;
         float mx = 0.0f, my = 0.0f;
         clientToDip(lParam, mx, my);
-        if (!HitRect(rcTableBody_, mx, my)) return 0;
-        int rowIdx = hitRowAtDipY(my);
-        if (rowIdx < 0) return 0;
 
         POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         ClientToScreen(hwnd_, &pt);
 
+        if (activeTab_ != MainTab::Performance && activeTab_ != MainTab::Recorder && HitRect(rcTableHeader_, mx, my)) {
+            ShowTableColumnHeaderMenu(pt.x, pt.y);
+            return 0;
+        }
+
+        if (!HitRect(rcTableBody_, mx, my)) return 0;
+        int rowIdx = hitRowAtDipY(my);
+        if (rowIdx < 0) return 0;
+
+        if (activeTab_ == MainTab::Network) {
+            selectedRow_ = rowIdx;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            ShowNetworkContextMenu(pt.x, pt.y, rowIdx);
+            return 0;
+        }
         if (activeTab_ == MainTab::Services) {
             selectedRow_ = rowIdx;
             InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1297,7 +1408,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (wParam == VK_F5) {
-            if (activeTab_ == MainTab::Services) RefreshServicesData();
+            if (activeTab_ == MainTab::Network) RefreshNetworkData();
+            else if (activeTab_ == MainTab::Services) RefreshServicesData();
             else if (activeTab_ == MainTab::Startup) RefreshStartupData();
             else RefreshTelemetry();
             InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1322,14 +1434,22 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             };
             const int totalRows = (activeTab_ == MainTab::Processes) ? static_cast<int>(flatRows_.size()) :
+                                  (activeTab_ == MainTab::Network ? static_cast<int>(filteredConnIndices_.size()) :
                                   (activeTab_ == MainTab::Services ? static_cast<int>(filteredServiceIndices_.size()) :
-                                   static_cast<int>(filteredStartupIndices_.size()));
+                                   static_cast<int>(filteredStartupIndices_.size())));
             if ((wParam == VK_UP || wParam == VK_DOWN) && totalRows > 0) {
                 if (selectedRow_ < 0) selectedRow_ = (wParam == VK_DOWN) ? 0 : (totalRows - 1);
                 else selectedRow_ = std::clamp(selectedRow_ + (wParam == VK_DOWN ? 1 : -1), 0, totalRows - 1);
                 syncProcSelectionKey();
                 EnsureSelectedRowVisible();
                 InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
+            if (activeTab_ == MainTab::Network && wParam == VK_RETURN &&
+                selectedRow_ >= 0 && static_cast<size_t>(selectedRow_) < filteredConnIndices_.size()) {
+                const uint32_t pid = connections_[filteredConnIndices_[selectedRow_]].pid;
+                if (pid > 4) OpenProcessInspectorForPid(pid, InspectorTab::Network);
+                else if (pid > 0) LocateProcessByPid(pid);
                 return 0;
             }
             if (activeTab_ == MainTab::Processes && !settings_.flatProcessView &&
@@ -1392,6 +1512,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                           static_cast<LONG>(std::clamp(rowY, rcTableBody_.top + 8.0f, rcTableBody_.bottom - 8.0f) * scale) };
                 ClientToScreen(hwnd_, &pt);
                 if (activeTab_ == MainTab::Processes) ShowRowContextMenu(pt.x, pt.y, selectedRow_);
+                else if (activeTab_ == MainTab::Network) ShowNetworkContextMenu(pt.x, pt.y, selectedRow_);
                 else if (activeTab_ == MainTab::Services) ShowServiceContextMenu(pt.x, pt.y, selectedRow_);
                 else if (activeTab_ == MainTab::Startup) ShowStartupContextMenu(pt.x, pt.y, selectedRow_);
                 return 0;
@@ -1439,6 +1560,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_DESTROY:
         SaveMainWindowPlacement();
         SaveAppSettings(settings_);
+        inspectorDlg_.Close();
         releaseNotesDlg_.Close();
         KillTimer(hwnd_, kTimerTooltip);
         KillTimer(hwnd_, kTimerTrayTip);

@@ -4,6 +4,9 @@
 namespace NtInternal {
 FnNtQuerySystemInformation  g_NtQuerySystemInformation  = nullptr;
 FnNtQueryInformationProcess g_NtQueryInformationProcess = nullptr;
+FnNtQueryInformationThread  g_NtQueryInformationThread  = nullptr;
+FnNtQueryObject             g_NtQueryObject             = nullptr;
+FnNtPowerInformation        g_NtPowerInformation        = nullptr;
 FnNtSuspendProcess          g_NtSuspendProcess          = nullptr;
 FnNtResumeProcess           g_NtResumeProcess           = nullptr;
 FnGetPackageFamilyName      g_GetPackageFamilyName      = nullptr;
@@ -68,7 +71,7 @@ struct NT_SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION {
 } // namespace
 
 NtTelemetryCollector::NtTelemetryCollector() {
-    spiBuffer_.resize(320 * 1024); // Compact reusable process snapshot buffer
+    // spiBuffer_ is allocated lazily inside Collect() so silent --autostart tray mode uses 0 KB for it!
     LARGE_INTEGER freq{};
     QueryPerformanceFrequency(&freq);
     qpcFreq_ = freq.QuadPart > 0 ? static_cast<uint64_t>(freq.QuadPart) : 1;
@@ -76,6 +79,7 @@ NtTelemetryCollector::NtTelemetryCollector() {
     InitNtApis();
     InitVolumeMap();
     InitCpuBrand();
+    InitMemorySpecs();
     InitDiskDrives();
     InitGpuAdapters();
 }
@@ -97,6 +101,12 @@ void NtTelemetryCollector::InitNtApis() {
             GetProcAddress(hNtdll, "NtQuerySystemInformation"));
         g_NtQueryInformationProcess = reinterpret_cast<FnNtQueryInformationProcess>(
             GetProcAddress(hNtdll, "NtQueryInformationProcess"));
+        g_NtQueryInformationThread = reinterpret_cast<FnNtQueryInformationThread>(
+            GetProcAddress(hNtdll, "NtQueryInformationThread"));
+        g_NtQueryObject = reinterpret_cast<FnNtQueryObject>(
+            GetProcAddress(hNtdll, "NtQueryObject"));
+        g_NtPowerInformation = reinterpret_cast<FnNtPowerInformation>(
+            GetProcAddress(hNtdll, "NtPowerInformation"));
         NtInternal::g_NtSuspendProcess = reinterpret_cast<NtInternal::FnNtSuspendProcess>(
             GetProcAddress(hNtdll, "NtSuspendProcess"));
         NtInternal::g_NtResumeProcess = reinterpret_cast<NtInternal::FnNtResumeProcess>(
@@ -134,8 +144,8 @@ void NtTelemetryCollector::TrimTransientMemory(bool releaseProcessCaches) {
         return;
     }
 
-    if (spiBuffer_.capacity() > 320 * 1024) {
-        std::vector<uint8_t>(256 * 1024).swap(spiBuffer_);
+    if (spiBuffer_.capacity() > 288 * 1024) {
+        std::vector<uint8_t>(224 * 1024).swap(spiBuffer_);
     }
     std::unordered_map<uint32_t, std::wstring>().swap(servicePidMap_);
     lastServiceRefreshMs_ = 0;
@@ -278,6 +288,39 @@ void NtTelemetryCollector::SampleSystemCoreMetrics(double& outDtSec, uint64_t& o
     }
 
     outSystem.uptimeSeconds = GetTickCount64() / 1000ULL;
+
+    // Sample live CPU frequency via ntdll!NtPowerInformation(ProcessorInformation == 11)
+    struct LocalProcPowerInfo {
+        ULONG Number;
+        ULONG MaxMhz;
+        ULONG CurrentMhz;
+        ULONG MhzLimit;
+        ULONG MaxIdleState;
+        ULONG CurrentIdleState;
+    };
+    if (g_NtPowerInformation) {
+        LocalProcPowerInfo ppiStack[128]{};
+        const uint32_t n = std::min<uint32_t>(coreCount, 128u);
+        if (g_NtPowerInformation(11, nullptr, 0, ppiStack, n * static_cast<ULONG>(sizeof(LocalProcPowerInfo))) >= 0) {
+            uint64_t sumMhz = 0;
+            uint32_t validN = 0;
+            for (uint32_t i = 0; i < n; ++i) {
+                if (ppiStack[i].CurrentMhz > 0) {
+                    sumMhz += ppiStack[i].CurrentMhz;
+                    ++validN;
+                }
+                if (cpuSpecs_.baseSpeedMhz == 0 && ppiStack[i].MaxMhz > 0) {
+                    cpuSpecs_.baseSpeedMhz = ppiStack[i].MaxMhz;
+                }
+            }
+            if (validN > 0) {
+                outSystem.cpuCurrentGhz = (static_cast<double>(sumMhz) / static_cast<double>(validN)) / 1000.0;
+            }
+        }
+    }
+    if (outSystem.cpuCurrentGhz <= 0.01 && cpuSpecs_.baseSpeedMhz > 0) {
+        outSystem.cpuCurrentGhz = static_cast<double>(cpuSpecs_.baseSpeedMhz) / 1000.0;
+    }
 }
 
 void NtTelemetryCollector::CollectSystemOnly(SystemSnapshot& outSystem) {
@@ -306,8 +349,8 @@ void NtTelemetryCollector::Collect(std::vector<RawProcessSample>& outProcesses, 
         return;
     }
 
-    if (spiBuffer_.size() < 256 * 1024) {
-        spiBuffer_.resize(320 * 1024);
+    if (spiBuffer_.size() < 224 * 1024) {
+        spiBuffer_.resize(224 * 1024);
     }
 
     ULONG needed = 0;

@@ -5,8 +5,8 @@ using namespace MwInternal;
 namespace {
 I18n::S TabLabel(MainTab tab) {
     static constexpr I18n::S labels[] = {
-        I18n::S::TabProcesses, I18n::S::TabPerformance, I18n::S::TabServices,
-        I18n::S::TabStartup, I18n::S::TabRecorder
+        I18n::S::TabProcesses, I18n::S::TabPerformance, I18n::S::TabNetwork,
+        I18n::S::TabServices,  I18n::S::TabStartup,     I18n::S::TabRecorder
     };
     return labels[static_cast<size_t>(tab)];
 }
@@ -29,6 +29,11 @@ void DrawTabIcon(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Stroke
         line(-1.5f, -6, 1.5f, 6);
         line(1.5f, 6, 4, -1);
         line(4, -1, 7, -1);
+        break;
+    case MainTab::Network:
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), 6.0f, 6.0f), brush, 1.35f);
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), 2.7f, 6.0f), brush, 1.2f);
+        line(-5.7f, 0.0f, 5.7f, 0.0f);
         break;
     case MainTab::Services:
         for (float dy : { -3.5f, 3.5f }) {
@@ -81,32 +86,36 @@ void MainWindow::RenderSidebar(float railW, float topY, float H, bool compact) {
         }
     };
 
-    // 0. Studio Brand Anchor (aligned horizontally with top toolbar; prevents top-left title collision)
+    // 0. Win11-style Sidebar Collapse/Expand Hamburger Button (replaces duplicate "WinMonitor" title!)
     {
-        const float brandMidY = topY + brandH * 0.5f;
-        if (compact) {
-            UiDraw::DrawBrandMark(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(),
-                                  (itemL + itemR) * 0.5f, brandMidY, 10.5f, theme_);
-        } else {
-            const float markCX = itemL + 17.5f;
-            UiDraw::DrawBrandMark(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(),
-                                  markCX, brandMidY, 9.5f, theme_);
-            if (fmtGroupName_) {
-                fmtGroupName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-                fmtGroupName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(theme_.textPrimary);
-                rt_->DrawTextW(L"WinMonitor", 10, fmtGroupName_.Get(),
-                               D2D1::RectF(itemL + 33.0f, topY, itemR - 4.0f, topY + brandH), brush_.Get());
-            }
+        rcBtnSidebarToggle_ = compact
+            ? D2D1::RectF(itemL, topY, itemR, topY + brandH)
+            : D2D1::RectF(itemL, topY, itemL + 37.0f, topY + brandH);
+        const bool hov = (hoveredBtnId_ == 28);
+        const bool prs = (pressedBtnId_ == 28);
+        if (prs) {
+            brush_->SetColor(theme_.bgRowSelected);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnSidebarToggle_, 8.0f, 8.0f), brush_.Get());
+        } else if (hov) {
+            brush_->SetColor(theme_.isDark ? ColorHex(0xFFFFFF, 0.055f) : ColorHex(0x0F172A, 0.048f));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtnSidebarToggle_, 8.0f, 8.0f), brush_.Get());
+        }
+        const float hcx = compact ? ((itemL + itemR) * 0.5f) : (itemL + 18.5f);
+        const float hcy = topY + brandH * 0.5f;
+        brush_->SetColor((hov || prs) ? theme_.textPrimary : theme_.textSecondary);
+        for (float dy : { -4.5f, 0.0f, 4.5f }) {
+            const float ly = UiDraw::SnapPx(hcy + dy);
+            rt_->DrawLine(D2D1::Point2F(hcx - 6.5f, ly), D2D1::Point2F(hcx + 6.5f, ly),
+                          brush_.Get(), 1.4f, roundStroke_.Get());
         }
     }
 
-    const int ids[5] = { 1, 2, 11, 12, 27 };
-    D2D1_RECT_F* tabs[5] = { &rcTabProc_, &rcTabPerf_, &rcTabSvc_, &rcTabStartup_, &rcTabRecorder_ };
+    const int ids[6] = { 1, 2, 29, 11, 12, 27 };
+    D2D1_RECT_F* tabs[6] = { &rcTabProc_, &rcTabPerf_, &rcTabNet_, &rcTabSvc_, &rcTabStartup_, &rcTabRecorder_ };
 
     // Navigation items start cleanly aligned with contentTop (topY + 34 + 12)
     float y = topY + brandH + 12.0f;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         const auto tab = static_cast<MainTab>(i);
         const bool active = !settingsOpen_ && (tab == activeTab_);
         const bool hov = (hoveredBtnId_ == ids[i]);
@@ -157,7 +166,7 @@ void MainWindow::RenderSidebar(float railW, float topY, float H, bool compact) {
 
     UiDraw::DrawHairlineH(rt_, brush_.Get(), itemL + 6.0f, itemR - 6.0f, rcBtnTheme_.top - 7.0f, theme_.borderSubtle);
 
-    // 1. Theme & Accent Row (shows current theme preset name + live accent swatch dot; click toggles light/dark)
+    // 1. Theme Row (shows current theme preset name cleanly without unread-badge-style accent dot)
     {
         const bool hov = (hoveredBtnId_ == 7);
         const bool prs = (pressedBtnId_ == 7);
@@ -168,30 +177,17 @@ void MainWindow::RenderSidebar(float railW, float topY, float H, bool compact) {
         const float iconX = compact ? ((rcBtnTheme_.left + rcBtnTheme_.right) * 0.5f) : (rcBtnTheme_.left + 18.5f);
         UiDraw::DrawIconTheme(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), iconX, midY, theme_.isDark, fg);
 
-        if (compact) {
-            const D2D1_POINT_2F dotC = D2D1::Point2F(rcBtnTheme_.right - 7.0f, rcBtnTheme_.bottom - 7.0f);
-            brush_->SetColor(theme_.bgWindow);
-            rt_->FillEllipse(D2D1::Ellipse(dotC, 3.8f, 3.8f), brush_.Get());
-            brush_->SetColor(theme_.accent);
-            rt_->FillEllipse(D2D1::Ellipse(dotC, 2.5f, 2.5f), brush_.Get());
-        } else {
+        if (!compact && fmtNav_) {
             static constexpr I18n::S kPresetKeys[6] = {
                 I18n::S::ThemePresetPorcelain, I18n::S::ThemePresetWarmPaper, I18n::S::ThemePresetMistBlue,
                 I18n::S::ThemePresetObsidian,  I18n::S::ThemePresetMidnight,  I18n::S::ThemePresetOled
             };
             const wchar_t* themeTxt = I18n::Tr(kPresetKeys[std::clamp<int>(static_cast<int>(settings_.themePreset), 0, 5)]);
-            if (fmtNav_) {
-                fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-                fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                brush_->SetColor(fg);
-                rt_->DrawTextW(themeTxt, static_cast<UINT32>(std::wcslen(themeTxt)), fmtNav_.Get(),
-                               D2D1::RectF(rcBtnTheme_.left + 34.0f, rcBtnTheme_.top, rcBtnTheme_.right - 20.0f, rcBtnTheme_.bottom), brush_.Get());
-            }
-            const D2D1_POINT_2F swC = D2D1::Point2F(rcBtnTheme_.right - 11.5f, midY);
-            brush_->SetColor(theme_.accent);
-            rt_->FillEllipse(D2D1::Ellipse(swC, 3.8f, 3.8f), brush_.Get());
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawEllipse(D2D1::Ellipse(swC, 4.3f, 4.3f), brush_.Get(), 0.8f);
+            fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(fg);
+            rt_->DrawTextW(themeTxt, static_cast<UINT32>(std::wcslen(themeTxt)), fmtNav_.Get(),
+                           D2D1::RectF(rcBtnTheme_.left + 34.0f, rcBtnTheme_.top, rcBtnTheme_.right - 8.0f, rcBtnTheme_.bottom), brush_.Get());
         }
     }
 
@@ -360,13 +356,15 @@ void MainWindow::RenderSearchBox(const D2D1_RECT_F& box) {
             fmtChildName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtChildName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(theme_.textMuted);
-            const wchar_t* ph = (activeTab_ == MainTab::Services)
-                ? I18n::Tr(I18n::S::SearchServices)
-                : (activeTab_ == MainTab::Startup
-                    ? I18n::Tr(I18n::S::SearchStartup)
-                    : (activeTab_ == MainTab::Recorder
-                        ? I18n::Tr(I18n::S::SearchRecorder)
-                        : I18n::Tr(I18n::S::SearchProcesses)));
+            const wchar_t* ph = (activeTab_ == MainTab::Network)
+                ? I18n::Tr(I18n::S::SearchNetwork)
+                : (activeTab_ == MainTab::Services
+                    ? I18n::Tr(I18n::S::SearchServices)
+                    : (activeTab_ == MainTab::Startup
+                        ? I18n::Tr(I18n::S::SearchStartup)
+                        : (activeTab_ == MainTab::Recorder
+                            ? I18n::Tr(I18n::S::SearchRecorder)
+                            : I18n::Tr(I18n::S::SearchProcesses))));
             const float space = rcTextArea.right - rcTextArea.left;
             float hintWidth = MeasureTextWidthDip(ph, fmtChildName_.Get(), 512);
             if (hintWidth > space) {
@@ -463,10 +461,10 @@ void MainWindow::RenderListActions(const D2D1_RECT_F& bar) {
         UiDraw::DrawHairlineV(rt_, brush_.Get(), rx - 4.0f, midY - 8.0f, midY + 8.0f, theme_.borderSubtle);
         rx -= 8.0f + gap;
     };
-    enum class Icon { View, Pin, Kill, Restart, Folder, Record, Play, Ban };
+    enum class Icon { View, Pin, Kill, Restart, Folder, Record, Play, Ban, Inspect, Locate, None };
     auto action = [&](D2D1_RECT_F& rc, int id, const wchar_t* label, Icon icon, bool active = false, bool framed = false) {
-        const float iconW = (icon == Icon::View) ? 14.0f : 20.0f;
-        const float w = std::ceil(MeasureTextWidthDip(label, fmtChildName_.Get(), 220)) + iconW + 16.0f;
+        const float iconW = (icon == Icon::None) ? 0.0f : ((icon == Icon::View) ? 14.0f : 20.0f);
+        const float w = std::ceil(MeasureTextWidthDip(label, fmtChildName_.Get(), 220)) + iconW + (icon == Icon::None ? 20.0f : 16.0f);
         rc = D2D1::RectF(rx - w, midY - 14.0f, rx, midY + 14.0f);
         rx = rc.left - gap;
         const bool hot = hoveredBtnId_ == id || pressedBtnId_ == id;
@@ -490,15 +488,17 @@ void MainWindow::RenderListActions(const D2D1_RECT_F& bar) {
             rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rc), 6.5f, 6.5f), brush_.Get(), 1.0f);
         }
 
-        fmtChildName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        fmtChildName_->SetTextAlignment(icon == Icon::None ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtChildName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         brush_->SetColor(fg);
-        const float txtL = rc.left + (icon == Icon::View ? 10.0f : (8.0f + iconW));
-        const float txtR = rc.right - (icon == Icon::View ? 16.0f : 6.0f);
+        const float txtL = rc.left + (icon == Icon::None ? 4.0f : (icon == Icon::View ? 10.0f : (8.0f + iconW)));
+        const float txtR = rc.right - (icon == Icon::None ? 4.0f : (icon == Icon::View ? 16.0f : 6.0f));
         rt_->DrawTextW(label, static_cast<UINT32>(std::wcslen(label)), fmtChildName_.Get(),
                        D2D1::RectF(txtL, rc.top, txtR, rc.bottom), brush_.Get());
         const float cx = rc.left + 15.0f;
         switch (icon) {
+        case Icon::None:
+            break;
         case Icon::View:
             UiDraw::DrawIconChevron(rt_, brush_.Get(), roundStroke_.Get(), rc.right - 12.0f, midY, 3.3f, true, fg);
             break;
@@ -523,11 +523,26 @@ void MainWindow::RenderListActions(const D2D1_RECT_F& bar) {
         case Icon::Ban:
             UiDraw::DrawIconBan(rt_, brush_.Get(), roundStroke_.Get(), cx, midY, 5.6f, fg);
             break;
+        case Icon::Inspect:
+            brush_->SetColor(fg);
+            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), 5.4f, 5.4f), brush_.Get(), 1.3f);
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY - 2.3f), 0.95f, 0.95f), brush_.Get());
+            rt_->DrawLine(D2D1::Point2F(cx, midY - 0.3f), D2D1::Point2F(cx, midY + 2.9f), brush_.Get(), 1.35f, roundStroke_.Get());
+            break;
+        case Icon::Locate:
+            brush_->SetColor(fg);
+            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, midY), 4.6f, 4.6f), brush_.Get(), 1.3f);
+            rt_->DrawLine(D2D1::Point2F(cx - 6.2f, midY), D2D1::Point2F(cx - 3.2f, midY), brush_.Get(), 1.25f, roundStroke_.Get());
+            rt_->DrawLine(D2D1::Point2F(cx + 3.2f, midY), D2D1::Point2F(cx + 6.2f, midY), brush_.Get(), 1.25f, roundStroke_.Get());
+            rt_->DrawLine(D2D1::Point2F(cx, midY - 6.2f), D2D1::Point2F(cx, midY - 3.2f), brush_.Get(), 1.25f, roundStroke_.Get());
+            rt_->DrawLine(D2D1::Point2F(cx, midY + 3.2f), D2D1::Point2F(cx, midY + 6.2f), brush_.Get(), 1.25f, roundStroke_.Get());
+            break;
         }
     };
 
     std::wstring_view target;
     std::wstring targetMeta;
+    std::wstring targetMetaShort;
     std::wstring targetIconPath;
     bool hasTargetIcon = false;
     bool isTargetSys = false;
@@ -551,16 +566,23 @@ void MainWindow::RenderListActions(const D2D1_RECT_F& bar) {
             targetIconPath = group.iconExePath;
             hasTargetIcon = true;
             isTargetSys = group.isBlacklistedHost || group.groupKey.starts_with(L"KERNEL:");
-            wchar_t metaBuf[64]{};
+            wchar_t metaFull[96]{}, metaShort[64]{};
             if (!row.isGroupHeader && row.memberIndex < group.members.size()) {
                 const auto& mem = group.members[row.memberIndex];
                 target = mem.imageName;
                 if (!mem.FullPath().empty()) targetIconPath.assign(mem.FullPath());
-                std::swprintf(metaBuf, 64, L"PID %u  ·  %s", mem.pid, FormatBytesMemory(mem.privateWorkingSet).c_str());
+                std::swprintf(metaFull, 96, I18n::Tr(S::ProcToolbarMetaFmt),
+                              mem.pid, FormatBytesMemory(mem.privateWorkingSet).c_str(),
+                              mem.threadCount, mem.handleCount);
+                std::swprintf(metaShort, 64, L"PID %u  ·  %s", mem.pid, FormatBytesMemory(mem.privateWorkingSet).c_str());
             } else {
-                std::swprintf(metaBuf, 64, L"PID %u  ·  %s", group.representativePid, FormatBytesMemory(group.totalPrivateWorkingSet).c_str());
+                std::swprintf(metaFull, 96, I18n::Tr(S::ProcToolbarMetaFmt),
+                              group.representativePid, FormatBytesMemory(group.totalPrivateWorkingSet).c_str(),
+                              group.totalThreads, group.totalHandles);
+                std::swprintf(metaShort, 64, L"PID %u  ·  %s", group.representativePid, FormatBytesMemory(group.totalPrivateWorkingSet).c_str());
             }
-            targetMeta = metaBuf;
+            targetMeta = metaFull;
+            targetMetaShort = metaShort;
 
             divider();
             if (IsSelectedRowExplorer())
@@ -568,8 +590,35 @@ void MainWindow::RenderListActions(const D2D1_RECT_F& bar) {
             else
                 action(rcBtnKill_, 8, I18n::Tr(S::BtnKillTask), Icon::Kill);
             action(rcBtnOpenLoc_, 14, I18n::Tr(S::BtnOpenLoc), Icon::Folder);
+            action(rcBtnInspect_, 36, I18n::Tr(S::BtnInspect), Icon::Inspect);
             const bool queued = recorder_.HasTarget(group.groupKey);
             action(rcBtnRecordRow_, 26, I18n::Tr(queued ? S::RecFooterAdded : S::TabRecorder), Icon::Record, queued);
+        }
+    } else if (activeTab_ == MainTab::Network) {
+        items = filteredConnIndices_.size();
+        const wchar_t* fltLabels[5] = {
+            I18n::Tr(S::NetFilterAll), I18n::Tr(S::NetFilterEstab),
+            I18n::Tr(S::NetFilterListen), L"TCP", L"UDP"
+        };
+        for (int f = 4; f >= 0; --f) {
+            const bool act = (static_cast<int>(netFilterMode_) == f);
+            action(rcNetFilterPills_[static_cast<size_t>(f)], 30 + f, fltLabels[f], Icon::None, act, !act);
+        }
+        if (selected < items) {
+            const auto& conn = connections_[filteredConnIndices_[selected]];
+            target = conn.processName;
+            targetIconPath = conn.iconPath;
+            hasTargetIcon = true;
+            isTargetSys = (conn.pid <= 4);
+            wchar_t metaBuf[128]{};
+            std::swprintf(metaBuf, 128, L"PID %u  ·  %s → %s",
+                          conn.pid, conn.localEndpoint.c_str(), conn.remoteEndpoint.c_str());
+            targetMeta = metaBuf;
+            if (conn.pid > 4) {
+                divider();
+                action(rcBtnInspect_, 36, I18n::Tr(S::BtnInspect), Icon::Inspect);
+                action(rcBtnLocateProc_, 35, I18n::Tr(S::NetBtnLocateProc), Icon::Locate);
+            }
         }
     } else if (activeTab_ == MainTab::Services) {
         items = filteredServiceIndices_.size();
@@ -624,10 +673,15 @@ void MainWindow::RenderListActions(const D2D1_RECT_F& bar) {
         lx += tw + 10.0f;
 
         if (!targetMeta.empty() && fmtCardSub_ && lx + 48.0f < maxL) {
+            const std::wstring* chosenMeta = &targetMeta;
+            if (!targetMetaShort.empty() &&
+                MeasureTextWidthDip(targetMeta, fmtCardSub_.Get(), 640.0f) > (maxL - lx - 4.0f)) {
+                chosenMeta = &targetMetaShort;
+            }
             fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmtCardSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(theme_.textMuted);
-            rt_->DrawTextW(targetMeta.c_str(), static_cast<UINT32>(targetMeta.size()), fmtCardSub_.Get(),
+            rt_->DrawTextW(chosenMeta->c_str(), static_cast<UINT32>(chosenMeta->size()), fmtCardSub_.Get(),
                            D2D1::RectF(lx, bar.top + 0.5f, maxL, bar.bottom), brush_.Get());
         }
     } else {
@@ -831,6 +885,12 @@ void MainWindow::RenderStatusBar(float contentL, float W, float barTop, float H)
                     showingHoverPath = true;
                 }
             }
+        } else if (activeTab_ == MainTab::Network && static_cast<size_t>(hoveredRow_) < filteredConnIndices_.size()) {
+            const auto& conn = connections_[filteredConnIndices_[hoveredRow_]];
+            if (!conn.iconPath.empty()) {
+                leftText = std::wstring(I18n::Tr(I18n::S::StatusPathPrefix)) + conn.iconPath;
+                showingHoverPath = true;
+            }
         } else if (activeTab_ == MainTab::Services && static_cast<size_t>(hoveredRow_) < filteredServiceIndices_.size()) {
             const auto& svc = services_[filteredServiceIndices_[hoveredRow_]];
             leftText = svc.serviceName + L"  ·  " + svc.displayName;
@@ -852,6 +912,9 @@ void MainWindow::RenderStatusBar(float contentL, float W, float barTop, float H)
         wchar_t leftBuf[192];
         if (settingsOpen_) {
             wcsncpy_s(leftBuf, I18n::Tr(I18n::S::StatusSettingsSaved), _TRUNCATE);
+        } else if (activeTab_ == MainTab::Network) {
+            std::swprintf(leftBuf, 192, I18n::Tr(I18n::S::StatusNetFmt),
+                          connections_.size(), netTotalEstab_, netTotalListen_, filteredConnIndices_.size());
         } else if (activeTab_ == MainTab::Services) {
             std::swprintf(leftBuf, 192, I18n::Tr(I18n::S::StatusSvcFmt),
                           services_.size(), filteredServiceIndices_.size());

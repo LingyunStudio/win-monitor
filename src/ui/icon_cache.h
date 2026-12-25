@@ -15,7 +15,7 @@ public:
     void ClearRenderTargetBitmaps();
 
     // Returns a crisp ID2D1Bitmap* for fullExePath, or nullptr if unavailable.
-    ID2D1Bitmap* GetOrLoadIcon(ID2D1RenderTarget* rt, const std::wstring& fullExePath, uint32_t iconPx = 24);
+    ID2D1Bitmap* GetOrLoadIcon(ID2D1RenderTarget* rt, std::wstring_view fullExePath, uint32_t iconPx = 24);
 
 private:
     struct CachedIcon {

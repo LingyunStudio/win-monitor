@@ -12,17 +12,26 @@ using FnPrivateExtractIconsW = UINT(WINAPI*)(
     UINT nIcons,
     UINT flags);
 
-bool ExtractIconPixelsBGRA(const std::wstring& exePath, uint32_t sz, std::vector<uint32_t>& outPixels) {
-    if (exePath.empty() || sz == 0 || sz > 64) return false;
+bool ExtractIconPixelsBGRA(std::wstring_view exePath, uint32_t sz, std::vector<uint32_t>& outPixels) {
+    if (exePath.empty() || exePath.size() >= 1024 || sz == 0 || sz > 64) return false;
 
-    static FnPrivateExtractIconsW s_PrivateExtractIconsW = reinterpret_cast<FnPrivateExtractIconsW>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "PrivateExtractIconsW"));
+    static FnPrivateExtractIconsW s_PrivateExtractIconsW = nullptr;
+    if (!s_PrivateExtractIconsW) {
+        if (HMODULE hUser32 = GetModuleHandleW(L"user32.dll")) {
+            s_PrivateExtractIconsW = reinterpret_cast<FnPrivateExtractIconsW>(
+                GetProcAddress(hUser32, "PrivateExtractIconsW"));
+        }
+    }
+
+    wchar_t pathBuf[1024];
+    std::memcpy(pathBuf, exePath.data(), exePath.size() * sizeof(wchar_t));
+    pathBuf[exePath.size()] = L'\0';
 
     HICON hIcon = nullptr;
     if (s_PrivateExtractIconsW) {
         UINT iconId = 0;
         UINT extracted = s_PrivateExtractIconsW(
-            exePath.c_str(), 0, static_cast<int>(sz), static_cast<int>(sz), &hIcon, &iconId, 1, 0);
+            pathBuf, 0, static_cast<int>(sz), static_cast<int>(sz), &hIcon, &iconId, 1, 0);
         if (extracted == 0 || extracted == 0xFFFFFFFFU) {
             hIcon = nullptr;
         }
@@ -121,7 +130,7 @@ void IconBitmapCache::ClearRenderTargetBitmaps() {
 
 ID2D1Bitmap* IconBitmapCache::GetOrLoadIcon(
     ID2D1RenderTarget* rt,
-    const std::wstring& fullExePath,
+    std::wstring_view fullExePath,
     uint32_t iconPx) {
     if (!rt || fullExePath.empty()) return nullptr;
     if (boundRt_ != rt) {
@@ -133,7 +142,7 @@ ID2D1Bitmap* IconBitmapCache::GetOrLoadIcon(
 
     lookupKeyScratch_.resize(fullExePath.size());
     for (size_t i = 0; i < fullExePath.size(); ++i) {
-        lookupKeyScratch_[i] = static_cast<wchar_t>(std::towlower(fullExePath[i]));
+        lookupKeyScratch_[i] = FastLowerW(fullExePath[i]);
     }
     auto it = cache_.find(lookupKeyScratch_);
     if (it != cache_.end()) {

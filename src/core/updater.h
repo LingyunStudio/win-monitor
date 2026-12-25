@@ -2,8 +2,6 @@
 
 #include "core/common.h"
 #include <atomic>
-#include <functional>
-#include <memory>
 
 enum class UpdatePhase : uint8_t {
     Idle = 0,
@@ -46,13 +44,16 @@ public:
     AppUpdater& operator=(const AppUpdater&) = delete;
 
     // Set callback invoked on worker thread whenever status changes (caller posts message to UI HWND)
-    void SetNotifyCallback(std::function<void()> cb);
+    void SetNotifyCallback(LightCallback<void()> cb);
 
     // Asynchronous check against GitHub Releases API (prefers system proxy, falls back to direct)
     void CheckForUpdatesAsync(bool silent = false);
 
     // Asynchronous download + PE validation + atomic self-replace & relaunch
-    void DownloadAndApplyAsync(std::function<void()> onReadyToExitApp);
+    void DownloadAndApplyAsync(LightCallback<void()> onReadyToExitApp);
+
+    // Close finished worker thread handle promptly once UI receives completion notice
+    void ReapFinishedWorker() noexcept;
 
     // Thread-safe snapshot for UI rendering
     UpdateStatus GetStatus() const;
@@ -69,21 +70,27 @@ public:
     // Semantic version comparison: returns >0 if remote > current, 0 if equal, <0 if remote < current
     static int CompareVersions(std::wstring_view remoteTag, std::wstring_view currentVer) noexcept;
 
-private:
     struct SharedState {
+        volatile LONG refCount = 1;
         mutable SRWLOCK lock = SRWLOCK_INIT;
         UpdateStatus status{};
-        std::function<void()> notifyCb;
+        LightCallback<void()> notifyCb;
         std::atomic<bool> cancel{ false };
         void* activeHttpSession = nullptr; // HINTERNET closed on cancel for instant exit!
 
+        void AddRef() noexcept { InterlockedIncrement(&refCount); }
+        void Release() noexcept {
+            if (InterlockedDecrement(&refCount) == 0) delete this;
+        }
         void PublishStatus(const UpdateStatus& st);
+        void NotifyOnly() const;
         void SetActiveHttpSession(void* hSession) noexcept;
         bool TakeActiveHttpSession(void* hSession) noexcept;
     };
 
+private:
     void CancelAndJoin();
 
-    std::shared_ptr<SharedState> state_;
+    SharedState* state_ = nullptr;
     HANDLE workerThread_ = nullptr;
 };

@@ -2,8 +2,18 @@
 
 namespace I18n {
 
-const wchar_t* Tr(S id) noexcept {
-    static constexpr const wchar_t* kTable[static_cast<size_t>(S::Count)][4] = {
+namespace {
+
+constexpr size_t kStrCount = static_cast<size_t>(S::Count);
+constexpr size_t kPoolCap  = 26368;
+
+struct PackedI18n {
+    wchar_t  pool[kPoolCap]{};
+    uint16_t offsets[kStrCount][4]{};
+};
+
+consteval PackedI18n BuildPackedI18n() {
+    const wchar_t* const kTable[kStrCount][4] = {
         // { zh-CN, zh-TW, en-US, ja-JP }
         { L"进程", L"處理程序", L"Processes", L"プロセス" },
         { L"性能", L"效能", L"Performance", L"パフォーマンス" },
@@ -40,7 +50,7 @@ const wchar_t* Tr(S id) noexcept {
         { L"钉选", L"釘選", L"Pin", L"ピン" },
         { L"应用分组与角色", L"應用程式分組與角色", L"App Groups & Roles", L"アプリグループと役割" },
         { L"进程名称与角色", L"處理程序名稱與角色", L"Process Name & Role", L"プロセス名と役割" },
-        { L"私有工作集", L"私用工作集", L"Memory", L"メモリ" },
+        { L"内存", L"記憶體", L"Memory", L"メモリ" },
         { L"硬盘 I/O", L"硬碟 I/O", L"Disk I/O", L"ディスク I/O" },
         { L"线程", L"執行緒", L"Threads", L"スレッド" },
         { L"句柄", L"控制代碼", L"Handles", L"ハンドル" },
@@ -323,12 +333,12 @@ const wchar_t* Tr(S id) noexcept {
         { L"分组名称: ", L"分組名稱: ", L"Group: ", L"グループ名: " },
         { L"进程数量: ", L"處理程序數量: ", L"Processes: ", L"プロセス数: " },
         { L"全组 CPU: ", L"全組 CPU: ", L"Group CPU: ", L"グループ CPU: " },
-        { L"全组私有工作集: ", L"全組私用工作集: ", L"Group Private WS: ", L"グループ専用メモリ: " },
+        { L"全组内存: ", L"全組記憶體: ", L"Group Memory: ", L"グループメモリ: " },
         { L"路径: ", L"路徑: ", L"Path: ", L"パス: " },
         { L"包标识: ", L"套件識別碼: ", L"Package: ", L"パッケージ: " },
         { L"进程: ", L"處理程序: ", L"Process: ", L"プロセス: " },
         { L"角色: ", L"角色: ", L"Role: ", L"役割: " },
-        { L"私有工作集: ", L"私用工作集: ", L"Private WS: ", L"専用メモリ: " },
+        { L"内存: ", L"記憶體: ", L"Memory: ", L"メモリ: " },
         { L"命令行: ", L"命令列: ", L"Command Line: ", L"コマンドライン: " },
         { L"偏好设置", L"偏好設定", L"Settings", L"設定" },
         { L"切换到深色主题", L"切換至深色主題", L"Switch to Dark Theme", L"ダークテーマに切替" },
@@ -450,7 +460,7 @@ const wchar_t* Tr(S id) noexcept {
         { L"就绪 · 已选 %zu 个软件", L"就緒 · 已選 %zu 個軟體", L"Ready · %zu app(s)", L"待機中 · %zu 件選択" },
         { L"请勾选要监测记录的软件（最多 8 个）", L"請勾選要監測錄製的軟體（最多 8 個）", L"Select apps to monitor & chart (up to 8)", L"記録するアプリを選択してください（最大 8 件）" },
         { L"CPU 占用趋势 (%)", L"CPU 使用率趨勢 (%)", L"CPU Utilization (%)", L"CPU 使用率推移 (%)" },
-        { L"私有内存占用趋势 (MB / GB)", L"私用記憶體佔用趨勢 (MB / GB)", L"Private Memory Usage", L"専用メモリ使用推移" },
+        { L"内存占用趋势 (MB / GB)", L"記憶體佔用趨勢 (MB / GB)", L"Memory Usage", L"メモリ使用推移" },
         { L"磁盘 I/O 速率趋势", L"磁碟 I/O 速率趨勢", L"Disk I/O Throughput", L"ディスク I/O 速度推移" },
         { L"提交内存趋势 (Commit)", L"認可記憶體趨勢 (Commit)", L"Commit Memory", L"コミットメモリ推移" },
         { L"线程数趋势 (Threads)", L"執行緒數趨勢 (Threads)", L"Thread Count", L"スレッド数推移" },
@@ -462,7 +472,7 @@ const wchar_t* Tr(S id) noexcept {
         { L"进程", L"程序", L"Procs", L"プロセス" },
         { L"监测软件", L"監測軟體", L"Application", L"対象アプリ" },
         { L"CPU 平均 / 峰值", L"CPU 平均 / 峰值", L"CPU Avg / Peak", L"CPU 平均 / 最大" },
-        { L"私有内存 平均 / 峰值", L"私用記憶體 平均 / 峰值", L"Mem Avg / Peak", L"メモリ 平均 / 最大" },
+        { L"内存 平均 / 峰值", L"記憶體 平均 / 峰值", L"Mem Avg / Peak", L"メモリ 平均 / 最大" },
         { L"内存变化 Δ", L"記憶體變化 Δ", L"Mem Delta", L"メモリ増減 Δ" },
         { L"磁盘 I/O 平均 / 峰值", L"磁碟 I/O 平均 / 峰值", L"Disk Avg / Peak", L"I/O 平均 / 最大" },
         { L"峰值 进程/线程/句柄", L"峰值 程序/執行緒/句柄", L"Peak P / T / H", L"最大 P / T / H" },
@@ -573,62 +583,290 @@ const wchar_t* Tr(S id) noexcept {
         { L"解锁悬浮窗穿透", L"解鎖懸浮窗穿透", L"Unlock Click-Through", L"クリック透過を解除" },
         { L"锁定悬浮窗穿透", L"鎖定懸浮窗穿透", L"Lock Click-Through", L"クリック透過をロック" },
         { L"共 %zu 项", L"共 %zu 項", L"Items (%zu)", L"%zu 件" },
+
+        // Sidebar Toggle & Network Tab
+        { L"折叠侧边栏", L"摺疊側邊欄", L"Collapse Sidebar", L"サイドバーを折りたたむ" },
+        { L"展开侧边栏", L"展開側邊欄", L"Expand Sidebar", L"サイドバーを展開" },
+        { L"网络", L"網路", L"Network", L"通信" },
+        { L"搜索进程、PID、IP 或端口 (如 :443)", L"搜尋處理程序、PID、IP 或連接埠 (如 :443)", L"Search process, PID, IP or port (e.g. :443)", L"プロセス・PID・IP・ポートを検索 (例 :443)" },
+
+        // Win11 Task Manager Performance View
+        { L"总体利用率", L"總體使用率", L"Overall", L"全体" },
+        { L"逻辑处理器", L"邏輯處理器", L"Logical Cores", L"論理コア" },
+        { L"60 秒内的利用率 %", L"60 秒內的使用率 %", L"% Utilization over 60 seconds", L"60 秒間の使用率 %" },
+        { L"内存使用量", L"記憶體使用量", L"Memory usage", L"メモリ使用量" },
+        { L"活动时间", L"活動時間", L"Active time", L"アクティブな時間" },
+        { L"磁盘传输速率", L"磁碟傳輸速率", L"Disk transfer rate", L"ディスク転送速度" },
+        { L"吞吐量", L"吞吐量", L"Throughput", L"スループット" },
+        { L"专用 GPU 内存使用量", L"專用 GPU 記憶體使用量", L"Dedicated GPU memory usage", L"専用 GPU メモリ使用量" },
+        { L"共享 GPU 内存使用量", L"共用 GPU 記憶體使用量", L"Shared GPU memory usage", L"共有 GPU メモリ使用量" },
+        { L"内存组合", L"記憶體組合", L"Memory composition", L"メモリ構成" },
+        { L"利用率", L"使用率", L"Utilization", L"使用率" },
+        { L"速度", L"速度", L"Speed", L"速度" },
+        { L"进程", L"處理程序", L"Processes", L"プロセス" },
+        { L"线程", L"執行緒", L"Threads", L"スレッド" },
+        { L"句柄", L"控制代碼", L"Handles", L"ハンドル" },
+        { L"正常运行时间", L"正常執行時間", L"Up time", L"稼働時間" },
+        { L"基准速度", L"基準速度", L"Base speed", L"基本速度" },
+        { L"插槽", L"插槽", L"Sockets", L"ソケット" },
+        { L"内核", L"核心", L"Cores", L"コア" },
+        { L"逻辑处理器", L"邏輯處理器", L"Logical processors", L"論理プロセッサ" },
+        { L"虚拟化", L"虛擬化", L"Virtualization", L"仮想化" },
+        { L"L1 缓存", L"L1 快取", L"L1 cache", L"L1 キャッシュ" },
+        { L"L2 缓存", L"L2 快取", L"L2 cache", L"L2 キャッシュ" },
+        { L"L3 缓存", L"L3 快取", L"L3 cache", L"L3 キャッシュ" },
+        { L"使用中", L"使用中", L"In use", L"使用中" },
+        { L"可用", L"可用", L"Available", L"利用可能" },
+        { L"已提交", L"已認可", L"Committed", L"コミット済み" },
+        { L"已缓存", L"已快取", L"Cached", L"キャッシュ済み" },
+        { L"分页缓冲池", L"分頁集區", L"Paged pool", L"ページプール" },
+        { L"非分页缓冲池", L"非分頁集區", L"Non-paged pool", L"非ページプール" },
+        { L"已使用的插槽", L"已使用的插槽", L"Slots used", L"スロット使用" },
+        { L"外形规格", L"外型規格", L"Form factor", L"フォームファクター" },
+        { L"为硬件保留的内存", L"為硬體保留的記憶體", L"Hardware reserved", L"ハードウェア予約済み" },
+        { L"活动时间", L"活動時間", L"Active time", L"アクティブな時間" },
+        { L"平均响应时间", L"平均回應時間", L"Average response time", L"平均応答時間" },
+        { L"读取速度", L"讀取速度", L"Read speed", L"読み取り速度" },
+        { L"写入速度", L"寫入速度", L"Write speed", L"書き込み速度" },
+        { L"容量", L"容量", L"Capacity", L"容量" },
+        { L"已格式化", L"已格式化", L"Formatted", L"フォーマット済み" },
+        { L"系统磁盘", L"系統磁碟", L"System disk", L"システムディスク" },
+        { L"页面文件", L"分頁檔", L"Page file", L"ページファイル" },
+        { L"类型", L"類型", L"Type", L"種類" },
+        { L"是", L"是", L"Yes", L"はい" },
+        { L"否", L"否", L"No", L"いいえ" },
+        { L"发送", L"傳送", L"Send", L"送信" },
+        { L"接收", L"接收", L"Receive", L"受信" },
+        { L"适配器名称", L"介面卡名稱", L"Adapter name", L"アダプター名" },
+        { L"连接类型", L"連線類型", L"Connection type", L"接続の種類" },
+        { L"链接速度", L"連結速度", L"Link speed", L"リンク速度" },
+        { L"IPv4 地址", L"IPv4 位址", L"IPv4 address", L"IPv4 アドレス" },
+        { L"IPv6 地址", L"IPv6 位址", L"IPv6 address", L"IPv6 アドレス" },
+        { L"物理地址", L"實體位址", L"Physical address", L"物理アドレス" },
+        { L"专用 GPU 内存", L"專用 GPU 記憶體", L"Dedicated GPU memory", L"専用 GPU メモリ" },
+        { L"共享 GPU 内存", L"共用 GPU 記憶體", L"Shared GPU memory", L"共有 GPU メモリ" },
+        { L"GPU 内存", L"GPU 記憶體", L"GPU memory", L"GPU メモリ" },
+        { L"驱动程序版本", L"驅動程式版本", L"Driver version", L"ドライバーバージョン" },
+        { L"DirectX 版本", L"DirectX 版本", L"DirectX version", L"DirectX バージョン" },
+        { L"硬件引擎数", L"硬體引擎數", L"Hardware engines", L"エンジン数" },
+        { L"独立显卡", L"獨立顯示卡", L"Discrete GPU", L"ディスクリート GPU" },
+        { L"集成显卡", L"整合式顯示卡", L"Integrated GPU", L"統合 GPU" },
+        { L"磁盘 %u (%s)", L"磁碟 %u (%s)", L"Disk %u (%s)", L"ディスク %u (%s)" },
+        { L"磁盘 %u", L"磁碟 %u", L"Disk %u", L"ディスク %u" },
+        { L"以太网", L"乙太網路", L"Ethernet", L"イーサネット" },
+        { L"Wi-Fi", L"Wi-Fi", L"Wi-Fi", L"Wi-Fi" },
+        { L"发送: %s  接收: %s", L"傳送: %s  接收: %s", L"S: %s  R: %s", L"送: %s  受: %s" },
+
+        // Network Connections Tab
+        { L"进程名称", L"處理程序名稱", L"Process", L"プロセス名" },
+        { L"协议", L"通訊協定", L"Protocol", L"プロトコル" },
+        { L"本地地址", L"本機位址", L"Local Address", L"ローカルアドレス" },
+        { L"远程地址", L"遠端位址", L"Remote Address", L"リモートアドレス" },
+        { L"状态", L"狀態", L"State", L"状態" },
+        { L"全部", L"全部", L"All", L"すべて" },
+        { L"已建立", L"已建立", L"Established", L"確立済み" },
+        { L"监听中", L"接聽中", L"Listening", L"待受中" },
+        { L"已建立", L"已建立", L"ESTABLISHED", L"確立済み" },
+        { L"监听中", L"接聽中", L"LISTENING", L"待受中" },
+        { L"等待关闭", L"等待關閉", L"TIME_WAIT", L"TIME_WAIT" },
+        { L"被动关闭", L"被動關閉", L"CLOSE_WAIT", L"CLOSE_WAIT" },
+        { L"正在连接", L"正在連線", L"SYN_SENT", L"接続試行中" },
+        { L"收到连接", L"收到連線", L"SYN_RCVD", L"SYN_RCVD" },
+        { L"正在断开", L"正在中斷", L"FIN_WAIT", L"切断中" },
+        { L"关闭中", L"關閉中", L"CLOSING", L"CLOSING" },
+        { L"最后确认", L"最後確認", L"LAST_ACK", L"LAST_ACK" },
+        { L"已关闭", L"已關閉", L"CLOSED", L"CLOSED" },
+        { L"UDP 端点", L"UDP 端點", L"UDP Endpoint", L"UDP" },
+        { L"定位进程", L"定位程序", L"Go to Process", L"プロセスへ移動" },
+        { L"复制本地地址", L"複製本機位址", L"Copy Local Address", L"ローカルアドレスをコピー" },
+        { L"复制远程地址", L"複製遠端位址", L"Copy Remote Address", L"リモートアドレスをコピー" },
+        { L"没有符合当前筛选条件的网络连接", L"沒有符合目前篩選條件的網路連線", L"No network connections match the current filter", L"条件に一致するネットワーク接続はありません" },
+        { L"网络连接 %zu 项（已建立 %zu · 监听 %zu）  ·  显示 %zu 项",
+          L"網路連線 %zu 項（已建立 %zu · 接聽 %zu）  ·  顯示 %zu 項",
+          L"Connections %zu (Estab %zu · Listen %zu)  ·  Showing %zu",
+          L"接続 %zu 件（確立 %zu · 待受 %zu）  ·  表示 %zu 件" },
+
+        // Process Inspector Window (Modules / Threads / Handles / Network)
+        { L"详情", L"詳情", L"Inspect", L"詳細" },
+        { L"查看加载模块、线程、句柄与网络连接", L"檢視載入模組、執行緒、控制代碼與網路連線", L"Inspect loaded modules, threads, handles & sockets", L"モジュール・スレッド・ハンドル・接続を検査" },
+        { L"查看加载模块", L"檢視載入模組", L"Inspect Loaded Modules", L"読み込みモジュールを表示" },
+        { L"查看线程信息", L"檢視執行緒資訊", L"Inspect Threads", L"スレッド情報を表示" },
+        { L"查看句柄信息", L"檢視控制代碼資訊", L"Inspect Handles", L"ハンドル情報を表示" },
+        { L"查看网络连接", L"檢視網路連線", L"Inspect Connections", L"ネットワーク接続を表示" },
+        { L"重置当前表格列宽", L"重設目前表格欄寬", L"Reset Column Widths", L"列幅をリセット" },
+        { L"进程详情 · %s (PID %u)", L"處理程序詳情 · %s (PID %u)", L"Process Inspector · %s (PID %u)", L"プロセス詳細 · %s (PID %u)" },
+        { L"PID %u  ·  CPU %s  ·  内存 %s  ·  %u 线程  ·  %u 句柄",
+          L"PID %u  ·  CPU %s  ·  記憶體 %s  ·  %u 執行緒  ·  %u 控制代碼",
+          L"PID %u  ·  CPU %s  ·  Mem %s  ·  %u Threads  ·  %u Handles",
+          L"PID %u  ·  CPU %s  ·  メモリ %s  ·  %u スレッド  ·  %u ハンドル" },
+        { L"PID %u  ·  %s  ·  %u 线程  ·  %u 句柄",
+          L"PID %u  ·  %s  ·  %u 執行緒  ·  %u 控制代碼",
+          L"PID %u  ·  %s  ·  %u thr  ·  %u hnd",
+          L"PID %u  ·  %s  ·  %u スレッド  ·  %u ハンドル" },
+        { L"模块 (%zu)", L"模組 (%zu)", L"Modules (%zu)", L"モジュール (%zu)" },
+        { L"线程 (%zu)", L"執行緒 (%zu)", L"Threads (%zu)", L"スレッド (%zu)" },
+        { L"句柄 (%zu)", L"控制代碼 (%zu)", L"Handles (%zu)", L"ハンドル (%zu)" },
+        { L"网络 (%zu)", L"網路 (%zu)", L"Network (%zu)", L"通信 (%zu)" },
+        { L"筛选名称、路径、类型或地址...", L"篩選名稱、路徑、類型或位址...", L"Filter by name, path, type or address...", L"名前・パス・種類・アドレスで絞り込み..." },
+        { L"实时刷新", L"即時重新整理", L"Auto Refresh", L"自動更新" },
+        { L"刷新", L"重新整理", L"Refresh", L"更新" },
+        { L"模块名称", L"模組名稱", L"Module Name", L"モジュール名" },
+        { L"基址", L"基底位址", L"Base Address", L"ベースアドレス" },
+        { L"大小", L"大小", L"Size", L"サイズ" },
+        { L"文件路径", L"檔案路徑", L"File Path", L"ファイルパス" },
+        { L"TID", L"TID", L"TID", L"TID" },
+        { L"CPU", L"CPU", L"CPU", L"CPU" },
+        { L"累计时间", L"累計時間", L"CPU Time", L"累積時間" },
+        { L"优先级", L"優先順序", L"Priority", L"優先度" },
+        { L"状态 / 等待原因", L"狀態 / 等待原因", L"State / Wait Reason", L"状態 / 待機理由" },
+        { L"起始地址", L"起始位址", L"Start Address", L"開始アドレス" },
+        { L"句柄", L"控制代碼", L"Handle", L"ハンドル" },
+        { L"类型", L"類型", L"Type", L"種類" },
+        { L"访问掩码", L"存取遮罩", L"Access", L"アクセス権" },
+        { L"对象名称 / 路径", L"物件名稱 / 路徑", L"Object Name / Path", L"オブジェクト名 / パス" },
+        { L"受系统权限保护（以管理员身份运行可查看完整进程明细）",
+          L"受系統權限保護（以系統管理員身分執行可檢視完整明細）",
+          L"Protected by Windows security (run as Administrator for full details)",
+          L"システム権限で保護されています（管理者として実行すると詳細を表示できます）" },
+        { L"未找到匹配项", L"找不到相符項目", L"No matching items", L"一致する項目がありません" },
+        { L"目标进程已退出", L"目標處理程序已結束", L"Target process has exited", L"対象プロセスは終了しました" },
+        { L"切换进程", L"切換程序", L"Switch PID", L"プロセス切替" },
     };
 
-    static_assert(kTable[static_cast<size_t>(S::Count) - 1][0] != nullptr, "I18n table size mismatch");
-    size_t idx = static_cast<size_t>(id);
-    if (idx >= static_cast<size_t>(S::Count)) return L"";
-    return kTable[idx][ActiveLangIndex() % 4];
+    if (!kTable[kStrCount - 1][0]) {
+        throw "I18n table size mismatch";
+    }
+
+    PackedI18n out{};
+    out.pool[0] = L'\0';
+    size_t used = 1;
+    uint16_t buckets[4096]{};
+
+    for (size_t r = 0; r < kStrCount; ++r) {
+        for (size_t c = 0; c < 4; ++c) {
+            const wchar_t* s = kTable[r][c];
+            if (!s || s[0] == L'\0') {
+                out.offsets[r][c] = 0;
+                continue;
+            }
+            uint32_t h = 2166136261u;
+            size_t len = 0;
+            while (s[len] != L'\0') {
+                h ^= static_cast<uint32_t>(s[len]);
+                h *= 16777619u;
+                ++len;
+            }
+            uint32_t slot = h & 4095u;
+            uint16_t found = 0;
+            while (buckets[slot] != 0) {
+                uint16_t cand = buckets[slot];
+                bool eq = true;
+                for (size_t k = 0; k <= len; ++k) {
+                    if (out.pool[cand + k] != s[k]) {
+                        eq = false;
+                        break;
+                    }
+                }
+                if (eq) {
+                    found = cand;
+                    break;
+                }
+                slot = (slot + 1u) & 4095u;
+            }
+            if (found != 0) {
+                out.offsets[r][c] = found;
+            } else {
+                if (used + len + 1 > kPoolCap || used > 0xFFFFu) {
+                    throw "I18n packed pool overflow";
+                }
+                uint16_t off = static_cast<uint16_t>(used);
+                for (size_t k = 0; k <= len; ++k) {
+                    out.pool[used + k] = s[k];
+                }
+                used += len + 1;
+                buckets[slot] = off;
+                out.offsets[r][c] = off;
+            }
+        }
+    }
+    return out;
 }
 
-// Localize process role badge strings produced by NtTelemetryCollector / ProcessGroupingEngine
-std::wstring LocalizeRole(std::wstring_view role) {
+constexpr PackedI18n kPackedI18n = BuildPackedI18n();
+
+} // namespace
+
+const wchar_t* Tr(S id) noexcept {
+    size_t idx = static_cast<size_t>(id);
+    if (idx >= kStrCount) return L"";
+    return &kPackedI18n.pool[kPackedI18n.offsets[idx][ActiveLangIndex() & 3u]];
+}
+
+// Localize process role badge strings produced by NtTelemetryCollector / ProcessGroupingEngine (zero heap alloc)
+std::wstring_view LocalizeRoleView(std::wstring_view role, wchar_t* scratchBuf, size_t scratchCap) noexcept {
     uint8_t lang = ActiveLangIndex();
-    if (lang == 0 || role.empty()) return std::wstring(role);
+    if (lang == 0 || lang > 3 || role.empty()) return role;
 
-    auto mapExact = [&](const wchar_t* zhCn, const wchar_t* zhTw, const wchar_t* enUs, const wchar_t* jaJp) -> const wchar_t* {
-        if (role == zhCn) {
-            if (lang == 1) return zhTw;
-            if (lang == 2) return enUs;
-            return jaJp;
-        }
-        return nullptr;
+    struct RoleMap {
+        const wchar_t* cols[4];
     };
-
-    if (const wchar_t* r = mapExact(L"GPU 进程", L"GPU 處理程序", L"GPU Process", L"GPU プロセス")) return r;
-    if (const wchar_t* r = mapExact(L"呈现器", L"轉譯器", L"Renderer", L"レンダラー")) return r;
-    if (const wchar_t* r = mapExact(L"扩展呈现器", L"擴充轉譯器", L"Extension", L"拡張レンダラー")) return r;
-    if (const wchar_t* r = mapExact(L"实用工具: 网络", L"公用程式: 網路", L"Utility: Network", L"ユーティリティ: ネットワーク")) return r;
-    if (const wchar_t* r = mapExact(L"实用工具: 音频", L"公用程式: 音訊", L"Utility: Audio", L"ユーティリティ: オーディオ")) return r;
-    if (const wchar_t* r = mapExact(L"实用工具: 存储", L"公用程式: 儲存", L"Utility: Storage", L"ユーティリティ: ストレージ")) return r;
-    if (const wchar_t* r = mapExact(L"实用工具: 视频", L"公用程式: 視訊", L"Utility: Video", L"ユーティリティ: ビデオ")) return r;
-    if (const wchar_t* r = mapExact(L"实用工具", L"公用程式", L"Utility", L"ユーティリティ")) return r;
-    if (const wchar_t* r = mapExact(L"崩溃守护", L"當機守護", L"Crashpad", L"クラッシュ監視")) return r;
-    if (const wchar_t* r = mapExact(L"插件进程", L"外掛處理程序", L"Plugin", L"プラグイン")) return r;
-    if (const wchar_t* r = mapExact(L"代理宿主", L"代理宿主", L"Broker", L"ブローカー")) return r;
-    if (const wchar_t* r = mapExact(L"主进程", L"主處理程序", L"Main", L"メイン")) return r;
-    if (const wchar_t* r = mapExact(L"系统内核", L"系統核心", L"System Kernel", L"システムカーネル")) return r;
-    if (const wchar_t* r = mapExact(L"无头终端宿主", L"無頭終端機宿主", L"Headless Console", L"ヘッドレス端末")) return r;
-    if (const wchar_t* r = mapExact(L"终端控制台宿主", L"終端機主控台宿主", L"Console Host", L"コンソールホスト")) return r;
-    if (const wchar_t* r = mapExact(L"运行时代理 (Broker)", L"執行階段代理 (Broker)", L"Runtime Broker", L"ランタイムブローカー")) return r;
-    if (const wchar_t* r = mapExact(L"WebView2 主进程", L"WebView2 主處理程序", L"WebView2 Host", L"WebView2 ホスト")) return r;
-    if (const wchar_t* r = mapExact(L"COM 代理宿主", L"COM 代理宿主", L"COM Surrogate", L"COM サロゲート")) return r;
-
-    auto replacePrefix = [&](std::wstring_view pfx, const wchar_t* tw, const wchar_t* en, const wchar_t* ja) -> std::wstring {
-        if (role.starts_with(pfx)) {
-            const wchar_t* rep = (lang == 1) ? tw : (lang == 2 ? en : ja);
-            return std::wstring(rep) + std::wstring(role.substr(pfx.size()));
-        }
-        return {};
+    static constexpr RoleMap kExactRoles[] = {
+        {{ L"GPU 进程",           L"GPU 處理程序",           L"GPU Process",      L"GPU プロセス" }},
+        {{ L"呈现器",             L"轉譯器",                 L"Renderer",         L"レンダラー" }},
+        {{ L"扩展呈现器",         L"擴充轉譯器",             L"Extension",        L"拡張レンダラー" }},
+        {{ L"实用工具: 网络",     L"公用程式: 網路",         L"Utility: Network", L"ユーティリティ: ネットワーク" }},
+        {{ L"实用工具: 音频",     L"公用程式: 音訊",         L"Utility: Audio",   L"ユーティリティ: オーディオ" }},
+        {{ L"实用工具: 存储",     L"公用程式: 儲存",         L"Utility: Storage", L"ユーティリティ: ストレージ" }},
+        {{ L"实用工具: 视频",     L"公用程式: 視訊",         L"Utility: Video",   L"ユーティリティ: ビデオ" }},
+        {{ L"实用工具",           L"公用程式",               L"Utility",          L"ユーティリティ" }},
+        {{ L"崩溃守护",           L"當機守護",               L"Crashpad",         L"クラッシュ監視" }},
+        {{ L"插件进程",           L"外掛處理程序",           L"Plugin",           L"プラグイン" }},
+        {{ L"代理宿主",           L"代理宿主",               L"Broker",           L"ブローカー" }},
+        {{ L"主进程",             L"主處理程序",             L"Main",             L"メイン" }},
+        {{ L"系统内核",           L"系統核心",               L"System Kernel",    L"システムカーネル" }},
+        {{ L"无头终端宿主",       L"無頭終端機宿主",         L"Headless Console", L"ヘッドレス端末" }},
+        {{ L"终端控制台宿主",     L"終端機主控台宿主",       L"Console Host",     L"コンソールホスト" }},
+        {{ L"运行时代理 (Broker)",L"執行階段代理 (Broker)",  L"Runtime Broker",   L"ランタイムブローカー" }},
+        {{ L"WebView2 主进程",    L"WebView2 主處理程序",    L"WebView2 Host",    L"WebView2 ホスト" }},
+        {{ L"COM 代理宿主",       L"COM 代理宿主",           L"COM Surrogate",    L"COM サロゲート" }},
     };
+    for (const auto& m : kExactRoles) {
+        if (role == m.cols[0]) {
+            return m.cols[lang];
+        }
+    }
 
-    if (auto s = replacePrefix(L"服务: ", L"服務: ", L"Service: ", L"サービス: "); !s.empty()) return s;
-    if (auto s = replacePrefix(L"服务组: ", L"服務群組: ", L"Service Group: ", L"サービスグループ: "); !s.empty()) return s;
-    if (auto s = replacePrefix(L"实用工具: ", L"公用程式: ", L"Utility: ", L"ユーティリティ: "); !s.empty()) return s;
-    if (auto s = replacePrefix(L"COM 宿主: ", L"COM 宿主: ", L"COM Host: ", L"COM ホスト: "); !s.empty()) return s;
-    if (auto s = replacePrefix(L"子进程: ", L"子處理程序: ", L"Child: ", L"子プロセス: "); !s.empty()) return s;
+    static constexpr RoleMap kPrefixRoles[] = {
+        {{ L"服务: ",     L"服務: ",     L"Service: ",       L"サービス: " }},
+        {{ L"服务组: ",   L"服務群組: ", L"Service Group: ", L"サービスグループ: " }},
+        {{ L"实用工具: ", L"公用程式: ", L"Utility: ",       L"ユーティリティ: " }},
+        {{ L"COM 宿主: ", L"COM 宿主: ", L"COM Host: ",      L"COM ホスト: " }},
+        {{ L"子进程: ",   L"子處理程序: ", L"Child: ",       L"子プロセス: " }},
+    };
+    if (scratchBuf && scratchCap > 1) {
+        for (const auto& p : kPrefixRoles) {
+            std::wstring_view pfx(p.cols[0]);
+            if (role.starts_with(pfx)) {
+                std::wstring_view rep(p.cols[lang]);
+                std::wstring_view tail = role.substr(pfx.size());
+                size_t repLen  = std::min(rep.size(), scratchCap - 1);
+                std::memcpy(scratchBuf, rep.data(), repLen * sizeof(wchar_t));
+                size_t tailLen = std::min(tail.size(), scratchCap - 1 - repLen);
+                if (tailLen > 0) {
+                    std::memcpy(scratchBuf + repLen, tail.data(), tailLen * sizeof(wchar_t));
+                }
+                scratchBuf[repLen + tailLen] = L'\0';
+                return std::wstring_view(scratchBuf, repLen + tailLen);
+            }
+        }
+    }
+    return role;
+}
 
-    return std::wstring(role);
+std::wstring LocalizeRole(std::wstring_view role) {
+    wchar_t buf[256];
+    std::wstring_view sv = LocalizeRoleView(role, buf, std::size(buf));
+    return std::wstring(sv);
 }
 
 } // namespace I18n

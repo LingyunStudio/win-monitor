@@ -17,6 +17,7 @@ using namespace MwInternal;
 MainWindow::MainWindow() : iconCache_(72) {}
 
 MainWindow::~MainWindow() {
+    inspectorDlg_.Close();
     releaseNotesDlg_.Close();
     trayPopup_.Destroy();
     RemoveTrayIcon();
@@ -35,6 +36,7 @@ void MainWindow::OptimizeProcessHeaps() noexcept {
 }
 
 bool MainWindow::InitDirect2D() {
+    if (d2dFactory_ && dwriteFactory_) return true;
     D2D1_FACTORY_OPTIONS opts{};
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory),
                                  &opts, reinterpret_cast<void**>(d2dFactory_.GetAddressOf())))) {
@@ -45,11 +47,86 @@ bool MainWindow::InitDirect2D() {
         return false;
     }
     roundStroke_ = UiDraw::CreateRoundStrokeStyle(d2dFactory_.Get());
+    {
+        float dashes[2] = { 3.0f, 3.0f };
+        D2D1_STROKE_STYLE_PROPERTIES dp = D2D1::StrokeStyleProperties(
+            D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
+            D2D1_LINE_JOIN_MITER, 2.0f, D2D1_DASH_STYLE_CUSTOM, 0.0f);
+        d2dFactory_->CreateStrokeStyle(dp, dashes, 2, dashStroke_.GetAddressOf());
+    }
     return CreateTextFormats();
+}
+
+void MainWindow::EnsureOverlayCreated() {
+    if (overlayCreated_ || !hInst_ || !InitDirect2D()) return;
+    overlayCreated_ = true;
+    overlay_.Create(hInst_, d2dFactory_.Get(), dwriteFactory_.Get());
+    overlay_.SetTheme(theme_);
+    overlay_.ApplySettings(settings_);
+    overlay_.onRequestShowMain = [this]() {
+        RestoreFromTray();
+    };
+    overlay_.onRequestOpenSettings = [this]() {
+        RestoreFromTray();
+        OpenSettingsPage(1, false);
+    };
+    overlay_.onRequestToggleRecord = [this]() {
+        ToggleRecordFromOverlay();
+    };
+    overlay_.onRequestRemoveWatch = [this](const std::wstring& groupKey) {
+        grouper_.RemoveWatchGroup(groupKey);
+        grouper_.CollectWatchedSnapshots(watchedSnapshots_);
+        overlay_.UpdateData(sysSnap_, watchedSnapshots_);
+        RebuildRowsOnly();
+        if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
+    };
+    overlay_.onSettingsChangedByOverlay = [this](const AppSettings& updated) {
+        settings_.overlayStyle       = updated.overlayStyle;
+        settings_.overlayUseCustomBg = updated.overlayUseCustomBg;
+        settings_.overlayLayout      = updated.overlayLayout;
+        settings_.overlayWidthScale  = updated.overlayWidthScale;
+        settings_.overlayPosX        = updated.overlayPosX;
+        settings_.overlayPosY        = updated.overlayPosY;
+        SaveAppSettings(settings_);
+        if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
+    };
+    overlay_.onStateChanged = [this]() {
+        const bool wantOpen = overlay_.IsVisible();
+        if (settings_.overlayWasOpen != wantOpen) {
+            settings_.overlayWasOpen = wantOpen;
+            SaveAppSettings(settings_);
+        }
+        if (overlay_.IsClickThrough()) {
+            EnsureTrayIcon(); // Guarantee user always has a tray unlock path even if Ctrl+Alt+U is taken!
+        }
+        const bool mainOnScreen = (hwnd_ && IsWindowVisible(hwnd_) && !IsIconic(hwnd_));
+        if (hwnd_ && !mainOnScreen && !overlay_.IsPhysicallyVisible()) {
+            collector_.TrimTransientMemory(true);
+            grouper_.TrimTransientMemory();
+            trayTrimPending_ = true;
+        } else if (hwnd_ && !mainOnScreen && overlay_.IsPhysicallyVisible()) {
+            // Overlay just became visible (e.g. exiting fullscreen app) -> push live data immediately
+            if ((GetTickCount64() - lastSysSampleTick_) > 1200) {
+                RefreshTelemetry();
+            }
+        }
+        if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
+    };
+}
+
+void MainWindow::EnsureTrayPopupReady() {
+    if (trayPopupReady_ || !hInst_ || !InitDirect2D()) return;
+    trayPopupReady_ = true;
+    trayPopup_.Init(hInst_, d2dFactory_.Get(), dwriteFactory_.Get());
+}
+
+bool MainWindow::EnsureDirect2D() {
+    return InitDirect2D();
 }
 
 bool MainWindow::CreateTextFormats() {
     if (!dwriteFactory_) return false;
+    textWidthCache_.fill(TextWidthCacheEntry{});
     const wchar_t* locale = I18n::GetLocaleName();
     activeFontLangIdx_ = I18n::ActiveLangIndex();
 
@@ -93,7 +170,7 @@ bool MainWindow::CreateTextFormats() {
 bool MainWindow::Create(HINSTANCE hInst, int nCmdShow, bool startInTray) {
     hInst_ = hInst;
     LoadAppSettings(settings_);
-    if (settings_.sidebarWidthDip >= 116) {
+    if (settings_.sidebarWidthDip >= 142) {
         sidebarLastExpandedW_ = static_cast<float>(settings_.sidebarWidthDip);
     }
     SyncLaunchAtStartupPathIfEnabled();
@@ -109,7 +186,10 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow, bool startInTray) {
     }
     theme_ = ThemePalette::Resolve(settings_);
 
-    if (!InitDirect2D()) return false;
+    // Defer Direct2D / DirectWrite / FontCollection initialization when launched silently in tray without overlay!
+    if (!startInTray || settings_.overlayWasOpen) {
+        if (!InitDirect2D()) return false;
+    }
 
     WNDCLASSEXW wc{};
     wc.cbSize        = sizeof(wc);
@@ -164,59 +244,9 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow, bool startInTray) {
 
     ApplyWindowChromeAndTopmost();
 
-    overlay_.Create(hInst, d2dFactory_.Get(), dwriteFactory_.Get());
-    trayPopup_.Init(hInst, d2dFactory_.Get(), dwriteFactory_.Get());
-    overlay_.SetTheme(theme_);
-    overlay_.ApplySettings(settings_);
-    overlay_.onRequestShowMain = [this]() {
-        RestoreFromTray();
-    };
-    overlay_.onRequestOpenSettings = [this]() {
-        RestoreFromTray();
-        OpenSettingsPage(1, false);
-    };
-    overlay_.onRequestToggleRecord = [this]() {
-        ToggleRecordFromOverlay();
-    };
-    overlay_.onRequestRemoveWatch = [this](const std::wstring& groupKey) {
-        grouper_.RemoveWatchGroup(groupKey);
-        grouper_.CollectWatchedSnapshots(watchedSnapshots_);
-        overlay_.UpdateData(sysSnap_, watchedSnapshots_);
-        RebuildRowsOnly();
-        InvalidateRect(hwnd_, nullptr, FALSE);
-    };
-    overlay_.onSettingsChangedByOverlay = [this](const AppSettings& updated) {
-        settings_.overlayStyle       = updated.overlayStyle;
-        settings_.overlayUseCustomBg = updated.overlayUseCustomBg;
-        settings_.overlayLayout      = updated.overlayLayout;
-        settings_.overlayWidthScale  = updated.overlayWidthScale;
-        settings_.overlayPosX        = updated.overlayPosX;
-        settings_.overlayPosY        = updated.overlayPosY;
-        SaveAppSettings(settings_);
-        if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
-    };
-    overlay_.onStateChanged = [this]() {
-        const bool wantOpen = overlay_.IsVisible();
-        if (settings_.overlayWasOpen != wantOpen) {
-            settings_.overlayWasOpen = wantOpen;
-            SaveAppSettings(settings_);
-        }
-        if (overlay_.IsClickThrough()) {
-            EnsureTrayIcon(); // Guarantee user always has a tray unlock path even if Ctrl+Alt+U is taken!
-        }
-        const bool mainOnScreen = (hwnd_ && IsWindowVisible(hwnd_) && !IsIconic(hwnd_));
-        if (hwnd_ && !mainOnScreen && !overlay_.IsPhysicallyVisible()) {
-            collector_.TrimTransientMemory(true);
-            grouper_.TrimTransientMemory();
-            trayTrimPending_ = true;
-        } else if (hwnd_ && !mainOnScreen && overlay_.IsPhysicallyVisible()) {
-            // Overlay just became visible (e.g. exiting fullscreen app) -> push live data immediately
-            if ((GetTickCount64() - lastSysSampleTick_) > 1200) {
-                RefreshTelemetry();
-            }
-        }
-        if (hwnd_ && IsWindowVisible(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
-    };
+    if (settings_.overlayWasOpen) {
+        EnsureOverlayCreated();
+    }
 
     RegisterHotKey(hwnd_, kHotkeyOverlay, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'O');
     RegisterHotKey(hwnd_, kHotkeyUnlock,  MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'U');
@@ -303,14 +333,17 @@ void MainWindow::ApplyWindowChromeAndTopmost() {
 
 void MainWindow::ApplySettingsToAll(bool persist) {
     I18n::SetLanguage(settings_.language);
-    if (I18n::ActiveLangIndex() != activeFontLangIdx_) {
+    if (dwriteFactory_ && I18n::ActiveLangIndex() != activeFontLangIdx_) {
         CreateTextFormats();
     }
     theme_ = ThemePalette::Resolve(settings_);
     ApplyWindowChromeAndTopmost();
-    overlay_.SetTheme(theme_);
-    overlay_.ApplySettings(settings_);
+    if (overlayCreated_) {
+        overlay_.SetTheme(theme_);
+        overlay_.ApplySettings(settings_);
+    }
     releaseNotesDlg_.SetTheme(theme_);
+    inspectorDlg_.SetTheme(theme_);
     if (trayAdded_) {
         UpdateTrayTooltip(true);
     }
@@ -400,7 +433,8 @@ TrayPopupData MainWindow::BuildTrayPopupData() const noexcept {
 }
 
 void MainWindow::ShowTrayPopup() {
-    if (!hwnd_ || !trayAdded_) return;
+    if (!hwnd_ || !trayAdded_ || !EnsureDirect2D()) return;
+    EnsureTrayPopupReady();
     RECT iconRc{};
     const bool hasRect = GetTrayIconScreenRect(iconRc);
     POINT pt{};
@@ -509,7 +543,7 @@ void MainWindow::RemoveTrayIcon() {
 }
 
 void MainWindow::RestoreFromTray() {
-    if (!hwnd_) return;
+    if (!hwnd_ || !EnsureDirect2D()) return;
     trayTrimPending_ = false;
     HideTrayPopup();
 
@@ -518,7 +552,8 @@ void MainWindow::RestoreFromTray() {
         SetForegroundWindow(hwnd_);
         if (rawProcs_.empty() || (GetTickCount64() - lastSysSampleTick_) > 400) {
             RefreshTelemetry(true);
-            if (activeTab_ == MainTab::Services && services_.empty()) RefreshServicesData();
+            if (activeTab_ == MainTab::Network && connections_.empty()) RefreshNetworkData();
+            else if (activeTab_ == MainTab::Services && services_.empty()) RefreshServicesData();
             else if (activeTab_ == MainTab::Startup && startupApps_.empty()) RefreshStartupData();
             RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
         }
@@ -528,7 +563,8 @@ void MainWindow::RestoreFromTray() {
     // Populate telemetry & active tab data BEFORE ShowWindow so the first visible frame is never blank!
     const bool hadPrevProc = collector_.HasPrevProcSample();
     RefreshTelemetry(true);
-    if (activeTab_ == MainTab::Services) RefreshServicesData();
+    if (activeTab_ == MainTab::Network) RefreshNetworkData();
+    else if (activeTab_ == MainTab::Services) RefreshServicesData();
     else if (activeTab_ == MainTab::Startup) RefreshStartupData();
 
     if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
@@ -544,6 +580,7 @@ void MainWindow::RestoreFromTray() {
 }
 
 void MainWindow::OpenSettingsPage(int category, bool scrollToBottom) {
+    EnsureOverlayCreated();
     searchFocused_ = false;
     if (hwnd_) KillTimer(hwnd_, kTimerCaret);
     settingsOpen_ = true;
@@ -583,6 +620,7 @@ void MainWindow::CloseSettingsPage() {
 }
 
 void MainWindow::OpenReleaseNotesDialog() {
+    if (!EnsureDirect2D()) return;
     releaseNotesDlg_.Show(hInst_, hwnd_, d2dFactory_.Get(), dwriteFactory_.Get(), theme_, updater_.GetStatus());
 }
 
@@ -638,6 +676,7 @@ void MainWindow::MinimizeToTray() {
     if (!hwnd_) return;
     HideTrayPopup();
     EnsureTrayIcon();
+    inspectorDlg_.Close();
     releaseNotesDlg_.Close();
     settingsOpen_ = false;
     ShowWindow(hwnd_, SW_HIDE);
@@ -659,39 +698,96 @@ void MainWindow::MinimizeToTray() {
     trayTrimPending_ = true;
 }
 
-bool MainWindow::EnsureRenderTarget() {
-    if (hwndRt_) {
-        rt_ = hwndRt_.Get();
-        return true;
+void MainWindow::ReleaseDibSurface() noexcept {
+    if (memDc_) {
+        if (oldBmp_) {
+            SelectObject(memDc_, oldBmp_);
+            oldBmp_ = nullptr;
+        }
+        if (hBmp_) {
+            DeleteObject(hBmp_);
+            hBmp_ = nullptr;
+        }
+        DeleteDC(memDc_);
+        memDc_ = nullptr;
     }
-    if (!hwnd_ || !d2dFactory_ || IsIconic(hwnd_)) return false;
+    surfW_ = 0;
+    surfH_ = 0;
+}
+
+bool MainWindow::EnsureRenderTarget() {
+    if (!hwnd_ || IsIconic(hwnd_) || !EnsureDirect2D()) return false;
 
     D2D1_SIZE_U pxSize{};
     float effDpiX = 96.0f, effDpiY = 96.0f;
     ComputeBoundedRtSpec(hwnd_, pxSize, effDpiX, effDpiY);
+    if (pxSize.width == 0 || pxSize.height == 0) return false;
 
-    D2D1_RENDER_TARGET_PROPERTIES rtProps = D2D1::RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
-        effDpiX, effDpiY);
+    if (!dcRt_ || !brush_ || std::fabs(effDpiX - surfDpi_) > 0.05f) {
+        iconCache_.ClearRenderTargetBitmaps();
+        brush_.Reset();
+        dcRt_.Reset();
+        ReleaseDibSurface();
 
-    D2D1_HWND_RENDER_TARGET_PROPERTIES hwndProps = D2D1::HwndRenderTargetProperties(
-        hwnd_, pxSize, D2D1_PRESENT_OPTIONS_NONE);
-
-    if (FAILED(d2dFactory_->CreateHwndRenderTarget(rtProps, hwndProps, hwndRt_.GetAddressOf()))) {
-        return false;
+        D2D1_RENDER_TARGET_PROPERTIES rtProps = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+            effDpiX, effDpiY);
+        if (FAILED(d2dFactory_->CreateDCRenderTarget(&rtProps, dcRt_.GetAddressOf())) || !dcRt_) {
+            rt_ = nullptr;
+            return false;
+        }
+        dcRt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+        dcRt_->CreateSolidColorBrush(theme_.textPrimary, brush_.GetAddressOf());
+        if (!brush_) {
+            dcRt_.Reset();
+            rt_ = nullptr;
+            return false;
+        }
+        surfDpi_ = effDpiX;
     }
-    rt_ = hwndRt_.Get();
-    rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-    rt_->CreateSolidColorBrush(theme_.textPrimary, brush_.GetAddressOf());
-    return static_cast<bool>(brush_);
+
+    if (!memDc_ || !hBmp_ || surfW_ != pxSize.width || surfH_ != pxSize.height) {
+        ReleaseDibSurface();
+        HDC scr = GetDC(nullptr);
+        memDc_ = CreateCompatibleDC(scr);
+        ReleaseDC(nullptr, scr);
+        if (!memDc_) {
+            rt_ = nullptr;
+            return false;
+        }
+
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth       = static_cast<LONG>(pxSize.width);
+        bmi.bmiHeader.biHeight      = -static_cast<LONG>(pxSize.height); // Top-down 32bpp DIB
+        bmi.bmiHeader.biPlanes      = 1;
+        bmi.bmiHeader.biBitCount    = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        void* bits = nullptr;
+        hBmp_ = CreateDIBSection(memDc_, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!hBmp_ || !bits) {
+            ReleaseDibSurface();
+            rt_ = nullptr;
+            return false;
+        }
+        oldBmp_ = SelectObject(memDc_, hBmp_);
+        surfW_  = pxSize.width;
+        surfH_  = pxSize.height;
+    }
+
+    rt_ = dcRt_.Get();
+    return true;
 }
 
 void MainWindow::DiscardDeviceResources(bool trimWorkingSet) {
     iconCache_.ClearRenderTargetBitmaps();
     brush_.Reset();
-    hwndRt_.Reset();
+    dcRt_.Reset();
     rt_ = nullptr;
+    ReleaseDibSurface();
+    surfDpi_ = 96.0f;
     if (trimWorkingSet) {
         OptimizeProcessHeaps();
         EmptyWorkingSet(GetCurrentProcess());
@@ -699,6 +795,12 @@ void MainWindow::DiscardDeviceResources(bool trimWorkingSet) {
 }
 
 void MainWindow::ReleaseSecondaryTabData() {
+    connections_.clear();
+    connections_.shrink_to_fit();
+    filteredConnIndices_.clear();
+    filteredConnIndices_.shrink_to_fit();
+    netTotalEstab_ = 0;
+    netTotalListen_ = 0;
     services_.clear();
     services_.shrink_to_fit();
     filteredServiceIndices_.clear();
@@ -707,6 +809,109 @@ void MainWindow::ReleaseSecondaryTabData() {
     startupApps_.shrink_to_fit();
     filteredStartupIndices_.clear();
     filteredStartupIndices_.shrink_to_fit();
+}
+
+void MainWindow::ToggleSidebarCollapsed() {
+    if (railCollapsed_ || settings_.sidebarWidthDip <= 85) {
+        const float minExp = I18n::ActiveLangIndex() >= 2 ? 152.0f : 142.0f;
+        const float maxSb  = std::min(240.0f, std::max(minExp, lastClientW_ - 720.0f));
+        settings_.sidebarWidthDip = static_cast<uint16_t>(std::clamp(std::round(sidebarLastExpandedW_), minExp, maxSb));
+    } else {
+        sidebarLastExpandedW_ = static_cast<float>(settings_.sidebarWidthDip);
+        settings_.sidebarWidthDip = 56;
+    }
+    SaveAppSettings(settings_);
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::RefreshNetworkData() {
+    collector_.QueryNetworkConnections(rawProcs_, connections_);
+    netTotalEstab_ = 0;
+    netTotalListen_ = 0;
+    for (const auto& c : connections_) {
+        if (c.protocol == NetProtocol::Tcp4 || c.protocol == NetProtocol::Tcp6) {
+            if (c.tcpState == 5) ++netTotalEstab_;
+            else if (c.tcpState == 2) ++netTotalListen_;
+        }
+    }
+    RebuildFilteredConnections();
+}
+
+void MainWindow::RebuildFilteredConnections() {
+    filteredConnIndices_.clear();
+    filteredConnIndices_.reserve(connections_.size());
+    for (size_t i = 0; i < connections_.size(); ++i) {
+        const auto& c = connections_[i];
+        const bool isUdp = (c.protocol == NetProtocol::Udp4 || c.protocol == NetProtocol::Udp6);
+        if (netFilterMode_ == NetworkFilterMode::Established && (isUdp || c.tcpState != 5)) continue;
+        if (netFilterMode_ == NetworkFilterMode::Listening   && (isUdp || c.tcpState != 2)) continue;
+        if (netFilterMode_ == NetworkFilterMode::TcpOnly     && isUdp) continue;
+        if (netFilterMode_ == NetworkFilterMode::UdpOnly     && !isUdp) continue;
+
+        if (!searchText_.empty()) {
+            const wchar_t* protoStr = (c.protocol == NetProtocol::Tcp4) ? L"TCP" :
+                                      (c.protocol == NetProtocol::Tcp6) ? L"TCPv6" :
+                                      (c.protocol == NetProtocol::Udp4) ? L"UDP" : L"UDPv6";
+            wchar_t pidStr[24]{};
+            std::swprintf(pidStr, 24, L"%u", c.pid);
+            if (!ContainsIgnoreCase(c.processName, searchText_) &&
+                !ContainsIgnoreCase(pidStr, searchText_) &&
+                !ContainsIgnoreCase(c.localEndpoint, searchText_) &&
+                !ContainsIgnoreCase(c.remoteEndpoint, searchText_) &&
+                !ContainsIgnoreCase(protoStr, searchText_)) {
+                continue;
+            }
+        }
+        filteredConnIndices_.push_back(i);
+    }
+    SortFilteredConnections();
+    if (selectedRow_ >= static_cast<int>(filteredConnIndices_.size())) selectedRow_ = -1;
+    ClampScrollOffset();
+}
+
+void MainWindow::SortFilteredConnections() {
+    auto stateRank = [](const NetworkConnectionItem& c) noexcept -> int {
+        const bool isUdp = (c.protocol == NetProtocol::Udp4 || c.protocol == NetProtocol::Udp6);
+        if (isUdp) return 1;
+        if (c.tcpState == 5) return 5;
+        if (c.tcpState == 2) return 4;
+        if (c.tcpState == 3 || c.tcpState == 4 || c.tcpState == 8) return 3;
+        return 2;
+    };
+
+    std::sort(filteredConnIndices_.begin(), filteredConnIndices_.end(), [&](size_t ia, size_t ib) {
+        const auto& a = connections_[ia];
+        const auto& b = connections_[ib];
+        int cmp = 0;
+        switch (netSortCol_) {
+        case NetworkSortColumn::Process:
+            cmp = _wcsicmp(a.processName.c_str(), b.processName.c_str());
+            break;
+        case NetworkSortColumn::Pid:
+            cmp = (a.pid < b.pid) ? -1 : (a.pid > b.pid ? 1 : 0);
+            break;
+        case NetworkSortColumn::Protocol:
+            cmp = (static_cast<int>(a.protocol) < static_cast<int>(b.protocol)) ? -1 :
+                  (static_cast<int>(a.protocol) > static_cast<int>(b.protocol) ? 1 : 0);
+            break;
+        case NetworkSortColumn::Local:
+            if (a.localPort != b.localPort) cmp = (a.localPort < b.localPort) ? -1 : 1;
+            else cmp = _wcsicmp(a.localEndpoint.c_str(), b.localEndpoint.c_str());
+            break;
+        case NetworkSortColumn::Remote:
+            cmp = _wcsicmp(a.remoteEndpoint.c_str(), b.remoteEndpoint.c_str());
+            break;
+        case NetworkSortColumn::State: {
+            int ra = stateRank(a);
+            int rb = stateRank(b);
+            cmp = (ra < rb) ? -1 : (ra > rb ? 1 : 0);
+            break;
+        }
+        }
+        if (cmp == 0) cmp = _wcsicmp(a.processName.c_str(), b.processName.c_str());
+        if (cmp == 0) cmp = (a.localPort < b.localPort) ? -1 : (a.localPort > b.localPort ? 1 : 0);
+        return netSortDesc_ ? (cmp > 0) : (cmp < 0);
+    });
 }
 
 void MainWindow::RefreshServicesData() {
@@ -799,6 +1004,12 @@ void MainWindow::SwitchTab(MainTab tab) {
     hoveredRow_ = -1;
     selectedRow_ = -1;
 
+    if (tab != MainTab::Network && !connections_.empty()) {
+        connections_.clear();
+        connections_.shrink_to_fit();
+        filteredConnIndices_.clear();
+        filteredConnIndices_.shrink_to_fit();
+    }
     if (tab != MainTab::Services && !services_.empty()) {
         services_.clear();
         services_.shrink_to_fit();
@@ -812,7 +1023,10 @@ void MainWindow::SwitchTab(MainTab tab) {
         filteredStartupIndices_.shrink_to_fit();
     }
 
-    if (tab == MainTab::Services) {
+    if (tab == MainTab::Network) {
+        if (rawProcs_.empty()) collector_.Collect(rawProcs_, sysSnap_);
+        RefreshNetworkData();
+    } else if (tab == MainTab::Services) {
         RefreshServicesData();
     } else if (tab == MainTab::Startup) {
         RefreshStartupData();
@@ -857,8 +1071,11 @@ void MainWindow::RefreshTelemetry(bool forceFull) {
     const bool previewNeedsProcs = mainVisible && settingsOpen_ && settingsCategory_ == 1 &&
                                    settings_.ovShowPinned && grouper_.GetWatchedCount() > 0;
     const bool procTableVisible  = mainVisible && !settingsOpen_ && activeTab_ == MainTab::Processes;
+    const bool networkVisible    = mainVisible && !settingsOpen_ && activeTab_ == MainTab::Network;
     const bool recorderVisible   = mainVisible && !settingsOpen_ && activeTab_ == MainTab::Recorder;
-    const bool needProcessEnum   = forceFull || procTableVisible || recorderVisible || isRecording || overlayNeedsProcs || previewNeedsProcs || !hwnd_;
+    const bool inspectorOpen     = inspectorDlg_.IsOpen();
+    const bool needProcessEnum   = forceFull || procTableVisible || networkVisible || recorderVisible ||
+                                   inspectorOpen || isRecording || overlayNeedsProcs || previewNeedsProcs || !hwnd_;
 
     if (needProcessEnum) {
         collector_.Collect(rawProcs_, sysSnap_);
@@ -890,6 +1107,15 @@ void MainWindow::RefreshTelemetry(bool forceFull) {
     const float netU  = static_cast<float>(sysSnap_.netSendBytesPerSec / (1024.0 * 1024.0));
 
     histCpu_[histHead_]       = static_cast<float>(sysSnap_.totalCpuPercent);
+    histCpuKernel_[histHead_] = static_cast<float>(sysSnap_.kernelCpuPercent);
+    if (!sysSnap_.perCoreCpuPercent.empty()) {
+        if (histCores_.size() != sysSnap_.perCoreCpuPercent.size()) {
+            histCores_.assign(sysSnap_.perCoreCpuPercent.size(), std::array<float, 60>{});
+        }
+        for (size_t c = 0; c < sysSnap_.perCoreCpuPercent.size(); ++c) {
+            histCores_[c][histHead_] = static_cast<float>(sysSnap_.perCoreCpuPercent[c]);
+        }
+    }
     histMem_[histHead_]       = static_cast<float>(sysSnap_.memUsagePercent);
     histDiskRead_[histHead_]  = diskR;
     histDiskWrite_[histHead_] = diskW;
@@ -898,10 +1124,66 @@ void MainWindow::RefreshTelemetry(bool forceFull) {
     histNetUp_[histHead_]     = netU;
     histNetTotal_[histHead_]  = netD + netU;
     histGpu_[histHead_]       = static_cast<float>(sysSnap_.gpuUsagePercent);
+
+    for (const auto& d : sysSnap_.disks) {
+        DiskHistRing* ring = nullptr;
+        for (auto& hd : histDisks_) {
+            if (hd.driveIndex == d.driveIndex) { ring = &hd; break; }
+        }
+        if (!ring && histDisks_.size() < 16) {
+            histDisks_.push_back(DiskHistRing{ d.driveIndex });
+            ring = &histDisks_.back();
+        }
+        if (ring) {
+            ring->active[histHead_]  = static_cast<float>(d.activePercent);
+            ring->readMb[histHead_]  = static_cast<float>(d.readBytesPerSec / (1024.0 * 1024.0));
+            ring->writeMb[histHead_] = static_cast<float>(d.writeBytesPerSec / (1024.0 * 1024.0));
+        }
+    }
+
+    for (const auto& nic : sysSnap_.netAdapters) {
+        NicHistRing* ring = nullptr;
+        for (auto& hn : histNics_) {
+            if (hn.luid == nic.luid) { ring = &hn; break; }
+        }
+        if (!ring && histNics_.size() < 16) {
+            histNics_.push_back(NicHistRing{ nic.luid });
+            ring = &histNics_.back();
+        }
+        if (ring) {
+            ring->recvMb[histHead_] = static_cast<float>(nic.recvBytesPerSec / (1024.0 * 1024.0));
+            ring->sendMb[histHead_] = static_cast<float>(nic.sendBytesPerSec / (1024.0 * 1024.0));
+        }
+    }
+
+    for (const auto& g : sysSnap_.gpus) {
+        GpuHistRing* ring = nullptr;
+        for (auto& hg : histGpus_) {
+            if (hg.adapterIndex == g.adapterIndex) { ring = &hg; break; }
+        }
+        if (!ring && histGpus_.size() < 8) {
+            histGpus_.push_back(GpuHistRing{ g.adapterIndex });
+            ring = &histGpus_.back();
+        }
+        if (ring) {
+            ring->usage[histHead_] = static_cast<float>(g.usagePercent);
+            const bool ded = (g.dedicatedTotalBytes >= 256ULL * 1024ULL * 1024ULL);
+            const double usedB = static_cast<double>(ded ? g.dedicatedUsedBytes : (g.dedicatedUsedBytes + g.sharedUsedBytes));
+            const double totB  = static_cast<double>(ded ? g.dedicatedTotalBytes : (g.dedicatedTotalBytes + g.sharedTotalBytes));
+            ring->vramPct[histHead_] = (totB > 0.0) ? static_cast<float>(std::clamp(usedB * 100.0 / totB, 0.0, 100.0)) : 0.0f;
+        }
+    }
+
     histHead_ = (histHead_ + 1) % histCpu_.size();
 
     if (mainVisible && activeTab_ == MainTab::Processes) {
         RebuildRowsOnly();
+    } else if (mainVisible && !settingsOpen_ && activeTab_ == MainTab::Network) {
+        RefreshNetworkData();
+    }
+
+    if (inspectorOpen) {
+        inspectorDlg_.OnParentTelemetryTick(rawProcs_);
     }
 
     if (overlayVisible || (mainVisible && settingsOpen_ && settingsCategory_ == 1)) {
@@ -944,6 +1226,10 @@ void MainWindow::RefreshTelemetry(bool forceFull) {
 void MainWindow::RebuildRowsOnly() {
     if (activeTab_ == MainTab::Recorder) {
         recPickerScrollY_ = 0.0f;
+        return;
+    }
+    if (activeTab_ == MainTab::Network) {
+        RebuildFilteredConnections();
         return;
     }
     if (activeTab_ == MainTab::Services) {
@@ -1012,6 +1298,8 @@ void MainWindow::ClampScrollOffset() {
         for (const auto& r : flatRows_) {
             contentH += (r.isGroupHeader || r.isFlatDetail) ? gH : cH;
         }
+    } else if (activeTab_ == MainTab::Network) {
+        contentH = static_cast<float>(filteredConnIndices_.size()) * sH;
     } else if (activeTab_ == MainTab::Services) {
         contentH = static_cast<float>(filteredServiceIndices_.size()) * sH;
     } else if (activeTab_ == MainTab::Startup) {
@@ -1038,6 +1326,9 @@ void MainWindow::EnsureSelectedRowVisible() {
             rowTop += (flatRows_[i].isGroupHeader || flatRows_[i].isFlatDetail) ? gH : cH;
         }
         rowH = (flatRows_[selectedRow_].isGroupHeader || flatRows_[selectedRow_].isFlatDetail) ? gH : cH;
+    } else if (activeTab_ == MainTab::Network) {
+        if (static_cast<size_t>(selectedRow_) >= filteredConnIndices_.size()) return;
+        rowTop = static_cast<float>(selectedRow_) * sH;
     } else if (activeTab_ == MainTab::Services) {
         if (static_cast<size_t>(selectedRow_) >= filteredServiceIndices_.size()) return;
         rowTop = static_cast<float>(selectedRow_) * sH;
@@ -1092,6 +1383,28 @@ void MainWindow::InvalidateSearchBox() {
 
 float MainWindow::MeasureTextWidthDip(std::wstring_view text, IDWriteTextFormat* fmt, float maxW) const {
     if (!dwriteFactory_ || !fmt || text.empty() || maxW <= 0.0f) return 0.0f;
+
+    const uint16_t len16 = static_cast<uint16_t>(std::min<size_t>(text.size(), 0xFFFFu));
+    const uint16_t maxWQ = static_cast<uint16_t>(std::clamp(maxW + 0.5f, 1.0f, 8191.0f));
+    const wchar_t  cFirst = text.front();
+    const wchar_t  cLast  = text.back();
+
+    uint32_t h = 2166136261u;
+    for (wchar_t ch : text) {
+        h ^= static_cast<uint32_t>(ch);
+        h *= 16777619u;
+    }
+    uint32_t mix = h ^ static_cast<uint32_t>(reinterpret_cast<uintptr_t>(fmt) >> 4) ^ (static_cast<uint32_t>(maxWQ) * 2654435761u);
+    const size_t s0 = (mix ^ (mix >> 8)) & 254u; // 2-way associative pair: s0 and s0 + 1
+
+    for (size_t k = 0; k < 2; ++k) {
+        const auto& e = textWidthCache_[s0 + k];
+        if (e.fmt == fmt && e.hash == h && e.len == len16 &&
+            e.maxWQuant == maxWQ && e.firstChar == cFirst && e.lastChar == cLast) {
+            return e.width;
+        }
+    }
+
     ComPtr<IDWriteTextLayout> layout;
     if (FAILED(dwriteFactory_->CreateTextLayout(
             text.data(), static_cast<UINT32>(text.size()), fmt, maxW, 32.0f, layout.GetAddressOf()))) {
@@ -1099,7 +1412,11 @@ float MainWindow::MeasureTextWidthDip(std::wstring_view text, IDWriteTextFormat*
     }
     DWRITE_TEXT_METRICS tm{};
     layout->GetMetrics(&tm);
-    return tm.widthIncludingTrailingWhitespace;
+    const float w = tm.widthIncludingTrailingWhitespace;
+
+    size_t dst = (textWidthCache_[s0].fmt == nullptr) ? s0 : ((textWidthCache_[s0 + 1].fmt == nullptr) ? (s0 + 1) : (s0 + (mix & 1u)));
+    textWidthCache_[dst] = TextWidthCacheEntry{ fmt, h, len16, maxWQ, cFirst, cLast, w };
+    return w;
 }
 
 void MainWindow::UpdateHoverTooltipState(float mx, float my) {
@@ -1107,13 +1424,17 @@ void MainWindow::UpdateHoverTooltipState(float mx, float my) {
     if (railCollapsed_) {
         if (hoveredBtnId_ == 1)       nextTip = I18n::Tr(I18n::S::TabProcesses);
         else if (hoveredBtnId_ == 2)  nextTip = I18n::Tr(I18n::S::TabPerformance);
+        else if (hoveredBtnId_ == 29) nextTip = I18n::Tr(I18n::S::TabNetwork);
         else if (hoveredBtnId_ == 11) nextTip = I18n::Tr(I18n::S::TabServices);
         else if (hoveredBtnId_ == 12) nextTip = I18n::Tr(I18n::S::TabStartup);
         else if (hoveredBtnId_ == 27) nextTip = I18n::Tr(I18n::S::TabRecorder);
     }
     if (!nextTip.empty()) {
         // Keep collapsed sidebar tab tooltip
-    } else if (hoveredCard_ >= 0 && hoveredCard_ < 4 && HitRect(rcCards_[hoveredCard_], mx, my)) {
+    } else if (hoveredBtnId_ == 28) nextTip = I18n::Tr(railCollapsed_ ? I18n::S::TipSidebarExpand : I18n::S::TipSidebarCollapse);
+    else if (hoveredBtnId_ == 35) nextTip = I18n::Tr(I18n::S::NetBtnLocateProc);
+    else if (hoveredBtnId_ == 36) nextTip = I18n::Tr(I18n::S::TipInspectBtn);
+    else if (hoveredCard_ >= 0 && hoveredCard_ < 4 && HitRect(rcCards_[hoveredCard_], mx, my)) {
         nextTip = cardDetails_[hoveredCard_];
     } else if (hoveredBtnId_ == 10) nextTip = I18n::Tr(I18n::S::TipSettings);
     else if (hoveredBtnId_ == 7) nextTip = I18n::Tr(theme_.isDark ? I18n::S::TipThemeToLight : I18n::S::TipThemeToDark);
@@ -1271,8 +1592,7 @@ void MainWindow::DrawSparkline(
         fillSink->AddLine(pts[0]);
         lineSink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
 
-        UiDraw::AddSmoothMonotoneBezier(fillSink.Get(), pts.data(), ptCount, rc.top + 0.5f, rc.bottom - 0.5f);
-        UiDraw::AddSmoothMonotoneBezier(lineSink.Get(), pts.data(), ptCount, rc.top + 0.5f, rc.bottom - 0.5f);
+        UiDraw::AddSmoothMonotoneBezier(fillSink.Get(), pts.data(), ptCount, rc.top + 0.5f, rc.bottom - 0.5f, lineSink.Get());
 
         fillSink->AddLine(D2D1::Point2F(pts[ptCount - 1].x, rc.bottom - 0.5f));
         fillSink->EndFigure(D2D1_FIGURE_END_CLOSED);
@@ -1331,12 +1651,12 @@ float MainWindow::ResolveEffectiveSidebarWidth(float winW) const noexcept {
     if (settings_.sidebarWidthDip <= 85) {
         return 56.0f;
     }
-    const float maxAllowed = winW - 760.0f;
-    const float minExpanded = I18n::ActiveLangIndex() >= 2 ? 136.0f : 116.0f;
+    const float maxAllowed = winW - 720.0f;
+    const float minExpanded = I18n::ActiveLangIndex() >= 2 ? 152.0f : 142.0f;
     if (maxAllowed < minExpanded) {
         return 56.0f; // Narrow window auto-compacts to clean icon-only rail
     }
-    return std::clamp(static_cast<float>(settings_.sidebarWidthDip), 116.0f, std::min(240.0f, maxAllowed));
+    return std::clamp(static_cast<float>(settings_.sidebarWidthDip), minExpanded, std::min(240.0f, maxAllowed));
 }
 
 int MainWindow::HitTestColumnDivider(float mx, float my) const noexcept {
@@ -1353,6 +1673,10 @@ int MainWindow::HitTestColumnDivider(float mx, float my) const noexcept {
     if (activeTab_ == MainTab::Processes) {
         const float xs[6] = { cols_.watchRight, cols_.pidLeft, cols_.cpuLeft, cols_.memLeft, cols_.diskLeft, cols_.extraLeft };
         return checkList(rcTableHeader_, xs, 6);
+    }
+    if (activeTab_ == MainTab::Network) {
+        const float xs[5] = { netCols_.c0R, netCols_.c1R, netCols_.c2R, netCols_.c3R, netCols_.c4R };
+        return checkList(rcTableHeader_, xs, 5);
     }
     if (activeTab_ == MainTab::Services) {
         const float xs[3] = { svcCols_.c0R, svcCols_.c1R, svcCols_.c2R };
@@ -1386,6 +1710,13 @@ void MainWindow::BeginColumnDividerDrag(int divIdx, float mx) {
         colDragStartW_[4] = cols_.memRight   - cols_.memLeft;
         colDragStartW_[5] = cols_.diskRight  - cols_.diskLeft;
         colDragStartW_[6] = cols_.extraRight - cols_.extraLeft;
+    } else if (activeTab_ == MainTab::Network) {
+        colDragStartW_[0] = netCols_.c0R - netCols_.c0L;
+        colDragStartW_[1] = netCols_.c1R - netCols_.c1L;
+        colDragStartW_[2] = netCols_.c2R - netCols_.c2L;
+        colDragStartW_[3] = netCols_.c3R - netCols_.c3L;
+        colDragStartW_[4] = netCols_.c4R - netCols_.c4L;
+        colDragStartW_[5] = netCols_.c5R - netCols_.c5L;
     } else if (activeTab_ == MainTab::Services) {
         colDragStartW_[0] = svcCols_.c0R - svcCols_.c0L;
         colDragStartW_[1] = svcCols_.c1R - svcCols_.c1L;
@@ -1409,29 +1740,41 @@ void MainWindow::UpdateColumnDividerDrag(float mx) {
     auto applyCascade = [&](float* w, const float* minW, const float* maxW, int count, int div, float dx) {
         if (div < 0 || div + 1 >= count || std::fabs(dx) < 0.01f) return;
         if (dx > 0.0f) {
-            float maxGrow = std::max(0.0f, maxW[div] - w[div]);
-            float availRight = 0.0f;
-            for (int i = div + 1; i < count; ++i) availRight += std::max(0.0f, w[i] - minW[i]);
-            float actual = std::min({ dx, maxGrow, availRight });
-            w[div] += actual;
-            float rem = actual;
-            for (int i = div + 1; i < count && rem > 0.01f; ++i) {
-                float take = std::min(rem, std::max(0.0f, w[i] - minW[i]));
+            float availGrowLeft = 0.0f;
+            for (int i = div; i >= 0; --i) availGrowLeft += std::max(0.0f, maxW[i] - w[i]);
+            float availShrinkRight = 0.0f;
+            for (int i = div + 1; i < count; ++i) availShrinkRight += std::max(0.0f, w[i] - minW[i]);
+            float actual = std::min({ dx, availGrowLeft, availShrinkRight });
+            float addRem = actual;
+            for (int i = div; i >= 0 && addRem > 0.01f; --i) {
+                float give = std::min(addRem, std::max(0.0f, maxW[i] - w[i]));
+                w[i] += give;
+                addRem -= give;
+            }
+            float subRem = actual;
+            for (int i = div + 1; i < count && subRem > 0.01f; ++i) {
+                float take = std::min(subRem, std::max(0.0f, w[i] - minW[i]));
                 w[i] -= take;
-                rem -= take;
+                subRem -= take;
             }
         } else {
             float want = -dx;
-            float maxGrow = std::max(0.0f, maxW[div + 1] - w[div + 1]);
-            float availLeft = 0.0f;
-            for (int i = div; i >= 0; --i) availLeft += std::max(0.0f, w[i] - minW[i]);
-            float actual = std::min({ want, maxGrow, availLeft });
-            w[div + 1] += actual;
-            float rem = actual;
-            for (int i = div; i >= 0 && rem > 0.01f; --i) {
-                float take = std::min(rem, std::max(0.0f, w[i] - minW[i]));
+            float availGrowRight = 0.0f;
+            for (int i = div + 1; i < count; ++i) availGrowRight += std::max(0.0f, maxW[i] - w[i]);
+            float availShrinkLeft = 0.0f;
+            for (int i = div; i >= 0; --i) availShrinkLeft += std::max(0.0f, w[i] - minW[i]);
+            float actual = std::min({ want, availGrowRight, availShrinkLeft });
+            float addRem = actual;
+            for (int i = div + 1; i < count && addRem > 0.01f; ++i) {
+                float give = std::min(addRem, std::max(0.0f, maxW[i] - w[i]));
+                w[i] += give;
+                addRem -= give;
+            }
+            float subRem = actual;
+            for (int i = div; i >= 0 && subRem > 0.01f; --i) {
+                float take = std::min(subRem, std::max(0.0f, w[i] - minW[i]));
                 w[i] -= take;
-                rem -= take;
+                subRem -= take;
             }
         }
     };
@@ -1442,7 +1785,7 @@ void MainWindow::UpdateColumnDividerDrag(float mx) {
 
     if (draggingColTab_ == MainTab::Processes) {
         static constexpr float kMin[7] = { 36.0f, 160.0f, 52.0f, 64.0f, 86.0f, 72.0f, 60.0f };
-        static constexpr float kMax[7] = { 84.0f, 2400.0f, 200.0f, 240.0f, 300.0f, 240.0f, 240.0f };
+        static constexpr float kMax[7] = { 84.0f, 4096.0f, 4096.0f, 4096.0f, 4096.0f, 4096.0f, 4096.0f };
         applyCascade(w.data(), kMin, kMax, 7, draggingColDivider_, dx);
         settings_.procColWatchW = roundU16(w[0]);
         settings_.procColPidW   = roundU16(w[2]);
@@ -1450,23 +1793,32 @@ void MainWindow::UpdateColumnDividerDrag(float mx) {
         settings_.procColMemW   = roundU16(w[4]);
         settings_.procColDiskW  = roundU16(w[5]);
         settings_.procColExtraW = roundU16(w[6]);
+    } else if (draggingColTab_ == MainTab::Network) {
+        static constexpr float kMin[6] = { 100.0f, 52.0f, 56.0f, 110.0f, 120.0f, 80.0f };
+        static constexpr float kMax[6] = { 4096.0f, 4096.0f, 4096.0f, 4096.0f, 4096.0f, 4096.0f };
+        applyCascade(w.data(), kMin, kMax, 6, draggingColDivider_, dx);
+        settings_.netColNameW  = roundU16(w[0]);
+        settings_.netColPidW   = roundU16(w[1]);
+        settings_.netColProtoW = roundU16(w[2]);
+        settings_.netColLocalW = roundU16(w[3]);
+        settings_.netColStateW = roundU16(w[5]);
     } else if (draggingColTab_ == MainTab::Services) {
         static constexpr float kMin[4] = { 100.0f, 140.0f, 52.0f, 76.0f };
-        static constexpr float kMax[4] = { 460.0f, 2400.0f, 180.0f, 220.0f };
+        static constexpr float kMax[4] = { 4096.0f, 4096.0f, 4096.0f, 4096.0f };
         applyCascade(w.data(), kMin, kMax, 4, draggingColDivider_, dx);
         settings_.svcColNameW   = roundU16(w[0]);
         settings_.svcColPidW    = roundU16(w[2]);
         settings_.svcColStatusW = roundU16(w[3]);
     } else if (draggingColTab_ == MainTab::Startup) {
         static constexpr float kMin[4] = { 100.0f, 140.0f, 64.0f, 74.0f };
-        static constexpr float kMax[4] = { 460.0f, 2400.0f, 200.0f, 220.0f };
+        static constexpr float kMax[4] = { 4096.0f, 4096.0f, 4096.0f, 4096.0f };
         applyCascade(w.data(), kMin, kMax, 4, draggingColDivider_, dx);
         settings_.stColNameW   = roundU16(w[0]);
         settings_.stColScopeW  = roundU16(w[2]);
         settings_.stColStatusW = roundU16(w[3]);
     } else if (draggingColTab_ == MainTab::Recorder) {
         static constexpr float kMin[6] = { 110.0f, 84.0f, 100.0f, 72.0f, 96.0f, 88.0f };
-        static constexpr float kMax[6] = { 2400.0f, 260.0f, 300.0f, 220.0f, 280.0f, 260.0f };
+        static constexpr float kMax[6] = { 4096.0f, 4096.0f, 4096.0f, 4096.0f, 4096.0f, 4096.0f };
         applyCascade(w.data(), kMin, kMax, 6, draggingColDivider_, dx);
         settings_.recColCpuW   = roundU16(w[1]);
         settings_.recColMemW   = roundU16(w[2]);
@@ -1485,6 +1837,12 @@ void MainWindow::ResetActiveTableColumnWidths() {
         settings_.procColMemW   = 130;
         settings_.procColDiskW  = 102;
         settings_.procColExtraW = 0;
+    } else if (activeTab_ == MainTab::Network) {
+        settings_.netColNameW  = 186;
+        settings_.netColPidW   = 72;
+        settings_.netColProtoW = 76;
+        settings_.netColLocalW = 196;
+        settings_.netColStateW = 114;
     } else if (activeTab_ == MainTab::Services) {
         settings_.svcColNameW   = 220;
         settings_.svcColPidW    = 76;
@@ -1548,8 +1906,9 @@ void MainWindow::DrawAllToCurrentTarget() {
 
     // Clear per-page hit areas before laying out the visible controls.
     rcCards_ = {};
+    rcNetFilterPills_ = {};
     rcBtnViewMode_ = rcBtnOnlyWatched_ = {};
-    rcBtnRestart_ = rcBtnKill_ = rcBtnRecordRow_ = rcBtnOpenLoc_ = rcBtnSecAction_ = {};
+    rcBtnRestart_ = rcBtnKill_ = rcBtnRecordRow_ = rcBtnOpenLoc_ = rcBtnInspect_ = rcBtnLocateProc_ = rcBtnSecAction_ = {};
     RenderSidebar(railW, navY, H, railCollapsed_);
     RenderNavToolbar(contentL, W, navY, navH);
 
@@ -1572,6 +1931,8 @@ void MainWindow::DrawAllToCurrentTarget() {
         RenderListActions(D2D1::RectF(contentL, listTop, W - padR, headerTop));
         if (activeTab_ == MainTab::Processes) {
             RenderProcessTable(contentL, W, headerTop, contentBottom);
+        } else if (activeTab_ == MainTab::Network) {
+            RenderNetworkView(contentL, W, headerTop, contentBottom);
         } else if (activeTab_ == MainTab::Services) {
             RenderServicesView(contentL, W, headerTop, contentBottom);
         } else {
@@ -1585,13 +1946,38 @@ void MainWindow::DrawAllToCurrentTarget() {
     RenderTooltip(W, H);
 }
 
-void MainWindow::Render() {
+void MainWindow::Render(HDC targetDc) {
     if (!EnsureRenderTarget()) return;
+
+    RECT bindRc{ 0, 0, static_cast<LONG>(surfW_), static_cast<LONG>(surfH_) };
+    if (FAILED(dcRt_->BindDC(memDc_, &bindRc))) {
+        DiscardDeviceResources(false);
+        return;
+    }
 
     rt_->BeginDraw();
     DrawAllToCurrentTarget();
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
-        DiscardDeviceResources();
+        DiscardDeviceResources(false);
+        return;
+    }
+
+    RECT cli{};
+    GetClientRect(hwnd_, &cli);
+    const int cliW = std::max<int>(1, cli.right - cli.left);
+    const int cliH = std::max<int>(1, cli.bottom - cli.top);
+
+    HDC outDc = targetDc ? targetDc : GetDC(hwnd_);
+    if (outDc) {
+        if (static_cast<uint32_t>(cliW) == surfW_ && static_cast<uint32_t>(cliH) == surfH_) {
+            BitBlt(outDc, 0, 0, cliW, cliH, memDc_, 0, 0, SRCCOPY);
+        } else {
+            SetStretchBltMode(outDc, HALFTONE);
+            SetBrushOrgEx(outDc, 0, 0, nullptr);
+            StretchBlt(outDc, 0, 0, cliW, cliH, memDc_, 0, 0,
+                       static_cast<int>(surfW_), static_cast<int>(surfH_), SRCCOPY);
+        }
+        if (!targetDc) ReleaseDC(hwnd_, outDc);
     }
 }
 
