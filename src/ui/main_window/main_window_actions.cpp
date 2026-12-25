@@ -697,6 +697,7 @@ void MainWindow::OpenSelectedStartupLocation() {
 }
 
 void MainWindow::ShowTrayContextMenu() {
+    HideTrayPopup();
     POINT pt{};
     GetCursorPos(&pt);
 

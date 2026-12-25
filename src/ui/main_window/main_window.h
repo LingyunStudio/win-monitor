@@ -6,6 +6,7 @@
 #include "telemetry/process_grouper.h"
 #include "telemetry/resource_recorder.h"
 #include "ui/icon_cache.h"
+#include "ui/tray_popup.h"
 #include "ui/overlay/overlay_window.h"
 #include "ui/main_window/release_notes_dialog.h"
 #include <shellapi.h>
@@ -161,7 +162,11 @@ private:
     void ShowTrayContextMenu();
     void EnsureTrayIcon();
     void RecreateTrayIconAfterExplorerRestart();
+    bool GetTrayIconScreenRect(RECT& outRect) const noexcept;
     bool IsCursorOverTrayIcon() const noexcept;
+    TrayPopupData BuildTrayPopupData() const noexcept;
+    void ShowTrayPopup();
+    void HideTrayPopup();
     void UpdateTrayTooltip(bool force = false);
     std::wstring FormatTrayTooltip() const;
     void RemoveTrayIcon();
@@ -438,15 +443,20 @@ private:
     std::wstring                   recToastText_;
     ULONGLONG                      recToastTick_ = 0;
 
+    TrayPopupWindow trayPopup_;
     NOTIFYICONDATAW nid_{};
     bool trayAdded_ = false;
+    bool trayVersion4_ = false;
     bool wantTrayIcon_ = false;
     bool trayTrimPending_ = false;
     bool trayTipTimerActive_ = false;
+    bool trayPopupOpenPending_ = false;
     bool hasTrayHoverCursorPos_ = false;
     POINT trayHoverCursorPos_{};
     uint8_t trayRetryCount_ = 0;
     std::wstring lastTrayTip_;
     ULONGLONG trayHoverTick_ = 0;
+    ULONGLONG trayHoverStillSince_ = 0;
+    ULONGLONG trayPopupLastRefreshTick_ = 0;
     ULONGLONG lastSysSampleTick_ = 0;
 };

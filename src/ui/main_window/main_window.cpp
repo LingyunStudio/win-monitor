@@ -18,6 +18,7 @@ MainWindow::MainWindow() : iconCache_(72) {}
 
 MainWindow::~MainWindow() {
     releaseNotesDlg_.Close();
+    trayPopup_.Destroy();
     RemoveTrayIcon();
     overlay_.Destroy();
     DiscardDeviceResources();
@@ -159,6 +160,7 @@ bool MainWindow::Create(HINSTANCE hInst, int nCmdShow, bool startInTray) {
     ApplyWindowChromeAndTopmost();
 
     overlay_.Create(hInst, d2dFactory_.Get(), dwriteFactory_.Get());
+    trayPopup_.Init(hInst, d2dFactory_.Get(), dwriteFactory_.Get());
     overlay_.SetTheme(theme_);
     overlay_.ApplySettings(settings_);
     overlay_.onRequestShowMain = [this]() {
@@ -346,11 +348,8 @@ std::wstring MainWindow::FormatTrayTooltip() const {
     return buf;
 }
 
-bool MainWindow::IsCursorOverTrayIcon() const noexcept {
+bool MainWindow::GetTrayIconScreenRect(RECT& outRect) const noexcept {
     if (!hwnd_ || !trayAdded_) return false;
-    POINT pt{};
-    if (!GetCursorPos(&pt)) return false;
-
     NOTIFYICONIDENTIFIER nii{};
     nii.cbSize = sizeof(nii);
     nii.hWnd   = hwnd_;
@@ -358,7 +357,20 @@ bool MainWindow::IsCursorOverTrayIcon() const noexcept {
     RECT rcIcon{};
     if (SUCCEEDED(Shell_NotifyIconGetRect(&nii, &rcIcon)) &&
         rcIcon.right > rcIcon.left && rcIcon.bottom > rcIcon.top) {
-        InflateRect(&rcIcon, 6, 6);
+        outRect = rcIcon;
+        return true;
+    }
+    return false;
+}
+
+bool MainWindow::IsCursorOverTrayIcon() const noexcept {
+    if (!hwnd_ || !trayAdded_) return false;
+    POINT pt{};
+    if (!GetCursorPos(&pt)) return false;
+
+    RECT rcIcon{};
+    if (GetTrayIconScreenRect(rcIcon)) {
+        InflateRect(&rcIcon, 1, 1);
         return PtInRect(&rcIcon, pt) != FALSE;
     }
 
@@ -367,15 +379,53 @@ bool MainWindow::IsCursorOverTrayIcon() const noexcept {
     if (hasTrayHoverCursorPos_) {
         int dx = std::abs(pt.x - trayHoverCursorPos_.x);
         int dy = std::abs(pt.y - trayHoverCursorPos_.y);
-        if (dx <= 18 && dy <= 18 && (now - trayHoverTick_) <= 30000) {
+        if (dx <= 10 && dy <= 10 && (now - trayHoverTick_) <= 10000) {
             return true;
         }
     }
-    return (now - trayHoverTick_) <= 3000;
+    return false;
+}
+
+TrayPopupData MainWindow::BuildTrayPopupData() const noexcept {
+    TrayPopupData d{};
+    d.sys          = sysSnap_;
+    d.netUnitMode  = settings_.netUnitMode;
+    d.showDecimals = settings_.showDecimals;
+    return d;
+}
+
+void MainWindow::ShowTrayPopup() {
+    if (!hwnd_ || !trayAdded_) return;
+    RECT iconRc{};
+    const bool hasRect = GetTrayIconScreenRect(iconRc);
+    POINT pt{};
+    if (!GetCursorPos(&pt)) pt = trayHoverCursorPos_;
+    trayPopup_.ShowOrUpdate(iconRc, hasRect, pt, theme_, BuildTrayPopupData());
+    trayPopupOpenPending_     = false;
+    trayPopupLastRefreshTick_ = GetTickCount64();
+    SetTimer(hwnd_, kTimerTrayTip, 150, nullptr);
+    trayTipTimerActive_ = true;
+}
+
+void MainWindow::HideTrayPopup() {
+    if (hwnd_ && trayTipTimerActive_) {
+        KillTimer(hwnd_, kTimerTrayTip);
+        trayTipTimerActive_ = false;
+    }
+    trayPopupOpenPending_  = false;
+    trayHoverStillSince_   = 0;
+    hasTrayHoverCursorPos_ = false;
+    trayPopup_.Hide();
 }
 
 void MainWindow::UpdateTrayTooltip(bool force) {
     if (!hwnd_ || !trayAdded_) return;
+    if (trayPopup_.IsVisible()) {
+        trayPopup_.UpdateIfVisible(theme_, BuildTrayPopupData());
+        trayPopupLastRefreshTick_ = GetTickCount64();
+    }
+    // Only fall back to legacy plain-text tooltip if NOTIFYICON_VERSION_4 failed to activate
+    if (trayVersion4_) return;
     std::wstring tip = FormatTrayTooltip();
     if (!force && tip == lastTrayTip_) return;
 
@@ -395,18 +445,30 @@ void MainWindow::EnsureTrayIcon() {
     if (!hwnd_) return;
     wantTrayIcon_ = true;
     if (trayAdded_) return;
-    std::wstring tip = FormatTrayTooltip();
+    nid_                  = NOTIFYICONDATAW{};
     nid_.cbSize           = sizeof(nid_);
     nid_.hWnd             = hwnd_;
     nid_.uID              = 1;
+    // Omit NIF_SHOWTIP under NOTIFYICON_VERSION_4 so Windows keeps "WinMonitor" as the
+    // accessible/settings icon name while letting our themed Direct2D TrayPopupWindow
+    // handle hover popups without overlapping the legacy grey system tooltip.
     nid_.uFlags           = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid_.uCallbackMessage = kWmTrayIcon;
     nid_.hIcon            = LoadIconW(hInst_, MAKEINTRESOURCEW(IDI_APP_ICON));
     if (!nid_.hIcon) nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
+    wcsncpy_s(nid_.szTip, L"WinMonitor", _TRUNCATE);
     trayAdded_ = (Shell_NotifyIconW(NIM_ADD, &nid_) == TRUE);
     if (trayAdded_) {
-        lastTrayTip_ = std::move(tip);
+        NOTIFYICONDATAW ver{};
+        ver.cbSize   = sizeof(ver);
+        ver.hWnd     = hwnd_;
+        ver.uID      = nid_.uID;
+        ver.uVersion = NOTIFYICON_VERSION_4;
+        trayVersion4_ = (Shell_NotifyIconW(NIM_SETVERSION, &ver) != FALSE);
+        lastTrayTip_  = L"WinMonitor";
+        if (!trayVersion4_) {
+            UpdateTrayTooltip(true);
+        }
         KillTimer(hwnd_, kTimerTrayRetry);
         trayRetryCount_ = 0;
     } else if (trayRetryCount_ == 0) {
@@ -420,36 +482,31 @@ void MainWindow::RecreateTrayIconAfterExplorerRestart() {
     // The old icon was wiped together with the previous Explorer instance.
     // Only restore it if we wanted one; otherwise keep the lazy-add behavior.
     if (!wantTrayIcon_) return;
+    HideTrayPopup();
     trayAdded_ = false;
+    trayVersion4_ = false;
     trayRetryCount_ = 0;
     EnsureTrayIcon();
 }
 
 void MainWindow::RemoveTrayIcon() {
     wantTrayIcon_ = false;
+    HideTrayPopup();
     if (hwnd_) {
-        if (trayTipTimerActive_) {
-            KillTimer(hwnd_, kTimerTrayTip);
-            trayTipTimerActive_ = false;
-        }
         KillTimer(hwnd_, kTimerTrayRetry);
     }
     trayRetryCount_ = 0;
-    hasTrayHoverCursorPos_ = false;
     if (trayAdded_) {
         Shell_NotifyIconW(NIM_DELETE, &nid_);
         trayAdded_ = false;
+        trayVersion4_ = false;
     }
 }
 
 void MainWindow::RestoreFromTray() {
     if (!hwnd_) return;
     trayTrimPending_ = false;
-    if (trayTipTimerActive_) {
-        KillTimer(hwnd_, kTimerTrayTip);
-        trayTipTimerActive_ = false;
-    }
-    hasTrayHoverCursorPos_ = false;
+    HideTrayPopup();
 
     const bool alreadyVisible = (IsWindowVisible(hwnd_) && !IsIconic(hwnd_));
     if (alreadyVisible) {
@@ -567,6 +624,7 @@ void MainWindow::DrawVerticalScrollbar() {
 
 void MainWindow::MinimizeToTray() {
     if (!hwnd_) return;
+    HideTrayPopup();
     EnsureTrayIcon();
     releaseNotesDlg_.Close();
     settingsOpen_ = false;

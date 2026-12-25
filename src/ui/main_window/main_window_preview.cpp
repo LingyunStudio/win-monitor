@@ -464,6 +464,31 @@ bool MainWindow::GeneratePreviewBitmaps(const std::wstring& outDir) {
     renderOverlayStylePreview(OverlayStyle::DarkTranslucent,  OverlayLayout::CompactBar,   L"overlay_compact_narrow.bmp",  false);
     settings_.overlayWidthScale = 100;
 
+    // 6. Simple Themed Tray Hover Tooltip Previews (Light, Dark, English)
+    {
+        auto renderTrayPopupPreview = [&](const ThemePalette& pal, const TrayPopupData& td, const std::wstring& fname, D2D1_COLOR_F bg) {
+            float cw = 0.0f, ch = 0.0f;
+            TrayPopupWindow::ComputeCardDipSize(cw, ch);
+            const uint32_t imgW = static_cast<uint32_t>(cw + 36.0f);
+            const uint32_t imgH = static_cast<uint32_t>(ch + 36.0f);
+            SaveDcRenderToBmp(d2dFactory_.Get(), imgW, imgH, outDir + L"\\" + fname, [&](ID2D1DCRenderTarget* dcRt) {
+                dcRt->Clear(bg);
+                TrayPopupWindow::RenderPreview(dcRt, d2dFactory_.Get(), dwriteFactory_.Get(), pal, td, 18.0f, 18.0f);
+            });
+        };
+
+        TrayPopupData td = BuildTrayPopupData();
+        td.sys.netRecvBytesPerSec = 1304576.0;
+        td.sys.netSendBytesPerSec = 86220.0;
+
+        renderTrayPopupPreview(ThemePalette::Light(), td, L"tray_popup_light.bmp", ColorHex(0xE6ECF5));
+        renderTrayPopupPreview(ThemePalette::Dark(),  td, L"tray_popup_dark.bmp",  ColorHex(0x0B0F17));
+
+        I18n::SetLanguage(AppLanguage::EnUS);
+        renderTrayPopupPreview(ThemePalette::Light(), td, L"tray_popup_en.bmp", ColorHex(0xE6ECF5));
+        I18n::SetLanguage(AppLanguage::ZhCN);
+    }
+
     return true;
 }
 

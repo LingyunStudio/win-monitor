@@ -172,17 +172,50 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
         } else if (wParam == kTimerTrayTip) {
             const ULONGLONG now = GetTickCount64();
-            const bool activeUi = (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) || overlay_.IsVisible();
-            if (!trayAdded_ || activeUi || !IsCursorOverTrayIcon()) {
-                KillTimer(hwnd_, kTimerTrayTip);
-                trayTipTimerActive_ = false;
-                hasTrayHoverCursorPos_ = false;
+            if (!trayAdded_ || !IsCursorOverTrayIcon()) {
+                HideTrayPopup();
+            } else if (trayPopupOpenPending_) {
+                POINT curPt{};
+                if (GetCursorPos(&curPt)) {
+                    if (hasTrayHoverCursorPos_ &&
+                        (std::abs(curPt.x - trayHoverCursorPos_.x) > 3 ||
+                         std::abs(curPt.y - trayHoverCursorPos_.y) > 3)) {
+                        trayHoverCursorPos_  = curPt;
+                        trayHoverStillSince_ = now;
+                        return 0;
+                    }
+                    trayHoverCursorPos_    = curPt;
+                    hasTrayHoverCursorPos_ = true;
+                }
+                UINT sysHoverMs = 600;
+                SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, &sysHoverMs, 0);
+                const ULONGLONG dwellMs = std::clamp<UINT>(sysHoverMs, 600u, 1000u);
+                const ULONGLONG stillElapsed = (trayHoverStillSince_ != 0 && now >= trayHoverStillSince_)
+                    ? (now - trayHoverStillSince_)
+                    : 0;
+                // Warm up baseline silently halfway through dwell so CPU/Net deltas are live on frame 1
+                if (stillElapsed >= 250 && (now - lastSysSampleTick_) > 1200) {
+                    collector_.CollectSystemOnly(sysSnap_);
+                    lastSysSampleTick_ = now;
+                }
+                if (stillElapsed >= dwellMs) {
+                    if ((now - lastSysSampleTick_) > 150) {
+                        collector_.CollectSystemOnly(sysSnap_);
+                        lastSysSampleTick_ = now;
+                    }
+                    ShowTrayPopup();
+                }
+            } else if (trayPopup_.IsVisible()) {
+                if ((now - trayPopupLastRefreshTick_) >= 950) {
+                    if ((now - lastSysSampleTick_) >= 900) {
+                        collector_.CollectSystemOnly(sysSnap_);
+                        lastSysSampleTick_ = now;
+                    }
+                    trayPopup_.UpdateIfVisible(theme_, BuildTrayPopupData());
+                    trayPopupLastRefreshTick_ = now;
+                }
             } else {
-                collector_.CollectSystemOnly(sysSnap_);
-                lastSysSampleTick_ = now;
-                UpdateTrayTooltip();
-                // Switch from fast 260ms initial delta warmup to calm 1s live updates while cursor remains on tray icon
-                SetTimer(hwnd_, kTimerTrayTip, 1000, nullptr);
+                HideTrayPopup();
             }
         } else if (wParam == kTimerRestoreWarmup) {
             KillTimer(hwnd_, kTimerRestoreWarmup);
@@ -328,34 +361,44 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
 
-    case kWmTrayIcon:
-        if (lParam == WM_MOUSEMOVE) {
+    case kWmTrayIcon: {
+        const UINT ev = trayVersion4_ ? LOWORD(lParam) : static_cast<UINT>(lParam);
+        if (ev == WM_MOUSEMOVE || ev == NIN_POPUPOPEN) {
             const ULONGLONG now = GetTickCount64();
+            POINT curPt{};
+            const bool gotPt = (GetCursorPos(&curPt) != FALSE);
+            const bool moved = gotPt && hasTrayHoverCursorPos_ &&
+                               (std::abs(curPt.x - trayHoverCursorPos_.x) > 3 ||
+                                std::abs(curPt.y - trayHoverCursorPos_.y) > 3);
             trayHoverTick_ = now;
-            if (GetCursorPos(&trayHoverCursorPos_)) {
+            if (gotPt) {
+                trayHoverCursorPos_    = curPt;
                 hasTrayHoverCursorPos_ = true;
             }
-            const bool activeUi = (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) || overlay_.IsVisible();
-            if (trayAdded_ && !activeUi && !trayTipTimerActive_) {
-                // If completely asleep in tray, take an immediate baseline sample and schedule a fast
-                // 260ms delta sample right before Windows pops the tray tooltip (~400-500ms).
-                // Otherwise schedule regular 1s updates immediately so the tooltip always stays live!
-                if ((now - lastSysSampleTick_) > 1500) {
-                    collector_.CollectSystemOnly(sysSnap_);
-                    lastSysSampleTick_ = now;
-                    UpdateTrayTooltip();
-                    SetTimer(hwnd_, kTimerTrayTip, 260, nullptr);
-                } else {
-                    SetTimer(hwnd_, kTimerTrayTip, 900, nullptr);
+            if (trayAdded_ && !trayPopup_.IsVisible()) {
+                // Never pop up immediately on WM_MOUSEMOVE or Win11's eager NIN_POPUPOPEN:
+                // require the cursor to stay stationary inside the tray icon for >= 600ms.
+                if (!trayPopupOpenPending_) {
+                    trayPopupOpenPending_ = true;
+                    trayHoverStillSince_  = now;
+                    trayTipTimerActive_   = true;
+                    SetTimer(hwnd_, kTimerTrayTip, 100, nullptr);
+                } else if (moved) {
+                    trayHoverStillSince_ = now;
                 }
-                trayTipTimerActive_ = true;
             }
-        } else if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
+        } else if (ev == NIN_POPUPCLOSE || ev == WM_LBUTTONDOWN || ev == WM_RBUTTONDOWN) {
+            HideTrayPopup();
+        } else if (trayVersion4_ ? (ev == NIN_SELECT || ev == NIN_KEYSELECT)
+                                 : (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK)) {
+            HideTrayPopup();
             RestoreFromTray();
-        } else if (lParam == WM_RBUTTONUP) {
+        } else if (trayVersion4_ ? (ev == WM_CONTEXTMENU) : (ev == WM_RBUTTONUP)) {
+            HideTrayPopup();
             ShowTrayContextMenu();
         }
         return 0;
+    }
 
     case WM_PAINT: {
         PAINTSTRUCT ps{};

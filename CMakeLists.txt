@@ -17,6 +17,7 @@ add_executable(WinMonitor WIN32
     src/telemetry/resource_recorder_export.cpp
     src/ui/icon_cache.cpp
     src/ui/context_menu.cpp
+    src/ui/tray_popup.cpp
     src/ui/overlay/overlay_window.cpp
     src/ui/overlay/overlay_window_render.cpp
     src/ui/main_window/main_window.cpp
