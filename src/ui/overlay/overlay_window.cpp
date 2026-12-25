@@ -70,6 +70,10 @@ void OverlayWindow::CreateTextFormats() {
     activeFontScale_   = std::clamp<uint8_t>(settings_.overlayFontScale, 85, 120);
     const float fs = static_cast<float>(activeFontScale_) / 100.0f;
 
+    const wchar_t* uiFont         = UiDraw::PickUiFontFamily(dwriteFactory_, activeFontLangIdx_);
+    const wchar_t* metricFont     = UiDraw::PickMetricFontFamily(dwriteFactory_);
+    const wchar_t* metricDispFont = UiDraw::PickMetricDisplayFontFamily(dwriteFactory_);
+
     auto makeFmt = [&](const wchar_t* font, DWRITE_FONT_WEIGHT weight, float sz, ComPtr<IDWriteTextFormat>& out) {
         out.Reset();
         dwriteFactory_->CreateTextFormat(
@@ -89,12 +93,12 @@ void OverlayWindow::CreateTextFormats() {
         }
     };
 
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.4f, fmtHeader_);
-    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      14.6f, fmtBigVal_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.9f, fmtNetVal_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.9f, fmtRowName_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.7f, fmtRowMetric_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    10.8f, fmtCaption_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.4f, fmtHeader_);
+    makeFmt(metricDispFont, DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.5f, fmtBigVal_);
+    makeFmt(metricFont,     DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.8f, fmtNetVal_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_NORMAL,    11.8f, fmtRowName_);
+    makeFmt(metricFont,     DWRITE_FONT_WEIGHT_MEDIUM,    11.6f, fmtRowMetric_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_NORMAL,    10.8f, fmtCaption_);
 }
 
 void OverlayWindow::Destroy() {

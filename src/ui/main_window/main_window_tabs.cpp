@@ -3,28 +3,28 @@
 using namespace MwInternal;
 
 void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, float viewBottom) {
-    const float padR = 12.0f;
+    const float padR = 14.0f;
     const float gap = 10.0f;
     const float cellW = (W - contentL - padR - gap) * 0.5f;
     const float cellH = (viewBottom - viewTop - gap) * 0.5f;
+
+    ComPtr<ID2D1StrokeStyle> dashStroke;
+    if (d2dFactory_) {
+        float dashes[2] = { 3.0f, 3.0f };
+        D2D1_STROKE_STYLE_PROPERTIES dp = D2D1::StrokeStyleProperties(
+            D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
+            D2D1_LINE_JOIN_MITER, 2.0f, D2D1_DASH_STYLE_CUSTOM, 0.0f);
+        d2dFactory_->CreateStrokeStyle(dp, dashes, 2, dashStroke.GetAddressOf());
+    }
 
     auto drawPanelFrame = [&](float x, float y, const wchar_t* title, const std::wstring& rightStat,
                               const D2D1_COLOR_F& col, D2D1_RECT_F& outChartRc, float bottomReserve,
                               std::wstring_view secondaryStat = {}) -> D2D1_RECT_F {
         D2D1_RECT_F rc = D2D1::RectF(x, y, x + cellW, y + cellH);
-        if (!theme_.isDark) {
-            brush_->SetColor(ColorHex(0x0F172A, 0.032f));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(
-                D2D1::RectF(rc.left + 0.5f, rc.top + 1.5f, rc.right - 0.5f, rc.bottom + 1.5f), 10, 10), brush_.Get());
-        }
-        brush_->SetColor(theme_.bgSurface);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 10, 10), brush_.Get());
-        brush_->SetColor(theme_.borderSubtle);
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(rc.left + 0.5f, rc.top + 0.5f, rc.right - 0.5f, rc.bottom - 0.5f), 10, 10), brush_.Get(), 1.0f);
+        UiDraw::DrawSurfaceCard(rt_, brush_.Get(), rc, 11.0f, theme_, true);
         brush_->SetColor(col);
         rt_->FillRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(rc.left + 14, rc.top + 14, rc.left + 17, rc.top + 26), 1.5f, 1.5f), brush_.Get());
+            D2D1::RectF(rc.left + 14.0f, rc.top + 14.5f, rc.left + 17.0f, rc.top + 26.5f), 1.5f, 1.5f), brush_.Get());
 
         // Leave enough room for long localized headings and memory capacities.
         auto* valueFmt = fmtPageTitle_.Get();
@@ -36,7 +36,7 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
             valueFmt = fmtMetric_.Get();
             statWidth = std::ceil(MeasureTextWidthDip(rightStat, valueFmt, cellW));
         }
-        const float statLeft = rc.right - 14 - statWidth;
+        const float statLeft = rc.right - 15.0f - statWidth;
         const float secLeft  = statLeft - secWidth;
         const float titleMaxR = (secWidth > 0.0f ? secLeft : statLeft) - 8.0f;
         if (fmtGroupName_) {
@@ -44,36 +44,41 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
             fmtGroupName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(theme_.textPrimary);
             rt_->DrawTextW(title, static_cast<UINT32>(std::wcslen(title)), fmtGroupName_.Get(),
-                           D2D1::RectF(rc.left + 24.0f, rc.top + 8.0f, std::max(rc.left + 64.0f, titleMaxR), rc.top + 32.0f), brush_.Get());
+                           D2D1::RectF(rc.left + 24.0f, rc.top + 8.0f, std::max(rc.left + 64.0f, titleMaxR), rc.top + 33.0f), brush_.Get());
         }
         if (!secondaryStat.empty() && fmtChildName_ && secLeft > rc.left + 24.0f + titleWidth + 8.0f) {
             fmtChildName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
             fmtChildName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(theme_.textMuted);
             rt_->DrawTextW(secondaryStat.data(), static_cast<UINT32>(secondaryStat.size()), fmtChildName_.Get(),
-                           D2D1::RectF(secLeft, rc.top + 7.0f, statLeft - 10.0f, rc.top + 35.0f), brush_.Get());
+                           D2D1::RectF(secLeft, rc.top + 7.5f, statLeft - 10.0f, rc.top + 34.5f), brush_.Get());
         }
         valueFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
         valueFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         brush_->SetColor(col);
         rt_->DrawTextW(rightStat.c_str(), static_cast<UINT32>(rightStat.size()), valueFmt,
-                       D2D1::RectF(statLeft - 4.0f, rc.top + 4, rc.right - 14, rc.top + 36), brush_.Get());
+                       D2D1::RectF(statLeft - 4.0f, rc.top + 4.5f, rc.right - 15.0f, rc.top + 36.5f), brush_.Get());
 
-        outChartRc = D2D1::RectF(rc.left + 14.0f, rc.top + 42.0f, rc.right - 14.0f, rc.bottom - bottomReserve);
-        brush_->SetColor(theme_.bgRowAlt);
+        outChartRc = D2D1::RectF(rc.left + 15.0f, rc.top + 42.0f, rc.right - 15.0f, rc.bottom - bottomReserve);
+        D2D1_COLOR_F wellBg = theme_.isDark ? ColorHex(0xFFFFFF, 0.022f) : ColorHex(0x0F172A, 0.017f);
+        brush_->SetColor(wellBg);
         rt_->FillRoundedRectangle(D2D1::RoundedRect(outChartRc, 6.0f, 6.0f), brush_.Get());
-        brush_->SetColor(theme_.borderSubtle);
+
         for (int g = 1; g <= 3; ++g) {
-            float gy = outChartRc.top + (outChartRc.bottom - outChartRc.top) * (static_cast<float>(g) * 0.25f);
-            rt_->DrawLine(D2D1::Point2F(outChartRc.left + 2.0f, gy), D2D1::Point2F(outChartRc.right - 2.0f, gy), brush_.Get());
+            float gy = UiDraw::SnapPx(outChartRc.top + (outChartRc.bottom - outChartRc.top) * (static_cast<float>(g) * 0.25f));
+            D2D1_COLOR_F hCol = theme_.borderSubtle;
+            hCol.a *= 0.88f;
+            brush_->SetColor(hCol);
+            rt_->DrawLine(D2D1::Point2F(outChartRc.left + 2.0f, gy), D2D1::Point2F(outChartRc.right - 2.0f, gy),
+                          brush_.Get(), 1.0f, dashStroke.Get());
         }
         for (int g = 1; g < 6; ++g) {
-            float gx = outChartRc.left + (outChartRc.right - outChartRc.left) * (static_cast<float>(g) / 6);
-            rt_->DrawLine(D2D1::Point2F(gx, outChartRc.top + 2.0f), D2D1::Point2F(gx, outChartRc.bottom - 2.0f), brush_.Get());
+            float gx = UiDraw::SnapPx(outChartRc.left + (outChartRc.right - outChartRc.left) * (static_cast<float>(g) / 6.0f));
+            D2D1_COLOR_F vCol = theme_.borderSubtle;
+            vCol.a *= 0.50f;
+            brush_->SetColor(vCol);
+            rt_->DrawLine(D2D1::Point2F(gx, outChartRc.top + 2.0f), D2D1::Point2F(gx, outChartRc.bottom - 2.0f), brush_.Get(), 1.0f);
         }
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(outChartRc.left + 0.5f, outChartRc.top + 0.5f, outChartRc.right - 0.5f, outChartRc.bottom - 0.5f), 6.0f, 6.0f),
-            brush_.Get(), 1.0f);
         return rc;
     };
 
@@ -151,11 +156,11 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
                 const wchar_t* lblCache = I18n::Tr(I18n::S::PerfLegendCached);
                 float legW = fmtBadge_ ? (MeasureTextWidthDip(lblUsed, fmtBadge_.Get(), 70.0f) +
                                           MeasureTextWidthDip(lblCache, fmtBadge_.Get(), 70.0f) + 36.0f) : 0.0f;
-                float barL = rc.left + 14.0f;
-                float barR = std::max(barL + 60.0f, rc.right - 14.0f - legW - 8.0f);
+                float barL = rc.left + 15.0f;
+                float barR = std::max(barL + 60.0f, rc.right - 15.0f - legW - 8.0f);
                 float barW = barR - barL;
-                float barY = rcChart.bottom + 11.0f;
-                D2D1_RECT_F track = D2D1::RectF(barL, barY, barR, barY + 11.0f);
+                float barY = rcChart.bottom + 12.5f;
+                D2D1_RECT_F track = D2D1::RectF(barL, barY, barR, barY + 8.0f);
                 brush_->SetColor(theme_.bgInput);
                 rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 4.0f, 4.0f), brush_.Get());
 
@@ -165,16 +170,16 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
 
                 if (usedW > 2.0f) {
                     brush_->SetColor(theme_.purple);
-                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL, barY, barL + usedW, barY + 11.0f), 4.0f, 4.0f), brush_.Get());
+                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL, barY, barL + usedW, barY + 8.0f), 4.0f, 4.0f), brush_.Get());
                 }
                 if (cacheW > 2.0f) {
                     brush_->SetColor(theme_.cyan);
-                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL + usedW + 2.0f, barY, std::min(barR, barL + usedW + cacheW), barY + 11.0f), 3.0f, 3.0f), brush_.Get());
+                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL + usedW + 2.0f, barY, std::min(barR, barL + usedW + cacheW), barY + 8.0f), 3.0f, 3.0f), brush_.Get());
                 }
 
                 if (fmtBadge_ && legW > 0.0f) {
                     float lx = barR + 10.0f;
-                    float cy = barY + 5.5f;
+                    float cy = barY + 4.0f;
                     fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                     fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                     brush_->SetColor(theme_.purple);
@@ -255,8 +260,7 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
                     brush_->SetColor(theme_.bgElevated);
                     rt_->FillRoundedRectangle(D2D1::RoundedRect(dRc, 6.0f, 6.0f), brush_.Get());
                     brush_->SetColor(theme_.borderSubtle);
-                    rt_->DrawRoundedRectangle(D2D1::RoundedRect(
-                        D2D1::RectF(dRc.left + 0.5f, dRc.top + 0.5f, dRc.right - 0.5f, dRc.bottom - 0.5f), 6.0f, 6.0f), brush_.Get(), 1.0f);
+                    rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(dRc), 6.0f, 6.0f), brush_.Get(), 1.0f);
 
                     if (drv.activePercent > 0.5) {
                         float fw = std::max(4.0f, (itemW - 10.0f) * static_cast<float>(std::clamp(drv.activePercent / 100.0, 0.0, 1.0)));
@@ -400,11 +404,11 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
                                             gpuStat, theme_.cyan, rcChart, 62.0f);
             DrawSparkline(rcChart, histGpu_, histHead_, 100.0f, theme_.cyan, 0.20f);
 
-            float barL = rc.left + 14.0f;
-            float barR = rc.right - 14.0f;
+            float barL = rc.left + 15.0f;
+            float barR = rc.right - 15.0f;
             float barW = barR - barL;
-            float barY = rcChart.bottom + 11.0f;
-            D2D1_RECT_F track = D2D1::RectF(barL, barY, barR, barY + 11.0f);
+            float barY = rcChart.bottom + 12.5f;
+            D2D1_RECT_F track = D2D1::RectF(barL, barY, barR, barY + 8.0f);
             brush_->SetColor(theme_.bgInput);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 4.0f, 4.0f), brush_.Get());
 
@@ -414,7 +418,7 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
                     0.0, 1.0)) * barW;
                 if (usedW > 2.0f) {
                     brush_->SetColor(theme_.cyan);
-                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL, barY, barL + usedW, barY + 11.0f), 4.0f, 4.0f), brush_.Get());
+                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL, barY, barL + usedW, barY + 8.0f), 4.0f, 4.0f), brush_.Get());
                 }
             }
 
@@ -448,7 +452,7 @@ void MainWindow::RenderPerformanceView(float contentL, float W, float viewTop, f
 }
 
 void MainWindow::RenderServicesView(float contentL, float W, float viewTop, float viewBottom) {
-    const float padR = 12.0f;
+    const float padR = 14.0f;
     const float hdrH = 34.0f;
     const float scrollW = 8.0f;
 
@@ -553,8 +557,7 @@ void MainWindow::RenderServicesView(float contentL, float W, float viewTop, floa
             brush_->SetColor(theme_.bgRowHover);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcRow, 6.0f, 6.0f), brush_.Get());
         } else if (i > 0) {
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawLine(D2D1::Point2F(cNameL, curY), D2D1::Point2F(rcTableBody_.right - 8.0f, curY), brush_.Get(), 1.0f);
+            UiDraw::DrawHairlineH(rt_, brush_.Get(), cNameL, rcTableBody_.right - 8.0f, curY, theme_.borderSubtle);
         }
 
         if (fmtGroupName_) {
@@ -584,15 +587,26 @@ void MainWindow::RenderServicesView(float contentL, float W, float viewTop, floa
 
         bool running = (svc.currentState == SERVICE_RUNNING);
         float midY = (curY + nextY) * 0.5f;
-        D2D1_RECT_F rcPill = D2D1::RectF(cStL + 10.0f, midY - 10.0f, rcTableBody_.right - 14.0f, midY + 10.0f);
-        brush_->SetColor(running ? theme_.greenSoft : theme_.bgInput);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcPill, 5.0f, 5.0f), brush_.Get());
+        const wchar_t* st = I18n::Tr(running ? I18n::S::SvcRunning : I18n::S::SvcStopped);
+        const float colMidX = (cStL + rcTableBody_.right - 8.0f) * 0.5f;
+        const float stW = fmtBadge_ ? MeasureTextWidthDip(st, fmtBadge_.Get(), 120.0f) : 48.0f;
+        const float pillW = std::clamp(stW + 24.0f, 62.0f, std::max(62.0f, (rcTableBody_.right - 8.0f - cStL) - 12.0f));
+        D2D1_RECT_F rcPill = D2D1::RectF(colMidX - pillW * 0.5f, midY - 9.5f, colMidX + pillW * 0.5f, midY + 9.5f);
+        brush_->SetColor(running ? theme_.greenSoft : theme_.bgElevated);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcPill, 9.5f, 9.5f), brush_.Get());
+        D2D1_COLOR_F pBrd = running ? theme_.green : theme_.borderSubtle;
+        if (running) pBrd.a = theme_.isDark ? 0.30f : 0.22f;
+        brush_->SetColor(pBrd);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcPill), 9.5f, 9.5f), brush_.Get(), 1.0f);
+
+        brush_->SetColor(running ? theme_.green : theme_.textMuted);
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rcPill.left + 9.0f, midY), 2.3f, 2.3f), brush_.Get());
         if (fmtBadge_) {
             fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(running ? theme_.green : theme_.textMuted);
-            const wchar_t* st = I18n::Tr(running ? I18n::S::SvcRunning : I18n::S::SvcStopped);
-            rt_->DrawTextW(st, static_cast<UINT32>(std::wcslen(st)), fmtBadge_.Get(), rcPill, brush_.Get());
+            brush_->SetColor(running ? theme_.green : theme_.textSecondary);
+            rt_->DrawTextW(st, static_cast<UINT32>(std::wcslen(st)), fmtBadge_.Get(),
+                           D2D1::RectF(rcPill.left + 13.0f, rcPill.top, rcPill.right - 5.0f, rcPill.bottom), brush_.Get());
         }
         curY = nextY;
     }
@@ -605,7 +619,7 @@ void MainWindow::RenderServicesView(float contentL, float W, float viewTop, floa
 }
 
 void MainWindow::RenderStartupView(float contentL, float W, float viewTop, float viewBottom) {
-    const float padR = 12.0f;
+    const float padR = 14.0f;
     const float hdrH = 34.0f;
     const float scrollW = 8.0f;
 
@@ -706,8 +720,7 @@ void MainWindow::RenderStartupView(float contentL, float W, float viewTop, float
             brush_->SetColor(theme_.bgRowHover);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcRow, 6.0f, 6.0f), brush_.Get());
         } else if (i > 0) {
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawLine(D2D1::Point2F(cNameL, curY), D2D1::Point2F(rcTableBody_.right - 8.0f, curY), brush_.Get(), 1.0f);
+            UiDraw::DrawHairlineH(rt_, brush_.Get(), cNameL, rcTableBody_.right - 8.0f, curY, theme_.borderSubtle);
         }
 
         float midY = (curY + nextY) * 0.5f;
@@ -742,15 +755,28 @@ void MainWindow::RenderStartupView(float contentL, float W, float viewTop, float
         }
 
         bool pillHov = (static_cast<int>(i) == hoveredRow_ && hoveredStartupPill_);
-        D2D1_RECT_F rcPill = D2D1::RectF(cStL + 8.0f, midY - 10.0f, rcTableBody_.right - 12.0f, midY + 10.0f);
-        brush_->SetColor(pillHov ? (app.isEnabled ? theme_.green : theme_.amber) : (app.isEnabled ? theme_.greenSoft : theme_.amberSoft));
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcPill, 5.0f, 5.0f), brush_.Get());
+        const wchar_t* st = I18n::Tr(app.isEnabled ? I18n::S::StEnabled : I18n::S::StDisabled);
+        const float colMidX = (cStL + rcTableBody_.right - 6.0f) * 0.5f;
+        const float stW = fmtBadge_ ? MeasureTextWidthDip(st, fmtBadge_.Get(), 120.0f) : 48.0f;
+        const float pillW = std::clamp(stW + 24.0f, 62.0f, std::max(62.0f, (rcTableBody_.right - 6.0f - cStL) - 10.0f));
+        D2D1_RECT_F rcPill = D2D1::RectF(colMidX - pillW * 0.5f, midY - 9.5f, colMidX + pillW * 0.5f, midY + 9.5f);
+        brush_->SetColor(pillHov ? (app.isEnabled ? theme_.green : theme_.amber)
+                                 : (app.isEnabled ? theme_.greenSoft : theme_.bgElevated));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcPill, 9.5f, 9.5f), brush_.Get());
+        if (!pillHov) {
+            D2D1_COLOR_F pBrd = app.isEnabled ? theme_.green : theme_.borderSubtle;
+            if (app.isEnabled) pBrd.a = theme_.isDark ? 0.30f : 0.22f;
+            brush_->SetColor(pBrd);
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcPill), 9.5f, 9.5f), brush_.Get(), 1.0f);
+        }
+        brush_->SetColor(pillHov ? ColorHex(0xFFFFFF) : (app.isEnabled ? theme_.green : theme_.textMuted));
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rcPill.left + 9.0f, midY), 2.3f, 2.3f), brush_.Get());
         if (fmtBadge_) {
             fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(pillHov ? ColorHex(0xFFFFFF) : (app.isEnabled ? theme_.green : theme_.amber));
-            const wchar_t* st = I18n::Tr(app.isEnabled ? I18n::S::StEnabled : I18n::S::StDisabled);
-            rt_->DrawTextW(st, static_cast<UINT32>(std::wcslen(st)), fmtBadge_.Get(), rcPill, brush_.Get());
+            brush_->SetColor(pillHov ? ColorHex(0xFFFFFF) : (app.isEnabled ? theme_.green : theme_.textSecondary));
+            rt_->DrawTextW(st, static_cast<UINT32>(std::wcslen(st)), fmtBadge_.Get(),
+                           D2D1::RectF(rcPill.left + 13.0f, rcPill.top, rcPill.right - 5.0f, rcPill.bottom), brush_.Get());
         }
         curY = nextY;
     }

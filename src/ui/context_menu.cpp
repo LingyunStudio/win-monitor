@@ -13,23 +13,23 @@ constexpr UINT_PTR kTimerSubmenuOpen  = 101;
 constexpr UINT_PTR kTimerSubmenuClose = 102;
 
 // Crisp modern Fluent-2 / Linear compact menu density
-constexpr float kShadowPad      = 10.0f;
-constexpr float kCornerRadius   = 9.0f;
-constexpr float kPadTop         = 4.0f;
-constexpr float kPadBottom      = 4.0f;
-constexpr float kItemInsetX     = 4.0f;
-constexpr float kItemH          = 28.0f;
+constexpr float kShadowPad      = 12.0f;
+constexpr float kCornerRadius   = 10.0f;
+constexpr float kPadTop         = 5.0f;
+constexpr float kPadBottom      = 5.0f;
+constexpr float kItemInsetX     = 5.0f;
+constexpr float kItemH          = 29.0f;
 constexpr float kItemGap        = 1.0f;
-constexpr float kSepH           = 7.0f;
-constexpr float kIconColW       = 32.0f; // Center at cardLeft + 19.5, label starts at cardLeft + 35
-constexpr float kNoIconPadL     = 12.0f;
-constexpr float kLabelPadR      = 12.0f;
+constexpr float kSepH           = 8.0f;
+constexpr float kIconColW       = 33.0f; // Center at cardLeft + 20.0, label starts at cardLeft + 36
+constexpr float kNoIconPadL     = 13.0f;
+constexpr float kLabelPadR      = 13.0f;
 constexpr float kShortcutGap    = 18.0f;
 constexpr float kSubArrowW      = 14.0f;
-constexpr float kMinCardW       = 198.0f;
+constexpr float kMinCardW       = 204.0f;
 constexpr float kMaxCardW       = 400.0f;
-constexpr float kLabelFontDip   = 12.6f;
-constexpr float kShortFontDip   = 11.4f;
+constexpr float kLabelFontDip   = 12.5f;
+constexpr float kShortFontDip   = 11.2f;
 
 struct MenuLayoutMetrics {
     float cardW = kMinCardW;
@@ -46,12 +46,14 @@ void CreateMenuTextFormats(
     ComPtr<IDWriteTextFormat>& outLabelMedium,
     ComPtr<IDWriteTextFormat>& outShortcut) {
     if (!dwriteFactory) return;
-    const wchar_t* locale = I18n::GetLocaleName();
+    const wchar_t* locale  = I18n::GetLocaleName();
+    const wchar_t* uiFont  = UiDraw::PickUiFontFamily(dwriteFactory, I18n::ActiveLangIndex());
+    const wchar_t* keyFont = UiDraw::PickMetricFontFamily(dwriteFactory);
 
-    auto makeFmt = [&](DWRITE_FONT_WEIGHT weight, float sz, ComPtr<IDWriteTextFormat>& dst) {
+    auto makeFmt = [&](const wchar_t* family, DWRITE_FONT_WEIGHT weight, float sz, ComPtr<IDWriteTextFormat>& dst) {
         dst.Reset();
         dwriteFactory->CreateTextFormat(
-            L"Segoe UI Variable Text", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
             sz, locale, dst.GetAddressOf());
         if (!dst) {
             dwriteFactory->CreateTextFormat(
@@ -67,9 +69,9 @@ void CreateMenuTextFormats(
         }
     };
 
-    makeFmt(DWRITE_FONT_WEIGHT_NORMAL, kLabelFontDip, outLabel);
-    makeFmt(DWRITE_FONT_WEIGHT_MEDIUM, kLabelFontDip, outLabelMedium);
-    makeFmt(DWRITE_FONT_WEIGHT_NORMAL, kShortFontDip, outShortcut);
+    makeFmt(uiFont,  DWRITE_FONT_WEIGHT_NORMAL, kLabelFontDip, outLabel);
+    makeFmt(uiFont,  DWRITE_FONT_WEIGHT_MEDIUM, kLabelFontDip, outLabelMedium);
+    makeFmt(keyFont, DWRITE_FONT_WEIGHT_MEDIUM, kShortFontDip, outShortcut);
 }
 
 float MeasureWidthDip(IDWriteFactory* dwriteFactory, IDWriteTextFormat* fmt, std::wstring_view text, float maxW) {
@@ -200,33 +202,31 @@ void DrawMenuCardToTarget(
 
     const D2D1_RECT_F rcCard = D2D1::RectF(cardL, cardT, cardL + lay.cardW, cardT + lay.cardH);
 
-    // 1. Soft multi-pass elevation drop shadow (defines borderless floating card on all 4 sides)
+    // 1. Soft multi-pass ambient elevation shadow
     struct ShadowPass { float spread; float dy; float lightA; float darkA; };
     constexpr ShadowPass kPasses[3] = {
-        { 6.0f, 3.2f, 0.036f, 0.16f },
-        { 3.2f, 1.8f, 0.056f, 0.22f },
-        { 1.2f, 0.6f, 0.072f, 0.26f }
+        { 7.5f, 3.6f, 0.026f, 0.14f },
+        { 4.0f, 2.0f, 0.038f, 0.20f },
+        { 1.4f, 0.7f, 0.048f, 0.24f }
     };
     for (const auto& sp : kPasses) {
-        brush->SetColor(ColorHex(0x000000, theme.isDark ? sp.darkA : sp.lightA));
+        brush->SetColor(ColorHex(0x0F172A, theme.isDark ? sp.darkA : sp.lightA));
         D2D1_RECT_F sr = D2D1::RectF(
-            rcCard.left - sp.spread, rcCard.top - sp.spread * 0.72f + sp.dy,
+            rcCard.left - sp.spread, rcCard.top - sp.spread * 0.70f + sp.dy,
             rcCard.right + sp.spread, rcCard.bottom + sp.spread * 0.88f + sp.dy);
         rt->FillRoundedRectangle(D2D1::RoundedRect(sr, kCornerRadius + sp.spread * 0.45f, kCornerRadius + sp.spread * 0.45f), brush);
     }
 
-    // 2. Crisp opaque themed card surface + subtle hairline border
+    // 2. Crisp opaque themed card surface + delicate hairline border
     brush->SetColor(theme.bgSurface);
     rt->FillRoundedRectangle(D2D1::RoundedRect(rcCard, kCornerRadius, kCornerRadius), brush);
-    D2D1_COLOR_F cardBrd = theme.borderStrong;
-    cardBrd.a *= theme.isDark ? 0.78f : 0.72f;
+    D2D1_COLOR_F cardBrd = theme.isDark ? theme.borderStrong : theme.borderSubtle;
+    if (!theme.isDark) cardBrd.a = std::max(cardBrd.a, 0.105f);
     brush->SetColor(cardBrd);
-    rt->DrawRoundedRectangle(D2D1::RoundedRect(
-        D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 0.5f, rcCard.right - 0.5f, rcCard.bottom - 0.5f),
-        kCornerRadius, kCornerRadius), brush, 1.0f);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcCard), kCornerRadius, kCornerRadius), brush, 1.0f);
 
     // 3. Menu items & separators
-    const float iconCenterX = cardL + 19.5f;
+    const float iconCenterX = cardL + 20.5f;
     const float labelL = cardL + (lay.hasIconCol ? (kIconColW + 3.0f) : kNoIconPadL);
     const float rightLimit = rcCard.right - kLabelPadR;
 
@@ -237,9 +237,7 @@ void DrawMenuCardToTarget(
         const float midY = (y0 + y1) * 0.5f;
 
         if (it.isSeparator) {
-            float sy = std::floor(midY) + 0.5f;
-            brush->SetColor(theme.borderSubtle);
-            rt->DrawLine(D2D1::Point2F(rcCard.left + 8.0f, sy), D2D1::Point2F(rcCard.right - 8.0f, sy), brush, 1.0f);
+            UiDraw::DrawHairlineH(rt, brush, rcCard.left + 10.0f, rcCard.right - 10.0f, midY, theme.borderSubtle);
             continue;
         }
 
@@ -253,7 +251,7 @@ void DrawMenuCardToTarget(
             } else {
                 brush->SetColor(theme.bgRowHover);
             }
-            rt->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 5.5f, 5.5f), brush);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 6.0f, 6.0f), brush);
         }
 
         D2D1_COLOR_F fg = theme.textPrimary;
@@ -292,12 +290,11 @@ void DrawMenuCardToTarget(
             const float scW = lay.shortcutWidths[i];
             const float capW = scW + 10.0f;
             const D2D1_RECT_F rcCap = D2D1::RectF(
-                std::max(labelL + 24.0f, rightLimit - capW), midY - 9.0f, rightLimit, midY + 9.0f);
-            brush->SetColor(theme.isDark ? ColorHex(0xFFFFFF, 0.06f) : theme.bgElevated);
+                std::max(labelL + 24.0f, rightLimit - capW), midY - 8.5f, rightLimit, midY + 8.5f);
+            brush->SetColor(theme.isDark ? ColorHex(0xFFFFFF, 0.055f) : theme.bgElevated);
             rt->FillRoundedRectangle(D2D1::RoundedRect(rcCap, 4.0f, 4.0f), brush);
             brush->SetColor(theme.borderSubtle);
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(
-                D2D1::RectF(rcCap.left + 0.5f, rcCap.top + 0.5f, rcCap.right - 0.5f, rcCap.bottom - 0.5f), 4.0f, 4.0f), brush, 1.0f);
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcCap), 4.0f, 4.0f), brush, 1.0f);
             fmtShortcut->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtShortcut->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             D2D1_COLOR_F scCol = theme.textMuted;

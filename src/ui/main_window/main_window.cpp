@@ -53,6 +53,11 @@ bool MainWindow::CreateTextFormats() {
     const wchar_t* locale = I18n::GetLocaleName();
     activeFontLangIdx_ = I18n::ActiveLangIndex();
 
+    const wchar_t* uiFont         = UiDraw::PickUiFontFamily(dwriteFactory_.Get(), activeFontLangIdx_);
+    const wchar_t* dispFont       = UiDraw::PickDisplayFontFamily(dwriteFactory_.Get(), activeFontLangIdx_);
+    const wchar_t* metricFont     = UiDraw::PickMetricFontFamily(dwriteFactory_.Get());
+    const wchar_t* metricDispFont = UiDraw::PickMetricDisplayFontFamily(dwriteFactory_.Get());
+
     auto makeFmt = [&](const wchar_t* font, DWRITE_FONT_WEIGHT weight, float sizeDip, ComPtr<IDWriteTextFormat>& out) {
         out.Reset();
         dwriteFactory_->CreateTextFormat(
@@ -72,16 +77,16 @@ bool MainWindow::CreateTextFormats() {
         }
     };
 
-    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 20.0f, fmtPageTitle_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    14.0f, fmtNav_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0f, fmtCardTitle_);
-    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f, fmtCardValue_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    12.0f, fmtCardSub_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    12.0f, fmtColHeader_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    14.0f, fmtGroupName_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    13.0f, fmtChildName_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    13.0f, fmtMetric_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    12.0f, fmtBadge_);
+    makeFmt(dispFont,       DWRITE_FONT_WEIGHT_SEMI_BOLD, 18.5f, fmtPageTitle_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_NORMAL,    13.2f, fmtNav_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.6f, fmtCardTitle_);
+    makeFmt(metricDispFont, DWRITE_FONT_WEIGHT_SEMI_BOLD, 21.5f, fmtCardValue_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_NORMAL,    11.4f, fmtCardSub_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_MEDIUM,    11.8f, fmtColHeader_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_MEDIUM,    13.2f, fmtGroupName_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_NORMAL,    12.4f, fmtChildName_);
+    makeFmt(metricFont,     DWRITE_FONT_WEIGHT_MEDIUM,    12.5f, fmtMetric_);
+    makeFmt(uiFont,         DWRITE_FONT_WEIGHT_MEDIUM,    11.2f, fmtBadge_);
     return true;
 }
 
@@ -583,44 +588,36 @@ void MainWindow::OpenReleaseNotesDialog() {
 
 void MainWindow::DrawTableCardShell(const D2D1_RECT_F& rcContainer, float hdrH, bool drawShadow) {
     const bool hasJoinedActionBar = (activeTab_ != MainTab::Recorder);
-    if (drawShadow && !theme_.isDark && !hasJoinedActionBar) {
-        brush_->SetColor(ColorHex(0x0F172A, 0.04f));
-        rt_->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(rcContainer.left + 1.0f, rcContainer.top + 2.0f,
-                                          rcContainer.right - 1.0f, rcContainer.bottom + 1.5f), 10.0f, 10.0f),
-            brush_.Get());
+    constexpr float kRad = 11.0f;
+    if (drawShadow && !hasJoinedActionBar) {
+        UiDraw::DrawCardShadow(rt_, brush_.Get(), rcContainer, kRad, theme_.isDark);
     }
     brush_->SetColor(theme_.bgSurface);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcContainer, 10.0f, 10.0f), brush_.Get());
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcContainer, kRad, kRad), brush_.Get());
     if (hasJoinedActionBar) {
         // Fill top corners flat so the list table joins seamlessly with the action strip above.
         rt_->FillRectangle(D2D1::RectF(rcContainer.left, rcContainer.top,
-                                      rcContainer.right, rcContainer.top + 10.0f), brush_.Get());
+                                      rcContainer.right, rcContainer.top + kRad), brush_.Get());
     }
     brush_->SetColor(theme_.bgElevated);
     if (activeTab_ == MainTab::Recorder) {
         rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
-            rcContainer.left, rcContainer.top, rcContainer.right, rcContainer.top + hdrH + 6), 10, 10), brush_.Get());
+            rcContainer.left, rcContainer.top, rcContainer.right, rcContainer.top + hdrH + 6.0f), kRad, kRad), brush_.Get());
         brush_->SetColor(theme_.bgSurface);
         rt_->FillRectangle(D2D1::RectF(rcContainer.left, rcContainer.top + hdrH,
-                                      rcContainer.right, rcContainer.top + hdrH + 8), brush_.Get());
+                                      rcContainer.right, rcContainer.top + hdrH + 8.0f), brush_.Get());
     } else {
         // List headers meet the action strip above them with a straight edge.
         rt_->FillRectangle(D2D1::RectF(rcContainer.left, rcContainer.top,
                                       rcContainer.right, rcContainer.top + hdrH), brush_.Get());
     }
-    brush_->SetColor(theme_.borderSubtle);
     if (hasJoinedActionBar) {
-        rt_->DrawLine(D2D1::Point2F(rcContainer.left + 1.0f, rcContainer.top + 0.5f),
-                      D2D1::Point2F(rcContainer.right - 1.0f, rcContainer.top + 0.5f), brush_.Get(), 1.0f);
+        UiDraw::DrawHairlineH(rt_, brush_.Get(), rcContainer.left + 1.0f, rcContainer.right - 1.0f, rcContainer.top, theme_.borderSubtle);
     } else {
-        rt_->DrawRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(rcContainer.left + 0.5f, rcContainer.top + 0.5f,
-                                          rcContainer.right - 0.5f, rcContainer.bottom - 0.5f), 10.0f, 10.0f),
-            brush_.Get(), 1.0f);
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcContainer), kRad, kRad), brush_.Get(), 1.0f);
     }
-    rt_->DrawLine(D2D1::Point2F(rcContainer.left + 1.0f, rcContainer.top + hdrH + 0.5f),
-                  D2D1::Point2F(rcContainer.right - 1.0f, rcContainer.top + hdrH + 0.5f), brush_.Get(), 1.0f);
+    UiDraw::DrawHairlineH(rt_, brush_.Get(), rcContainer.left + 1.0f, rcContainer.right - 1.0f, rcContainer.top + hdrH, theme_.borderSubtle);
 }
 
 void MainWindow::DrawVerticalScrollbar() {
@@ -1192,17 +1189,19 @@ void MainWindow::UpdateHoverTooltipState(float mx, float my) {
 void MainWindow::RenderTooltip(float W, float H) {
     if (!tooltipVisible_ || tooltipVisibleText_.empty() || !fmtBadge_) return;
     float tw = MeasureTextWidthDip(tooltipVisibleText_, fmtBadge_.Get(), 400.0f);
-    float boxW = std::min(416.0f, tw + 18.0f);
-    float boxH = 24.0f;
+    float boxW = std::min(416.0f, tw + 20.0f);
+    float boxH = 25.0f;
     float bx = std::clamp(tooltipAnchorDip_.x - boxW * 0.5f, 8.0f, std::max(8.0f, W - boxW - 8.0f));
     float by = tooltipAnchorDip_.y + 20.0f;
     if (by + boxH > H - 8.0f) by = std::max(8.0f, tooltipAnchorDip_.y - boxH - 10.0f);
     D2D1_RECT_F rc = D2D1::RectF(bx, by, bx + boxW, by + boxH);
 
-    brush_->SetColor(ColorHex(0x000000, theme_.isDark ? 0.36f : 0.12f));
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rc.left, rc.top + 2.0f, rc.right, rc.bottom + 2.5f), 6.0f, 6.0f), brush_.Get());
-    brush_->SetColor(theme_.isDark ? ColorHex(0x2B303A) : ColorHex(0x1F2329));
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6.0f, 6.0f), brush_.Get());
+    brush_->SetColor(ColorHex(0x000000, theme_.isDark ? 0.34f : 0.12f));
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rc.left - 0.5f, rc.top + 2.0f, rc.right + 0.5f, rc.bottom + 3.0f), 7.0f, 7.0f), brush_.Get());
+    brush_->SetColor(theme_.isDark ? ColorHex(0x222630, 0.98f) : ColorHex(0x181B22, 0.96f));
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6.5f, 6.5f), brush_.Get());
+    brush_->SetColor(ColorHex(0xFFFFFF, 0.12f));
+    rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rc), 6.5f, 6.5f), brush_.Get(), 1.0f);
 
     fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
     fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -1231,72 +1230,85 @@ void MainWindow::DrawSparkline(
         peak *= 1.18f;
     }
 
-    ComPtr<ID2D1PathGeometry> fillPath;
-    ComPtr<ID2D1PathGeometry> linePath;
-    if (FAILED(d2dFactory_->CreatePathGeometry(fillPath.GetAddressOf()))) return;
-    if (FAILED(d2dFactory_->CreatePathGeometry(linePath.GetAddressOf()))) return;
-
-    ComPtr<ID2D1GeometrySink> fillSink;
-    ComPtr<ID2D1GeometrySink> lineSink;
-    if (FAILED(fillPath->Open(fillSink.GetAddressOf()))) return;
-    if (FAILED(linePath->Open(lineSink.GetAddressOf()))) return;
+    // Subtle grounded horizon line so flat telemetry curves never dangle in empty air
+    D2D1_COLOR_F baseCol = theme_.borderSubtle;
+    baseCol.a *= 0.85f;
+    UiDraw::DrawHairlineH(rt_, brush_.Get(), rc.left, rc.right, rc.bottom - 1.0f, baseCol);
 
     const size_t N = history.size();
     auto samplePoint = [&](size_t idx) -> D2D1_POINT_2F {
         float val = history[(headIdx + idx) % N];
         float norm = std::clamp(val / peak, 0.0f, 1.0f);
         float px = rc.left + (static_cast<float>(idx) / static_cast<float>(N - 1)) * w;
-        float py = rc.bottom - norm * (h - 3.0f) - 1.0f;
+        float py = rc.bottom - norm * (h - 4.0f) - 1.5f;
         return D2D1::Point2F(px, py);
     };
 
     // Unfilled slots in the ring buffer are not zero measurements.
     const size_t first = N - std::min<size_t>(tickCounter_, N);
-    const auto p0 = samplePoint(first);
-    float highestY = p0.y;
-    fillSink->BeginFigure(D2D1::Point2F(p0.x, rc.bottom), D2D1_FIGURE_BEGIN_FILLED);
-    fillSink->AddLine(p0);
-    lineSink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
-
-    for (size_t i = first + 1; i < N; ++i) {
+    std::array<D2D1_POINT_2F, 60> pts{};
+    size_t ptCount = 0;
+    float highestY = rc.bottom;
+    for (size_t i = first; i < N; ++i) {
         D2D1_POINT_2F pt = samplePoint(i);
         highestY = std::min(highestY, pt.y);
-        fillSink->AddLine(pt);
-        lineSink->AddLine(pt);
+        pts[ptCount++] = pt;
+    }
+    if (ptCount == 0) return;
+
+    if (ptCount >= 2) {
+        ComPtr<ID2D1PathGeometry> fillPath;
+        ComPtr<ID2D1PathGeometry> linePath;
+        if (FAILED(d2dFactory_->CreatePathGeometry(fillPath.GetAddressOf()))) return;
+        if (FAILED(d2dFactory_->CreatePathGeometry(linePath.GetAddressOf()))) return;
+
+        ComPtr<ID2D1GeometrySink> fillSink;
+        ComPtr<ID2D1GeometrySink> lineSink;
+        if (FAILED(fillPath->Open(fillSink.GetAddressOf()))) return;
+        if (FAILED(linePath->Open(lineSink.GetAddressOf()))) return;
+
+        fillSink->BeginFigure(D2D1::Point2F(pts[0].x, rc.bottom - 0.5f), D2D1_FIGURE_BEGIN_FILLED);
+        fillSink->AddLine(pts[0]);
+        lineSink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
+
+        UiDraw::AddSmoothMonotoneBezier(fillSink.Get(), pts.data(), ptCount, rc.top + 0.5f, rc.bottom - 0.5f);
+        UiDraw::AddSmoothMonotoneBezier(lineSink.Get(), pts.data(), ptCount, rc.top + 0.5f, rc.bottom - 0.5f);
+
+        fillSink->AddLine(D2D1::Point2F(pts[ptCount - 1].x, rc.bottom - 0.5f));
+        fillSink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        lineSink->EndFigure(D2D1_FIGURE_END_OPEN);
+        fillSink->Close();
+        lineSink->Close();
+
+        // Fade the area smoothly from the actual peak to transparent at the baseline.
+        const D2D1_GRADIENT_STOP stops[] = {
+            { 0.0f, D2D1::ColorF(color.r, color.g, color.b, fillAlpha) },
+            { 0.72f, D2D1::ColorF(color.r, color.g, color.b, fillAlpha * 0.24f) },
+            { 1.0f, D2D1::ColorF(color.r, color.g, color.b, 0.0f) }
+        };
+        ComPtr<ID2D1GradientStopCollection> colors;
+        ComPtr<ID2D1LinearGradientBrush> area;
+        if (highestY < rc.bottom - 1.5f &&
+            SUCCEEDED(rt_->CreateGradientStopCollection(stops, 3, colors.GetAddressOf())) &&
+            SUCCEEDED(rt_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
+                D2D1::Point2F(0, std::min(highestY, rc.bottom - 8.0f)), D2D1::Point2F(0, rc.bottom)),
+                colors.Get(), area.GetAddressOf()))) {
+            rt_->FillGeometry(fillPath.Get(), area.Get());
+        }
+
+        brush_->SetColor(color);
+        rt_->DrawGeometry(linePath.Get(), brush_.Get(), 1.65f, roundStroke_.Get());
     }
 
-    fillSink->AddLine(D2D1::Point2F(rc.right, rc.bottom));
-    fillSink->EndFigure(D2D1_FIGURE_END_CLOSED);
-    lineSink->EndFigure(D2D1_FIGURE_END_OPEN);
-    fillSink->Close();
-    lineSink->Close();
-
-    // Fade the area from the actual peak without changing the vertical scale.
-    const D2D1_GRADIENT_STOP stops[] = {
-        { 0, D2D1::ColorF(color.r, color.g, color.b, fillAlpha) },
-        { 1, D2D1::ColorF(color.r, color.g, color.b, 0.015f) }
-    };
-    ComPtr<ID2D1GradientStopCollection> colors;
-    ComPtr<ID2D1LinearGradientBrush> area;
-    if (highestY < rc.bottom - 1.0f &&
-        SUCCEEDED(rt_->CreateGradientStopCollection(stops, 2, colors.GetAddressOf())) &&
-        SUCCEEDED(rt_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
-            D2D1::Point2F(0, std::min(highestY, rc.bottom - 8)), D2D1::Point2F(0, rc.bottom)),
-            colors.Get(), area.GetAddressOf()))) {
-        rt_->FillGeometry(fillPath.Get(), area.Get());
-    }
-
-    const auto last = samplePoint(N - 1);
+    const auto last = pts[ptCount - 1];
     auto halo = color;
-    halo.a = theme_.isDark ? 0.22f : 0.16f;
+    halo.a = theme_.isDark ? 0.24f : 0.16f;
     brush_->SetColor(halo);
-    rt_->FillEllipse(D2D1::Ellipse(last, 4.0f, 4.0f), brush_.Get());
-    brush_->SetColor(color);
-    rt_->DrawGeometry(linePath.Get(), brush_.Get(), 1.7f, roundStroke_.Get());
+    rt_->FillEllipse(D2D1::Ellipse(last, 4.2f, 4.2f), brush_.Get());
     brush_->SetColor(theme_.bgSurface);
     rt_->FillEllipse(D2D1::Ellipse(last, 2.7f, 2.7f), brush_.Get());
     brush_->SetColor(color);
-    rt_->FillEllipse(D2D1::Ellipse(last, 2.0f, 2.0f), brush_.Get());
+    rt_->FillEllipse(D2D1::Ellipse(last, 1.95f, 1.95f), brush_.Get());
 }
 
 float MainWindow::DrawDualSparkline(
@@ -1524,14 +1536,15 @@ void MainWindow::DrawAllToCurrentTarget() {
     const float H = sz.height;
     lastClientW_ = W;
 
-    const float navY      = 10.0f;
-    const float navH      = 34.0f;
-    const float railW     = ResolveEffectiveSidebarWidth(W);
-    railCollapsed_        = (railW <= 78.0f);
-    const float contentL  = railW + 8.0f;
-    const float contentTop = navY + navH + 10.0f;
-    const float statusH = 26.0f;
+    const float navY          = 12.0f;
+    const float navH          = 34.0f;
+    const float railW         = ResolveEffectiveSidebarWidth(W);
+    railCollapsed_            = (railW <= 78.0f);
+    const float contentL      = railW + 10.0f;
+    const float contentTop    = navY + navH + 12.0f;
+    const float statusH       = 26.0f;
     const float contentBottom = H - statusH;
+    const float padR          = 14.0f;
 
     // Clear per-page hit areas before laying out the visible controls.
     rcCards_ = {};
@@ -1549,18 +1562,14 @@ void MainWindow::DrawAllToCurrentTarget() {
     } else {
         float listTop = contentTop;
         if (activeTab_ == MainTab::Processes) {
-            const float cardH = H < 600.0f ? 58.0f : 66.0f;
+            const float cardH = H < 600.0f ? 60.0f : 70.0f;
             RenderTopCards(contentL, W, contentTop, cardH);
             listTop += cardH + 10.0f;
         }
         const float headerTop = listTop + (settings_.compactTableRows ? 36.0f : 42.0f);
-        if (!theme_.isDark) {
-            brush_->SetColor(ColorHex(0x0F172A, 0.036f));
-            rt_->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(contentL + 0.5f, listTop + 2.0f, W - 12.5f, contentBottom + 1.5f), 10.0f, 10.0f),
-                brush_.Get());
-        }
-        RenderListActions(D2D1::RectF(contentL, listTop, W - 12.0f, headerTop));
+        const D2D1_RECT_F fullCardRc = D2D1::RectF(contentL, listTop, W - padR, contentBottom);
+        UiDraw::DrawCardShadow(rt_, brush_.Get(), fullCardRc, 11.0f, theme_.isDark);
+        RenderListActions(D2D1::RectF(contentL, listTop, W - padR, headerTop));
         if (activeTab_ == MainTab::Processes) {
             RenderProcessTable(contentL, W, headerTop, contentBottom);
         } else if (activeTab_ == MainTab::Services) {
@@ -1569,9 +1578,7 @@ void MainWindow::DrawAllToCurrentTarget() {
             RenderStartupView(contentL, W, headerTop, contentBottom);
         }
         brush_->SetColor(theme_.borderSubtle);
-        rt_->DrawRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(contentL + 0.5f, listTop + 0.5f, W - 12.5f, contentBottom - 0.5f), 10.0f, 10.0f),
-            brush_.Get(), 1.0f);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(fullCardRc), 11.0f, 11.0f), brush_.Get(), 1.0f);
     }
 
     RenderStatusBar(contentL, W, H - statusH, H);

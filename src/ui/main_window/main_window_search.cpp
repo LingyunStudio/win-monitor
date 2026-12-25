@@ -14,12 +14,13 @@ D2D1_RECT_F MainWindow::GetSearchTextRect() const noexcept {
 
 ComPtr<IDWriteTextLayout> MainWindow::CreateSearchTextLayout() const {
     ComPtr<IDWriteTextLayout> layout;
-    if (!dwriteFactory_ || !fmtNav_) return layout;
-    fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-    fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    IDWriteTextFormat* fmt = fmtChildName_ ? fmtChildName_.Get() : fmtNav_.Get();
+    if (!dwriteFactory_ || !fmt) return layout;
+    fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     if (SUCCEEDED(dwriteFactory_->CreateTextLayout(
             searchText_.c_str(), static_cast<UINT32>(searchText_.size()),
-            fmtNav_.Get(), 4096.0f, 32.0f, layout.GetAddressOf())) && layout) {
+            fmt, 4096.0f, 32.0f, layout.GetAddressOf())) && layout) {
         DWRITE_TRIMMING noTrim{ DWRITE_TRIMMING_GRANULARITY_NONE, 0, 0 };
         layout->SetTrimming(&noTrim, nullptr);
     }

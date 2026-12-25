@@ -1,7 +1,9 @@
 #include "ui/main_window/release_notes_dialog.h"
+#include "ui/ui_drawing.h"
 #include "core/i18n.h"
 #include "core/version.h"
 #include "resources/resource.h"
+#include <dwrite_1.h>
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -137,13 +139,16 @@ static void FormatReleaseNotesMarkdown(std::wstring_view raw, std::wstring& outT
                 std::wstring_view hText = trimmed.substr(hLevel + 1);
                 while (!hText.empty() && hText.front() == L' ') hText.remove_prefix(1);
                 if (!hText.empty()) {
+                    // Skip top-level release title ("## WinMonitor v1.7.0") since the dialog header already presents it
+                    if (outText.empty() && hLevel <= 2 && ContainsIgnoreCase(hText, L"WinMonitor")) {
+                        continue;
+                    }
                     if (!outText.empty()) {
-                        // Add a clean compact spacer line before section headings
                         UINT32 spPos = static_cast<UINT32>(outText.size());
                         outText.push_back(L'\n');
                         outSpans.push_back({ spPos, 1, false, false, 6.0f });
                     }
-                    float sz = (hLevel <= 2) ? 14.2f : 13.0f;
+                    float sz = (hLevel <= 2) ? 14.0f : 13.0f;
                     appendInline(hText, true, sz);
                     prevBlank = false;
                 }
@@ -216,14 +221,17 @@ void ReleaseNotesDialog::CreateTextFormats() {
         }
     };
 
-    makeFmt(L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_BOLD,      17.0f, false, fmtTitle_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    12.0f, false, fmtSub_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_NORMAL,    12.5f, true,  fmtBody_);
-    makeFmt(L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.2f, false, fmtBtn_);
+    const wchar_t* uiFont   = UiDraw::PickUiFontFamily(dwriteFactory_, activeLangIdx_);
+    const wchar_t* dispFont = UiDraw::PickDisplayFontFamily(dwriteFactory_, activeLangIdx_);
+
+    makeFmt(dispFont, DWRITE_FONT_WEIGHT_SEMI_BOLD, 17.5f, false, fmtTitle_);
+    makeFmt(uiFont,   DWRITE_FONT_WEIGHT_MEDIUM,    11.8f, false, fmtSub_);
+    makeFmt(uiFont,   DWRITE_FONT_WEIGHT_NORMAL,    12.6f, true,  fmtBody_);
+    makeFmt(uiFont,   DWRITE_FONT_WEIGHT_MEDIUM,    12.2f, false, fmtBtn_);
     if (fmtBody_) {
         fmtBody_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtBody_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-        fmtBody_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, 1.48f, 0.80f);
+        fmtBody_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, 1.56f, 0.80f);
     }
     notesLayout_.Reset();
 }
@@ -405,6 +413,12 @@ void ReleaseNotesDialog::EnsureNotesLayout(float textWidthDip) {
     if (SUCCEEDED(dwriteFactory_->CreateTextLayout(
             plain.c_str(), static_cast<UINT32>(plain.size()), fmtBody_.Get(),
             std::max(100.0f, textWidthDip), 8000.0f, lay.GetAddressOf())) && lay) {
+        if (I18n::IsCjk() && !plain.empty()) {
+            ComPtr<IDWriteTextLayout1> lay1;
+            if (SUCCEEDED(lay->QueryInterface(__uuidof(IDWriteTextLayout1), reinterpret_cast<void**>(lay1.GetAddressOf()))) && lay1) {
+                lay1->SetCharacterSpacing(0.0f, 0.35f, 0.0f, DWRITE_TEXT_RANGE{ 0, static_cast<UINT32>(plain.size()) });
+            }
+        }
         for (const auto& sp : spans) {
             DWRITE_TEXT_RANGE tr{ sp.start, sp.len };
             if (sp.isBold || sp.isHeading) {
@@ -473,32 +487,43 @@ void ReleaseNotesDialog::DrawToTarget(ID2D1RenderTarget* rt, float W, float H) {
         fmtTitle_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         brush_->SetColor(theme_.textPrimary);
         rt->DrawTextW(titleBuf, static_cast<UINT32>(std::wcslen(titleBuf)), fmtTitle_.Get(),
-                      D2D1::RectF(padX, 12.0f, W - padX, 38.0f), brush_.Get());
+                      D2D1::RectF(padX, 12.0f, W - padX, 36.0f), brush_.Get());
     }
     if (fmtSub_) {
         fmtSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         fmtSub_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        brush_->SetColor(accentSub ? theme_.accent : theme_.textSecondary);
-        rt->DrawTextW(subBuf, static_cast<UINT32>(std::wcslen(subBuf)), fmtSub_.Get(),
-                      D2D1::RectF(padX, 38.0f, W - padX, 60.0f), brush_.Get());
+        if (accentSub && dwriteFactory_) {
+            ComPtr<IDWriteTextLayout> subLay;
+            float subW = 0.0f;
+            if (SUCCEEDED(dwriteFactory_->CreateTextLayout(
+                    subBuf, static_cast<UINT32>(std::wcslen(subBuf)), fmtSub_.Get(), W - padX * 2.0f, 24.0f, subLay.GetAddressOf())) && subLay) {
+                DWRITE_TEXT_METRICS tm{};
+                if (SUCCEEDED(subLay->GetMetrics(&tm))) subW = std::ceil(tm.widthIncludingTrailingWhitespace);
+            }
+            if (subW > 4.0f) {
+                D2D1_RECT_F rcPill = D2D1::RectF(padX, 40.0f, std::min(W - padX, padX + subW + 18.0f), 60.0f);
+                brush_->SetColor(theme_.accentSoft);
+                rt->FillRoundedRectangle(D2D1::RoundedRect(rcPill, 5.5f, 5.5f), brush_.Get());
+                brush_->SetColor(theme_.accentBorder);
+                rt->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcPill), 5.5f, 5.5f), brush_.Get(), 1.0f);
+                brush_->SetColor(theme_.accent);
+                rt->DrawTextW(subBuf, static_cast<UINT32>(std::wcslen(subBuf)), fmtSub_.Get(),
+                              D2D1::RectF(rcPill.left + 9.0f, rcPill.top, rcPill.right - 6.0f, rcPill.bottom), brush_.Get());
+            }
+        } else {
+            brush_->SetColor(theme_.textSecondary);
+            rt->DrawTextW(subBuf, static_cast<UINT32>(std::wcslen(subBuf)), fmtSub_.Get(),
+                          D2D1::RectF(padX, 38.0f, W - padX, 60.0f), brush_.Get());
+        }
     }
 
     // 2. Scrollable Release Notes Card
     D2D1_RECT_F rcCard = D2D1::RectF(padX, headerH, W - padX, std::max(headerH + 80.0f, H - footerH));
     rcScrollViewport_ = rcCard;
+    UiDraw::DrawSurfaceCard(rt, brush_.Get(), rcCard, 11.0f, theme_, true);
 
-    if (!theme_.isDark) {
-        brush_->SetColor(ColorHex(0x000000, 0.03f));
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 1.2f, rcCard.right - 0.5f, rcCard.bottom + 1.2f), 8.0f, 8.0f), brush_.Get());
-    }
-    brush_->SetColor(theme_.bgSurface);
-    rt->FillRoundedRectangle(D2D1::RoundedRect(rcCard, 10.0f, 10.0f), brush_.Get());
-    brush_->SetColor(theme_.borderSubtle);
-    rt->DrawRoundedRectangle(D2D1::RoundedRect(
-        D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 0.5f, rcCard.right - 0.5f, rcCard.bottom - 0.5f), 10.0f, 10.0f), brush_.Get(), 1.0f);
-
-    const float textPadX = 16.0f;
-    const float textPadY = 14.0f;
+    const float textPadX = 20.0f;
+    const float textPadY = 16.0f;
     const float scrollReserve = 14.0f;
     const float textW = std::max(100.0f, (rcCard.right - rcCard.left) - textPadX * 2.0f - scrollReserve);
     EnsureNotesLayout(textW);
@@ -556,13 +581,15 @@ void ReleaseNotesDialog::DrawToTarget(ID2D1RenderTarget* rt, float W, float H) {
             D2D1_COLOR_F bg = theme_.accent;
             bg.a = prs ? 0.78f : (hov ? 0.90f : 1.0f);
             brush_->SetColor(bg);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), brush_.Get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), brush_.Get());
         } else {
+            if (!hov && !prs && !theme_.isDark) {
+                UiDraw::DrawCardShadow(rt, brush_.Get(), r, 8.0f, false);
+            }
             brush_->SetColor(prs ? theme_.bgRowSelected : (hov ? theme_.bgRowHover : theme_.bgSurface));
-            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), brush_.Get());
-            brush_->SetColor(theme_.borderStrong);
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(
-                D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), 7.0f, 7.0f), brush_.Get(), 1.0f);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), brush_.Get());
+            brush_->SetColor(hov ? theme_.borderStrong : theme_.borderSubtle);
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(r), 8.0f, 8.0f), brush_.Get(), 1.0f);
         }
         if (fmtBtn_) {
             fmtBtn_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);

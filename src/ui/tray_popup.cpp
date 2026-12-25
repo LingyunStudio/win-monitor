@@ -11,11 +11,11 @@ constexpr wchar_t  kTrayPopupClassName[] = L"WinMonitor_TrayPopupWnd";
 constexpr UINT_PTR kTimerTrayFade        = 201;
 constexpr DWORD    kFadeDurationMs       = 100;
 
-constexpr float kShadowPad    = 10.0f;
-constexpr float kCornerRadius = 10.0f;
+constexpr float kShadowPad    = 12.0f;
+constexpr float kCornerRadius = 10.5f;
 constexpr float kCardW        = 244.0f;
 constexpr float kCardH        = 144.0f;
-constexpr float kPadX         = 14.0f;
+constexpr float kPadX         = 15.0f;
 constexpr float kRowH         = 24.0f;
 
 bool HasFontFamily(IDWriteFactory* factory, const wchar_t* familyName) noexcept {
@@ -103,31 +103,30 @@ void DrawSimpleTrayTooltip(
 
     const D2D1_RECT_F rcCard = D2D1::RectF(cardL, cardT, cardL + kCardW, cardT + kCardH);
 
-    // 1. Subtle elevation shadow (matches UiContextMenu softness)
+    // 1. Subtle ambient elevation shadow (matches UiContextMenu softness)
     struct ShadowPass { float spread; float dy; float lightA; float darkA; };
     constexpr ShadowPass kPasses[3] = {
-        { 5.5f, 2.8f, 0.036f, 0.16f },
-        { 3.0f, 1.5f, 0.056f, 0.22f },
-        { 1.1f, 0.5f, 0.072f, 0.26f }
+        { 7.0f, 3.4f, 0.025f, 0.14f },
+        { 3.8f, 1.8f, 0.036f, 0.20f },
+        { 1.3f, 0.6f, 0.046f, 0.24f }
     };
     for (const auto& sp : kPasses) {
-        brush->SetColor(ColorHex(0x000000, theme.isDark ? sp.darkA : sp.lightA));
+        brush->SetColor(ColorHex(0x0F172A, theme.isDark ? sp.darkA : sp.lightA));
         D2D1_RECT_F sr = D2D1::RectF(
-            rcCard.left - sp.spread, rcCard.top - sp.spread * 0.72f + sp.dy,
+            rcCard.left - sp.spread, rcCard.top - sp.spread * 0.70f + sp.dy,
             rcCard.right + sp.spread, rcCard.bottom + sp.spread * 0.88f + sp.dy);
         rt->FillRoundedRectangle(
             D2D1::RoundedRect(sr, kCornerRadius + sp.spread * 0.45f, kCornerRadius + sp.spread * 0.45f),
             brush);
     }
 
-    // 2. Crisp opaque themed surface + high-clarity 1px border
+    // 2. Crisp opaque themed surface + delicate 1px hairline border
     brush->SetColor(theme.bgSurface);
     rt->FillRoundedRectangle(D2D1::RoundedRect(rcCard, kCornerRadius, kCornerRadius), brush);
-    brush->SetColor(theme.borderStrong);
-    rt->DrawRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 0.5f, rcCard.right - 0.5f, rcCard.bottom - 0.5f),
-                          kCornerRadius, kCornerRadius),
-        brush, 1.0f);
+    D2D1_COLOR_F cardBrd = theme.isDark ? theme.borderStrong : theme.borderSubtle;
+    if (!theme.isDark) cardBrd.a = std::max(cardBrd.a, 0.105f);
+    brush->SetColor(cardBrd);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcCard), kCornerRadius, kCornerRadius), brush, 1.0f);
 
     auto drawText = [&](IDWriteTextFormat* fmt, std::wstring_view txt, const D2D1_RECT_F& rc,
                         const D2D1_COLOR_F& col, DWRITE_TEXT_ALIGNMENT align) {

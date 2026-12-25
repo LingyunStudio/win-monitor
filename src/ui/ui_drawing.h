@@ -6,6 +6,199 @@
 // Crisp Direct2D geometric vector icons & modern UI primitives (zero Emoji glyphs, zero external assets!)
 namespace UiDraw {
 
+inline float SnapPx(float v) noexcept {
+    return std::floor(v) + 0.5f;
+}
+
+inline D2D1_RECT_F SnapStrokeRect(const D2D1_RECT_F& r) noexcept {
+    return D2D1::RectF(
+        std::round(r.left) + 0.5f,
+        std::round(r.top) + 0.5f,
+        std::round(r.right) - 0.5f,
+        std::round(r.bottom) - 0.5f);
+}
+
+inline void DrawHairlineH(
+    ID2D1RenderTarget* rt,
+    ID2D1SolidColorBrush* brush,
+    float x0, float x1, float y,
+    const D2D1_COLOR_F& col) {
+    const float sy = std::floor(y) + 0.5f;
+    brush->SetColor(col);
+    rt->DrawLine(D2D1::Point2F(x0, sy), D2D1::Point2F(x1, sy), brush, 1.0f);
+}
+
+inline void DrawHairlineV(
+    ID2D1RenderTarget* rt,
+    ID2D1SolidColorBrush* brush,
+    float x, float y0, float y1,
+    const D2D1_COLOR_F& col) {
+    const float sx = std::floor(x) + 0.5f;
+    brush->SetColor(col);
+    rt->DrawLine(D2D1::Point2F(sx, y0), D2D1::Point2F(sx, y1), brush, 1.0f);
+}
+
+inline void DrawCardShadow(
+    ID2D1RenderTarget* rt,
+    ID2D1SolidColorBrush* brush,
+    const D2D1_RECT_F& rc,
+    float radius,
+    bool isDark) {
+    if (isDark) return;
+    brush->SetColor(ColorHex(0x0F172A, 0.022f));
+    rt->FillRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(rc.left - 0.5f, rc.top + 2.0f, rc.right + 0.5f, rc.bottom + 2.5f),
+                          radius + 0.5f, radius + 0.5f),
+        brush);
+    brush->SetColor(ColorHex(0x0F172A, 0.028f));
+    rt->FillRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(rc.left + 0.5f, rc.top + 1.0f, rc.right - 0.5f, rc.bottom + 1.2f),
+                          radius, radius),
+        brush);
+}
+
+inline void DrawSurfaceCard(
+    ID2D1RenderTarget* rt,
+    ID2D1SolidColorBrush* brush,
+    const D2D1_RECT_F& rc,
+    float radius,
+    const ThemePalette& theme,
+    bool withShadow = true) {
+    if (withShadow) {
+        DrawCardShadow(rt, brush, rc, radius, theme.isDark);
+    }
+    brush->SetColor(theme.bgSurface);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(rc, radius, radius), brush);
+    brush->SetColor(theme.borderSubtle);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(SnapStrokeRect(rc), radius, radius), brush, 1.0f);
+}
+
+inline bool HasSystemFont(IDWriteFactory* factory, const wchar_t* familyName) noexcept {
+    if (!factory || !familyName) return false;
+    ComPtr<IDWriteFontCollection> sysFonts;
+    if (FAILED(factory->GetSystemFontCollection(sysFonts.GetAddressOf())) || !sysFonts) return false;
+    UINT32 idx = 0;
+    BOOL exists = FALSE;
+    return SUCCEEDED(sysFonts->FindFamilyName(familyName, &idx, &exists)) && exists;
+}
+
+// Script-native UI font family: prevents uneven per-glyph CJK fallback & cramped character spacing
+inline const wchar_t* PickUiFontFamily(IDWriteFactory* factory, uint8_t langIdx) noexcept {
+    switch (langIdx) {
+    case 0: return L"Microsoft YaHei UI";
+    case 1: return L"Microsoft JhengHei UI";
+    case 3: return L"Yu Gothic UI";
+    default:
+        return HasSystemFont(factory, L"Segoe UI Variable Text") ? L"Segoe UI Variable Text" : L"Segoe UI";
+    }
+}
+
+inline const wchar_t* PickDisplayFontFamily(IDWriteFactory* factory, uint8_t langIdx) noexcept {
+    if (langIdx != 2) {
+        return PickUiFontFamily(factory, langIdx);
+    }
+    return HasSystemFont(factory, L"Segoe UI Variable Display") ? L"Segoe UI Variable Display" : L"Segoe UI";
+}
+
+inline const wchar_t* PickMetricFontFamily(IDWriteFactory* factory) noexcept {
+    return HasSystemFont(factory, L"Segoe UI Variable Text") ? L"Segoe UI Variable Text" : L"Segoe UI";
+}
+
+inline const wchar_t* PickMetricDisplayFontFamily(IDWriteFactory* factory) noexcept {
+    return HasSystemFont(factory, L"Segoe UI Variable Display") ? L"Segoe UI Variable Display" : L"Segoe UI";
+}
+
+// Fritsch-Carlson monotone cubic Bezier spline (silky smooth telemetry curves with zero overshoot)
+inline void AddSmoothMonotoneBezier(
+    ID2D1GeometrySink* sink,
+    const D2D1_POINT_2F* pts,
+    size_t n,
+    float minY,
+    float maxY) {
+    if (!sink || !pts || n < 2) return;
+    if (n == 2) {
+        sink->AddLine(pts[1]);
+        return;
+    }
+    std::vector<float> d(n - 1, 0.0f);
+    for (size_t i = 0; i + 1 < n; ++i) {
+        float dx = pts[i + 1].x - pts[i].x;
+        d[i] = (dx > 1e-4f) ? ((pts[i + 1].y - pts[i].y) / dx) : 0.0f;
+    }
+    std::vector<float> m(n, 0.0f);
+    m[0] = d[0];
+    m[n - 1] = d[n - 2];
+    for (size_t i = 1; i + 1 < n; ++i) {
+        m[i] = (d[i - 1] * d[i] <= 0.0f) ? 0.0f : (0.5f * (d[i - 1] + d[i]));
+    }
+    for (size_t i = 0; i + 1 < n; ++i) {
+        if (std::abs(d[i]) < 1e-6f) {
+            m[i] = 0.0f;
+            m[i + 1] = 0.0f;
+        } else {
+            float a = m[i] / d[i];
+            float b = m[i + 1] / d[i];
+            float h2 = a * a + b * b;
+            if (h2 > 9.0f) {
+                float tau = 3.0f / std::sqrt(h2);
+                m[i] = tau * a * d[i];
+                m[i + 1] = tau * b * d[i];
+            }
+        }
+    }
+    for (size_t i = 0; i + 1 < n; ++i) {
+        float dx = pts[i + 1].x - pts[i].x;
+        if (dx <= 1e-4f) {
+            sink->AddLine(pts[i + 1]);
+            continue;
+        }
+        float c1y = std::clamp(pts[i].y + m[i] * dx / 3.0f, minY, maxY);
+        float c2y = std::clamp(pts[i + 1].y - m[i + 1] * dx / 3.0f, minY, maxY);
+        sink->AddBezier(D2D1::BezierSegment(
+            D2D1::Point2F(pts[i].x + dx / 3.0f, c1y),
+            D2D1::Point2F(pts[i + 1].x - dx / 3.0f, c2y),
+            pts[i + 1]));
+    }
+}
+
+// Precision Instrument Brand Mark (flat squircle + crisp oscilloscope pulse wave)
+inline void DrawBrandMark(
+    ID2D1RenderTarget* rt,
+    ID2D1Factory* factory,
+    ID2D1SolidColorBrush* brush,
+    ID2D1StrokeStyle* roundStroke,
+    float cx, float cy, float halfSz,
+    const ThemePalette& theme) {
+    D2D1_RECT_F tile = D2D1::RectF(cx - halfSz, cy - halfSz, cx + halfSz, cy + halfSz);
+    const float rad = std::max(4.5f, halfSz * 0.56f);
+    brush->SetColor(theme.accentSoft);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(tile, rad, rad), brush);
+    brush->SetColor(theme.accentBorder);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(SnapStrokeRect(tile), rad, rad), brush, 1.0f);
+
+    brush->SetColor(theme.accent);
+    const float s = halfSz * 0.62f;
+    if (factory) {
+        ComPtr<ID2D1PathGeometry> wave;
+        if (SUCCEEDED(factory->CreatePathGeometry(wave.GetAddressOf()))) {
+            ComPtr<ID2D1GeometrySink> sink;
+            if (SUCCEEDED(wave->Open(sink.GetAddressOf()))) {
+                sink->BeginFigure(D2D1::Point2F(cx - s, cy + s * 0.12f), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddLine(D2D1::Point2F(cx - s * 0.45f, cy + s * 0.12f));
+                sink->AddLine(D2D1::Point2F(cx - s * 0.16f, cy - s * 0.72f));
+                sink->AddLine(D2D1::Point2F(cx + s * 0.18f, cy + s * 0.70f));
+                sink->AddLine(D2D1::Point2F(cx + s * 0.46f, cy - s * 0.08f));
+                sink->AddLine(D2D1::Point2F(cx + s, cy - s * 0.08f));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                sink->Close();
+                rt->DrawGeometry(wave.Get(), brush, 1.55f, roundStroke);
+                return;
+            }
+        }
+    }
+    rt->DrawLine(D2D1::Point2F(cx - s, cy), D2D1::Point2F(cx + s, cy), brush, 1.5f, roundStroke);
+}
+
 inline ComPtr<ID2D1StrokeStyle> CreateRoundStrokeStyle(ID2D1Factory* factory) {
     ComPtr<ID2D1StrokeStyle> style;
     if (factory) {
@@ -122,16 +315,20 @@ inline void DrawPinToggle(
     D2D1_RECT_F box = D2D1::RectF(cx - 10.0f, cy - 10.0f, cx + 10.0f, cy + 10.0f);
     if (pinned) {
         brush->SetColor(theme.accentSoft);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(box, 5.0f, 5.0f), brush);
-        DrawIconPin(rt, brush, roundStroke, cx, cy, 1.05f, true, theme.accent);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(box, 5.5f, 5.5f), brush);
+        brush->SetColor(theme.accentBorder);
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(SnapStrokeRect(box), 5.5f, 5.5f), brush, 1.0f);
+        DrawIconPin(rt, brush, roundStroke, cx, cy, 1.02f, true, theme.accent);
     } else if (hovered) {
-        brush->SetColor(theme.bgRowHover);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(box, 5.0f, 5.0f), brush);
-        DrawIconPin(rt, brush, roundStroke, cx, cy, 0.98f, false, theme.textSecondary);
+        brush->SetColor(theme.bgElevated);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(box, 5.5f, 5.5f), brush);
+        brush->SetColor(theme.borderSubtle);
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(SnapStrokeRect(box), 5.5f, 5.5f), brush, 1.0f);
+        DrawIconPin(rt, brush, roundStroke, cx, cy, 0.96f, false, theme.textSecondary);
     } else {
         D2D1_COLOR_F subtle = theme.textMuted;
-        subtle.a = 0.42f;
-        DrawIconPin(rt, brush, roundStroke, cx, cy, 0.92f, false, subtle);
+        subtle.a = 0.32f;
+        DrawIconPin(rt, brush, roundStroke, cx, cy, 0.90f, false, subtle);
     }
 }
 
@@ -343,7 +540,7 @@ inline void DrawMetricIcon(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, I
     }
 }
 
-// Native Win11 Fluent Toggle Switch (crisp compact pill, understated outline when off)
+// Native Win11 Fluent Toggle Switch (crisp compact pill, tactile border when off)
 inline void DrawToggleSwitch(
     ID2D1RenderTarget* rt,
     ID2D1SolidColorBrush* brush,
@@ -362,8 +559,10 @@ inline void DrawToggleSwitch(
     } else {
         brush->SetColor(theme.bgInput);
         rt->FillRoundedRectangle(D2D1::RoundedRect(rc, r, r), brush);
+        brush->SetColor(theme.borderStrong);
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(SnapStrokeRect(rc), r, r), brush, 1.0f);
         brush->SetColor(theme.isDark ? ColorHex(0x9CA3AF) : ColorHex(0x64748B));
-        float kr = r - 3.6f;
+        float kr = r - 4.0f;
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rc.left + r, rc.top + r), kr, kr), brush);
     }
 }

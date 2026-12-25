@@ -489,7 +489,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     recStatsBodyRect_  = D2D1::RectF(0, 0, 0, 0);
     recStatsCols_.hdrRect = D2D1::RectF(0, 0, 0, 0);
 
-    const float padR = 12.0f;
+    const float padR = 14.0f;
     const bool isActive    = recorder_.IsActive();
     const bool isRecording = recorder_.IsRecording();
     const bool isPaused    = recorder_.IsPaused();
@@ -508,30 +508,43 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         int hitIdx = enabled ? addHit(id, val, rc) : -1;
         bool hov = (enabled && hitIdx >= 0 && hitIdx == recHoveredHitIdx_);
 
-        D2D1_COLOR_F bg = onSurface ? theme_.bgInput : theme_.bgSurface;
+        D2D1_COLOR_F bg = onSurface ? theme_.bgElevated : theme_.bgSurface;
         D2D1_COLOR_F fg = enabled ? theme_.textSecondary : theme_.textMuted;
+        D2D1_COLOR_F brd = theme_.borderSubtle;
+        bool drawBrd = true;
 
         if (!enabled) {
-            bg = onSurface ? theme_.bgElevated : theme_.bgSurface;
             bg.a *= 0.65f;
             fg.a = 0.45f;
         } else if (danger) {
             bg = hov ? theme_.red : (primary ? theme_.red : theme_.redSoft);
             fg = (primary || hov) ? ColorHex(0xFFFFFF) : theme_.red;
+            drawBrd = !(primary || hov);
+            brd = theme_.red;
+            brd.a = theme_.isDark ? 0.36f : 0.26f;
         } else if (primary) {
             bg = theme_.accent;
             if (hov) bg.a = 0.88f;
             fg = RecAccentContrast(theme_.accent);
+            drawBrd = false;
         } else if (active) {
             bg = theme_.accentSoft;
             fg = theme_.accent;
+            brd = theme_.accentBorder;
         } else if (hov) {
             bg = theme_.bgRowHover;
             fg = theme_.textPrimary;
+            brd = theme_.borderStrong;
+        } else if (!onSurface && !theme_.isDark) {
+            UiDraw::DrawCardShadow(rt_, brush_.Get(), rc, 7.0f, false);
         }
 
         brush_->SetColor(bg);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 6.5f, 6.5f), brush_.Get());
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 7.0f, 7.0f), brush_.Get());
+        if (drawBrd) {
+            brush_->SetColor(brd);
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rc), 7.0f, 7.0f), brush_.Get(), 1.0f);
+        }
 
         if (fmtBadge_ && label && label[0] != L'\0') {
             fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -544,15 +557,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
     // ==================== 1. Top Control & Export Bar ====================
     const float ctrlH = 44.0f;
     D2D1_RECT_F rcCtrl = D2D1::RectF(contentL, viewTop, W - padR, viewTop + ctrlH);
-    if (!theme_.isDark) {
-        brush_->SetColor(ColorHex(0x000000, 0.032f));
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcCtrl.left + 0.5f, rcCtrl.top + 1.5f, rcCtrl.right - 0.5f, rcCtrl.bottom + 1.2f), 10.0f, 10.0f), brush_.Get());
-    }
-    brush_->SetColor(theme_.bgSurface);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(rcCtrl, 10.0f, 10.0f), brush_.Get());
-    brush_->SetColor(theme_.borderSubtle);
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(
-        D2D1::RectF(rcCtrl.left + 0.5f, rcCtrl.top + 0.5f, rcCtrl.right - 0.5f, rcCtrl.bottom - 0.5f), 10.0f, 10.0f), brush_.Get(), 1.0f);
+    UiDraw::DrawSurfaceCard(rt_, brush_.Get(), rcCtrl, 11.0f, theme_, true);
 
     // Timed recording progress accent bar along bottom of Control Bar
     if (isActive && recorder_.GetPlannedDurationSec() > 0) {
@@ -672,13 +677,13 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         pageButton(REC_HISTORY_MENU, hBuf);
     }
 
-    float rx = rcCtrl.right - 10;
+    float rx = rcCtrl.right - 10.0f;
     if (hasSamples && !showPicker) {
         auto exportButton = [&](int id, I18n::S label) {
             const auto text = I18n::Tr(label);
-            const float w = std::ceil(MeasureTextWidthDip(text, fmtBadge_.Get(), 120)) + 20;
-            drawPill(id, 0, D2D1::RectF(rx - w, bY0, rx, bY1), text, false, true, false, false, false);
-            rx -= w + 4;
+            const float w = std::ceil(MeasureTextWidthDip(text, fmtBadge_.Get(), 120)) + 20.0f;
+            drawPill(id, 0, D2D1::RectF(rx - w, bY0, rx, bY1), text, false, true, false, false, true);
+            rx -= w + 5.0f;
         };
         exportButton(REC_EXPORT_CSV, I18n::S::RecBtnCsv);
         exportButton(REC_EXPORT_PNG, I18n::S::RecBtnPng);
@@ -764,7 +769,9 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         }
         D2D1_RECT_F rcSeg = D2D1::RectF(rightLimit - segTotalW, curY, rightLimit, curY + stripH);
         brush_->SetColor(theme_.bgInput);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcSeg, 6.0f, 6.0f), brush_.Get());
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcSeg, 7.0f, 7.0f), brush_.Get());
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcSeg), 7.0f, 7.0f), brush_.Get(), 1.0f);
 
         float sx = rcSeg.left + 3.0f;
         for (int i = 0; i < 5; ++i) {
@@ -774,10 +781,12 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
             bool hov = (hIdx == recHoveredHitIdx_);
             if (active) {
                 brush_->SetColor(theme_.isDark ? theme_.bgElevated : theme_.bgSurface);
-                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcT, 4.5f, 4.5f), brush_.Get());
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcT, 5.0f, 5.0f), brush_.Get());
+                brush_->SetColor(theme_.borderSubtle);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcT), 5.0f, 5.0f), brush_.Get(), 1.0f);
             } else if (hov) {
                 brush_->SetColor(theme_.isDark ? ColorHex(0xFFFFFF, 0.05f) : ColorHex(0x000000, 0.04f));
-                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcT, 4.5f, 4.5f), brush_.Get());
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcT, 5.0f, 5.0f), brush_.Get());
             }
             if (fmtBadge_) {
                 fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -793,9 +802,6 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         float cw = std::max(58.0f, (fmtBadge_ ? MeasureTextWidthDip(clrLbl, fmtBadge_.Get(), 96.0f) : 48.0f) + 16.0f);
         D2D1_RECT_F rcClr = D2D1::RectF(rightLimit - cw, curY, rightLimit, curY + stripH);
         drawPill(REC_CLEAR_TARGETS, 0, rcClr, clrLbl, false, true, false, false, false);
-        brush_->SetColor(theme_.borderSubtle);
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(rcClr.left + 0.5f, rcClr.top + 0.5f, rcClr.right - 0.5f, rcClr.bottom - 0.5f), 6.5f, 6.5f), brush_.Get(), 1.0f);
         rightLimit = rcClr.left - 8.0f;
     }
 
@@ -1037,8 +1043,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                 brush_->SetColor(theme_.bgRowHover);
                 rt_->FillRoundedRectangle(D2D1::RoundedRect(rcRow, 6.0f, 6.0f), brush_.Get());
             } else if (i > 0) {
-                brush_->SetColor(theme_.borderSubtle);
-                rt_->DrawLine(D2D1::Point2F(recPickerBodyRect_.left + 44.0f, y), D2D1::Point2F(recPickerBodyRect_.right - 8.0f, y), brush_.Get(), 1.0f);
+                UiDraw::DrawHairlineH(rt_, brush_.Get(), recPickerBodyRect_.left + 44.0f, recPickerBodyRect_.right - 8.0f, y, theme_.borderSubtle);
             }
 
             float midY = (y + ny) * 0.5f;
@@ -1114,9 +1119,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         }
 
         // Bottom hint strip
-        brush_->SetColor(theme_.borderSubtle);
-        rt_->DrawLine(D2D1::Point2F(rcContainer.left, rcContainer.bottom - footH),
-                      D2D1::Point2F(rcContainer.right, rcContainer.bottom - footH), brush_.Get(), 1.0f);
+        UiDraw::DrawHairlineH(rt_, brush_.Get(), rcContainer.left + 1.0f, rcContainer.right - 1.0f, rcContainer.bottom - footH, theme_.borderSubtle);
         if (fmtCardSub_) {
             const wchar_t* hint = I18n::Tr(I18n::S::RecPickerHint);
             fmtCardSub_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -1155,15 +1158,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                               const D2D1_COLOR_F& chartAccent,
                               auto getVal, auto fmtVal, float floorMin, float hardCap,
                               const float* (*getSysVal)(const RecordTickSample&, float&) = nullptr) {
-        if (!theme_.isDark) {
-            brush_->SetColor(ColorHex(0x0F172A, 0.036f));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 2.0f, rcCard.right - 0.5f, rcCard.bottom + 2.0f), 9.0f, 9.0f), brush_.Get());
-        }
-        brush_->SetColor(theme_.bgSurface);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcCard, 9.0f, 9.0f), brush_.Get());
-        brush_->SetColor(theme_.borderSubtle);
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(rcCard.left + 0.5f, rcCard.top + 0.5f, rcCard.right - 0.5f, rcCard.bottom - 0.5f), 9.0f, 9.0f), brush_.Get(), 1.0f);
+        UiDraw::DrawSurfaceCard(rt_, brush_.Get(), rcCard, 10.5f, theme_, true);
 
         float rawPeak = 0.0f;
         size_t peakAppIdx = 0;
@@ -1253,7 +1248,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
                            D2D1::RectF(rcCard.left + 21.0f, rcCard.top + 5.5f, std::max(rcCard.left + 84.0f, hdrRight), rcCard.top + 27.5f), brush_.Get());
         }
 
-        D2D1_RECT_F rcPlot = D2D1::RectF(rcCard.left + 64.0f, rcCard.top + 32.0f, rcCard.right - 12.0f, rcCard.bottom - 22.0f);
+        D2D1_RECT_F rcPlot = D2D1::RectF(rcCard.left + 72.0f, rcCard.top + 32.0f, rcCard.right - 12.0f, rcCard.bottom - 22.0f);
         recChartPlots_.push_back({ chartKind, rcPlot, rcCard });
 
         // Soft ambient plot well without heavy boxy perimeter stroke
@@ -1268,7 +1263,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
         // Horizontal dashed gridlines + crisp baseline + Y-axis labels
         for (int g = 0; g <= yGridN; ++g) {
             float ratio = static_cast<float>(g) / static_cast<float>(yGridN);
-            float gy = rcPlot.bottom - ratio * ph;
+            float gy = UiDraw::SnapPx(rcPlot.bottom - ratio * ph);
             if (g == 0) {
                 brush_->SetColor(theme_.borderStrong);
                 rt_->DrawLine(D2D1::Point2F(rcPlot.left, gy), D2D1::Point2F(rcPlot.right, gy), brush_.Get(), 1.0f);
@@ -1628,8 +1623,7 @@ void MainWindow::RenderRecorderView(float contentL, float W, float viewTop, floa
             brush_->SetColor(theme_.bgRowHover);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcRow, 5.0f, 5.0f), brush_.Get());
         } else if (a > 0) {
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawLine(D2D1::Point2F(c0, sy), D2D1::Point2F(c5R, sy), brush_.Get(), 1.0f);
+            UiDraw::DrawHairlineH(rt_, brush_.Get(), c0, c5R, sy, theme_.borderSubtle);
         }
 
         const float midY = (sy + sny) * 0.5f;

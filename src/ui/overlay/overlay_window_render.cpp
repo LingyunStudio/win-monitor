@@ -301,8 +301,7 @@ void OverlayWindow::RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float
     float x = sp.startX;
     auto drawSep = [&]() {
         float sx = x + sepW * 0.35f;
-        brush_->SetColor(oc.borderInner);
-        rt->DrawLine(D2D1::Point2F(sx, 9.0f), D2D1::Point2F(sx, barH - 9.0f), brush_.Get(), 1.0f);
+        UiDraw::DrawHairlineV(rt, brush_.Get(), sx, 9.0f, barH - 9.0f, oc.borderInner);
         x += sepW;
     };
 
@@ -489,7 +488,8 @@ void OverlayWindow::RenderCompactBarLayout(ID2D1RenderTarget* rt, float W, float
                               item.cpuPercent >= 35.0 ? oc.red : oc.textPrimary);
                 std::wstring ms = item.isRunning ? FormatBytesMemory(item.privateWorkingSet) : L"0 KB";
                 DrawCrispText(rt, ms.c_str(), static_cast<UINT32>(ms.size()),
-                              fmtRowMetric_.Get(), D2D1::RectF(memLeft, y, memRight, y + 28.0f), oc.accent);
+                              fmtRowMetric_.Get(), D2D1::RectF(memLeft, y, memRight, y + 28.0f),
+                              item.isRunning ? oc.textSecondary : oc.textMuted);
             }
             if (!clickThrough_) {
                 D2D1_RECT_F rcRm = D2D1::RectF(W - 22.0f, my - 7.0f, W - 8.0f, my + 7.0f);
@@ -847,7 +847,7 @@ void OverlayWindow::RenderMiniCardLayout(ID2D1RenderTarget* rt, float W, float H
                 std::wstring ms = item.isRunning ? FormatBytesMemory(item.privateWorkingSet) : L"0 KB";
                 DrawCrispText(rt, ms.c_str(), static_cast<UINT32>(ms.size()), fmtCaption_.Get(),
                               D2D1::RectF(memLeft, y, memRight, y + 22.0f),
-                              item.isRunning ? oc.accent : oc.textMuted);
+                              item.isRunning ? oc.textSecondary : oc.textMuted);
             }
             if (!clickThrough_) {
                 D2D1_RECT_F rcRm = D2D1::RectF(W - padX - 12.0f, midY - 6.0f, W - padX + 2.0f, midY + 6.0f);
@@ -897,8 +897,8 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
 
     const bool showHeader = !clickThrough_ && (!settings_.overlayAutoHideHeader || mouseInside_);
     const bool tightW = (W < 216.0f);
-    const float padX = 6.0f;
-    float curY = 6.0f;
+    const float padX = tightW ? 6.0f : 8.0f;
+    float curY = 7.0f;
 
     // 1. Optional Ultra-Slim Micro Header (NEVER shown when click-through is locked!)
     if (showHeader) {
@@ -987,14 +987,14 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
 
             // Subtle semantic tinted glass tile
             D2D1_COLOR_F tintBg = isHot ? oc.redSoft : accentCol;
-            tintBg.a = oc.isDarkGlass ? (isHot ? 0.22f : 0.12f) : (isHot ? 0.14f : 0.085f);
+            tintBg.a = oc.isDarkGlass ? (isHot ? 0.20f : 0.10f) : (isHot ? 0.12f : 0.068f);
             brush_->SetColor(tintBg);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(rcT, 6.0f, 6.0f), brush_.Get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(rcT, 6.5f, 6.5f), brush_.Get());
 
             D2D1_COLOR_F tintBrd = isHot ? oc.red : accentCol;
-            tintBrd.a = oc.isDarkGlass ? 0.22f : 0.18f;
+            tintBrd.a = oc.isDarkGlass ? 0.18f : 0.15f;
             brush_->SetColor(tintBrd);
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(rcT, 6.0f, 6.0f), brush_.Get(), 0.85f);
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcT), 6.5f, 6.5f), brush_.Get(), 1.0f);
 
             const float inPad = (tileW < 88.0f) ? 5.0f : 7.0f;
             if (stackedTile) {
@@ -1074,8 +1074,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
         rt->FillRoundedRectangle(D2D1::RoundedRect(rcStrip, 5.0f, 5.0f), brush_.Get());
 
         const float midX = W * 0.5f;
-        brush_->SetColor(oc.borderInner);
-        rt->DrawLine(D2D1::Point2F(midX, curY + 5.0f), D2D1::Point2F(midX, curY + kNetRowH - 5.0f), brush_.Get(), 1.0f);
+        UiDraw::DrawHairlineV(rt, brush_.Get(), midX, curY + 5.0f, curY + kNetRowH - 5.0f, oc.borderInner);
 
         auto drawNetCell = [&](float x0, float x1, bool isDown, double rate) {
             float cy = curY + kNetRowH * 0.5f;
@@ -1137,8 +1136,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
     // 5. Optional Compact Pinned Multi-Process Section
     if (settings_.ovShowPinned && !items_.empty()) {
         if (hasAbove) {
-            brush_->SetColor(oc.borderInner);
-            rt->DrawLine(D2D1::Point2F(padX + 2.0f, curY - 2.0f), D2D1::Point2F(W - padX - 2.0f, curY - 2.0f), brush_.Get(), 1.0f);
+            UiDraw::DrawHairlineH(rt, brush_.Get(), padX + 2.0f, W - padX - 2.0f, curY - 2.0f, oc.borderInner);
         }
         float y = curY;
         const bool compactPinned = (W < 230.0f);
@@ -1255,14 +1253,14 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
 
                 std::wstring cpuStr = item.isRunning ? FormatPercent(item.cpuPercent, settings_.showDecimals) : L"-";
                 D2D1_COLOR_F cpuCol = !item.isRunning ? oc.textMuted :
-                    (item.cpuPercent >= 40.0 ? oc.red : (item.cpuPercent >= 12.0 ? oc.amber : oc.textPrimary));
+                    (item.cpuPercent >= 40.0 ? oc.red : (item.cpuPercent >= 12.0 ? oc.amber : (item.cpuPercent >= 0.1 ? oc.textPrimary : oc.textMuted)));
                 DrawCrispText(rt, cpuStr.c_str(), static_cast<UINT32>(cpuStr.size()), metFmt,
                               D2D1::RectF(cpuLeft, y, cpuRight, y + kRowHeightDip), cpuCol);
 
                 std::wstring itemMemStr = item.isRunning ? FormatBytesMemory(item.privateWorkingSet) : L"0 KB";
                 DrawCrispText(rt, itemMemStr.c_str(), static_cast<UINT32>(itemMemStr.size()), metFmt,
                               D2D1::RectF(memLeft, y, memRight, y + kRowHeightDip),
-                              item.isRunning ? oc.accent : oc.textMuted);
+                              item.isRunning ? oc.textSecondary : oc.textMuted);
             }
 
             if (!clickThrough_) {
@@ -1304,8 +1302,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
                 }
             }
 
-            brush_->SetColor(oc.borderInner);
-            rt->DrawLine(D2D1::Point2F(padX + 2.0f, y + 1.5f), D2D1::Point2F(W - padX - 2.0f, y + 1.5f), brush_.Get(), 1.0f);
+            UiDraw::DrawHairlineH(rt, brush_.Get(), padX + 2.0f, W - padX - 2.0f, y + 1.0f, oc.borderInner);
 
             if (fmtCaption_) {
                 wchar_t sumLabel[64];
@@ -1313,7 +1310,7 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
                 fmtCaption_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 fmtCaption_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 DrawCrispText(rt, sumLabel, static_cast<UINT32>(std::wcslen(sumLabel)), fmtCaption_.Get(),
-                              D2D1::RectF(padX + 3.0f, y + 2.0f, cpuLeft - 3.0f, y + kFooterHeightDip), oc.textSecondary);
+                              D2D1::RectF(padX + 3.0f, y + 2.0f, cpuLeft - 3.0f, y + kFooterHeightDip), oc.textMuted);
             }
 
             IDWriteTextFormat* metFmt = compactPinned ? fmtCaption_.Get() : fmtRowMetric_.Get();
@@ -1323,9 +1320,9 @@ void OverlayWindow::RenderCardLayout(ID2D1RenderTarget* rt, float W, float H, co
                 std::wstring sumCpuStr = FormatPercent(sumCpu, settings_.showDecimals);
                 std::wstring sumMemStr = FormatBytesMemory(sumMem);
                 DrawCrispText(rt, sumCpuStr.c_str(), static_cast<UINT32>(sumCpuStr.size()), metFmt,
-                              D2D1::RectF(cpuLeft, y + 2.0f, cpuRight, y + kFooterHeightDip), oc.green);
+                              D2D1::RectF(cpuLeft, y + 2.0f, cpuRight, y + kFooterHeightDip), oc.textPrimary);
                 DrawCrispText(rt, sumMemStr.c_str(), static_cast<UINT32>(sumMemStr.size()), metFmt,
-                              D2D1::RectF(memLeft, y + 2.0f, memRight, y + kFooterHeightDip), oc.accent);
+                              D2D1::RectF(memLeft, y + 2.0f, memRight, y + kFooterHeightDip), oc.textPrimary);
             }
         }
     }

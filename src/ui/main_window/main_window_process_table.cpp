@@ -3,7 +3,7 @@
 using namespace MwInternal;
 
 void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, float tableBottom) {
-    const float padR = 12.0f;
+    const float padR = 14.0f;
     const float hdrH = settings_.compactTableRows ? 30.0f : 34.0f;
     const float scrollW = 8.0f;
 
@@ -77,18 +77,18 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
         brush_->SetColor(isSorted ? sortColor : (isHov ? theme_.textPrimary : theme_.textSecondary));
 
         float textLeft = x0 + 6.0f;
-        float textRight = x1 - (isSorted && align == DWRITE_TEXT_ALIGNMENT_TRAILING ? 18.0f : 8.0f);
+        float textRight = x1 - (isSorted && align == DWRITE_TEXT_ALIGNMENT_TRAILING ? 20.0f : 10.0f);
         rt_->DrawTextW(title, static_cast<UINT32>(std::wcslen(title)), fmtColHeader_.Get(),
                        D2D1::RectF(textLeft, tableTop, textRight, tableTop + hdrH), brush_.Get());
 
         if (isSorted) {
-            float arrowX = x1 - 10.0f;
+            float arrowX = x1 - 11.0f;
             if (align != DWRITE_TEXT_ALIGNMENT_TRAILING) {
                 float tw = MeasureTextWidthDip(title, fmtColHeader_.Get(), std::max(20.0f, textRight - textLeft - 14.0f));
-                arrowX = std::min(textRight - 6.0f, textLeft + tw + 9.0f);
+                arrowX = std::min(textRight - 6.0f, textLeft + tw + 8.5f);
             }
             UiDraw::DrawIconArrowVertical(rt_, brush_.Get(), roundStroke_.Get(),
-                                          arrowX, tableTop + hdrH * 0.5f, 4.0f, sortDesc_, sortColor);
+                                          arrowX, tableTop + hdrH * 0.5f, 3.6f, sortDesc_, sortColor);
         }
     };
 
@@ -124,13 +124,17 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
         return tm.widthIncludingTrailingWhitespace;
     };
 
-    auto drawPill = [&](float x, float centerY, std::wstring_view text, const D2D1_COLOR_F& fg, const D2D1_COLOR_F& bg, float maxRight) -> float {
+    auto drawPill = [&](float x, float centerY, std::wstring_view text, const D2D1_COLOR_F& fg, const D2D1_COLOR_F& bg, float maxRight, bool drawBorder = false) -> float {
         if (!fmtBadge_ || text.empty() || x + 22.0f > maxRight) return x;
         float tw = measureTextWidth(text, fmtBadge_.Get(), maxRight - x - 12.0f);
         float pw = std::min(tw + 11.0f, maxRight - x);
-        D2D1_RECT_F rcP = D2D1::RectF(x, centerY - 9.0f, x + pw, centerY + 9.0f);
+        D2D1_RECT_F rcP = D2D1::RectF(x, centerY - 8.0f, x + pw, centerY + 8.0f);
         brush_->SetColor(bg);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcP, 4.5f, 4.5f), brush_.Get());
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcP, 4.0f, 4.0f), brush_.Get());
+        if (drawBorder) {
+            brush_->SetColor(theme_.borderSubtle);
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcP), 4.0f, 4.0f), brush_.Get(), 1.0f);
+        }
         fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         brush_->SetColor(fg);
@@ -230,8 +234,7 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
         }
 
         if ((row.isGroupHeader || row.isFlatDetail) && i > 0 && !isSel && !isHov) {
-            brush_->SetColor(theme_.borderSubtle);
-            rt_->DrawLine(D2D1::Point2F(cols_.nameLeft, curY), D2D1::Point2F(rcTableBody_.right - 6.0f, curY), brush_.Get(), 1.0f);
+            UiDraw::DrawHairlineH(rt_, brush_.Get(), cols_.nameLeft, rcTableBody_.right - 6.0f, curY, theme_.borderSubtle);
         }
 
         const float midY = (curY + nextY) * 0.5f;
@@ -241,19 +244,31 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
 
         if (maxValue > 0) {
             const float ratio = static_cast<float>(std::clamp(resourceValue(row, row.isGroupHeader) / maxValue, 0.0, 1.0));
-            const float maxBarW = std::max(0.0f, (barRight - barLeft) - 2.0f);
+            const float bx1 = barRight;
+            const float maxBarW = std::max(0.0f, bx1 - barLeft);
             const float width = maxBarW * ratio;
-            if (width >= 2.0f) {
-                auto fill = sortColor;
-                fill.a = theme_.isDark ? 0.15f : 0.085f;
-                brush_->SetColor(fill);
-                const float barH = (row.isGroupHeader || row.isFlatDetail) ? 22.0f : 18.0f;
-                const float halfH = barH * 0.5f;
-                const float bx1 = barRight - 1.0f;
-                const float bx0 = bx1 - width;
-                const float radius = std::min(width * 0.5f, 4.0f);
-                rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
-                    bx0, midY - halfH, bx1, midY + halfH), radius, radius), brush_.Get());
+            if (row.isGroupHeader || row.isFlatDetail) {
+                if (width >= 3.0f) {
+                    auto fill = sortColor;
+                    fill.a = theme_.isDark ? 0.135f : 0.075f;
+                    brush_->SetColor(fill);
+                    const float halfH = settings_.compactTableRows ? 9.0f : 10.0f;
+                    const float bx0 = bx1 - width;
+                    const float radius = std::min(width * 0.5f, 4.5f);
+                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
+                        bx0, midY - halfH, bx1, midY + halfH), radius, radius), brush_.Get());
+                }
+            } else {
+                // Sleek bottom underline gauge on significant child rows (skips < 7px dust specks)
+                const float uRight = bx1 - 6.0f;
+                const float rawChildW = std::max(0.0f, uRight - barLeft) * ratio;
+                if (rawChildW >= 7.0f) {
+                    auto fill = sortColor;
+                    fill.a = theme_.isDark ? 0.38f : 0.28f;
+                    brush_->SetColor(fill);
+                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
+                        uRight - rawChildW, nextY - 3.4f, uRight, nextY - 1.6f), 1.0f, 1.0f), brush_.Get());
+                }
             }
         }
 
@@ -322,8 +337,8 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
             } else if (grp.totalProcessCount > 1) {
                 wchar_t cntBuf[24];
                 std::swprintf(cntBuf, 24, L"%u", grp.totalProcessCount);
-                const D2D1_COLOR_F neutralBg = theme_.isDark ? ColorHex(0xFFFFFF, 0.08f) : theme_.bgInput;
-                pillX = drawPill(pillX, midY, cntBuf, theme_.textSecondary, neutralBg, nameMaxRight);
+                const D2D1_COLOR_F neutralBg = theme_.isDark ? ColorHex(0xFFFFFF, 0.055f) : theme_.bgElevated;
+                pillX = drawPill(pillX, midY, cntBuf, theme_.textSecondary, neutralBg, nameMaxRight, true);
             }
 
             if (!suspendedPids_.empty() || !ecoPids_.empty()) {
@@ -371,7 +386,7 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
                 std::swprintf(pidStr, 24, L"%u", grp.representativePid);
                 brush_->SetColor(theme_.textMuted);
                 rt_->DrawTextW(pidStr, static_cast<UINT32>(std::wcslen(pidStr)), fmtMetric_.Get(),
-                               D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 8.0f, nextY), brush_.Get());
+                               D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 10.0f, nextY), brush_.Get());
 
                 std::wstring cpuStr = FormatPercent(grp.totalCpuPercent, settings_.showDecimals);
                 brush_->SetColor(grp.totalCpuPercent >= 35.0 ? theme_.red :
@@ -383,12 +398,12 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
                 std::wstring memStr = FormatBytesMemory(grp.totalPrivateWorkingSet);
                 brush_->SetColor(theme_.textPrimary);
                 rt_->DrawTextW(memStr.c_str(), static_cast<UINT32>(memStr.size()), fmtMetric_.Get(),
-                               D2D1::RectF(cols_.memLeft + 4.0f, curY, cols_.memRight - 8.0f, nextY), brush_.Get());
+                               D2D1::RectF(cols_.memLeft + 4.0f, curY, cols_.memRight - 10.0f, nextY), brush_.Get());
 
                 std::wstring ioStr = FormatBytesRate(grp.totalIoBytesPerSec);
                 brush_->SetColor(grp.totalIoBytesPerSec >= 1024.0 ? theme_.green : theme_.textMuted);
                 rt_->DrawTextW(ioStr.c_str(), static_cast<UINT32>(ioStr.size()), fmtMetric_.Get(),
-                               D2D1::RectF(cols_.diskLeft + 4.0f, curY, cols_.diskRight - 8.0f, nextY), brush_.Get());
+                               D2D1::RectF(cols_.diskLeft + 4.0f, curY, cols_.diskRight - 10.0f, nextY), brush_.Get());
 
                 std::wstring extraStr;
                 if (settings_.extraColumn == ExtraColumnMode::Handles) {
@@ -429,16 +444,19 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
                 }
                 xCur += 25.0f;
             } else {
-                // Indented tree child row
+                // Indented tree child row with razor-sharp pixel-snapped connector lines
                 const float maxIndent = std::max(16.0f, (cols_.nameRight - cols_.nameLeft) - 72.0f);
                 float indent = std::min(maxIndent, 32.0f + static_cast<float>(m.treeDepth) * 16.0f);
                 xCur = cols_.nameLeft + indent;
-                brush_->SetColor(theme_.borderStrong);
-                float branchX = xCur - 11.0f;
+                D2D1_COLOR_F treeCol = theme_.borderStrong;
+                treeCol.a *= 0.85f;
+                brush_->SetColor(treeCol);
+                const float branchX = UiDraw::SnapPx(xCur - 12.0f);
+                const float branchY = UiDraw::SnapPx(midY);
                 rt_->DrawLine(D2D1::Point2F(branchX, curY),
-                              D2D1::Point2F(branchX, m.isLastSibling ? midY : nextY), brush_.Get(), 1.0f);
-                rt_->DrawLine(D2D1::Point2F(branchX, midY),
-                              D2D1::Point2F(branchX + 7.0f, midY), brush_.Get(), 1.0f);
+                              D2D1::Point2F(branchX, m.isLastSibling ? branchY : nextY), brush_.Get(), 1.0f);
+                rt_->DrawLine(D2D1::Point2F(branchX, branchY),
+                              D2D1::Point2F(branchX + 7.5f, branchY), brush_.Get(), 1.0f);
             }
 
             std::wstring_view role = m.RoleLabel();
@@ -468,13 +486,12 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
             if (!role.empty()) {
                 std::wstring locRole = I18n::LocalizeRole(role);
                 D2D1_COLOR_F rFg = theme_.textSecondary;
-                D2D1_COLOR_F rBg = theme_.isDark ? ColorHex(0xFFFFFF, 0.075f) : theme_.bgInput;
+                D2D1_COLOR_F rBg = theme_.isDark ? ColorHex(0xFFFFFF, 0.048f) : theme_.bgElevated;
+                bool rBrd = true;
                 if (ContainsIgnoreCase(role, L"GPU")) {
-                    rFg = theme_.amber; rBg = theme_.amberSoft;
-                } else if (ContainsIgnoreCase(role, L"呈现器")) {
-                    rFg = theme_.accent; rBg = theme_.accentSoft;
+                    rFg = theme_.amber; rBg = theme_.amberSoft; rBrd = false;
                 }
-                pillX = drawPill(pillX, midY, locRole, rFg, rBg, nameMaxRight);
+                pillX = drawPill(pillX, midY, locRole, rFg, rBg, nameMaxRight, rBrd);
             }
             if (showHostPill) {
                 wchar_t hostBuf[96]{};
@@ -507,7 +524,7 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
                 std::swprintf(pidStr, 24, L"%u", m.pid);
                 brush_->SetColor(theme_.textMuted);
                 rt_->DrawTextW(pidStr, static_cast<UINT32>(std::wcslen(pidStr)), fmtMetric_.Get(),
-                               D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 8.0f, nextY), brush_.Get());
+                               D2D1::RectF(cols_.pidLeft + 4.0f, curY, cols_.pidRight - 10.0f, nextY), brush_.Get());
 
                 std::wstring cpuStr = FormatPercent(m.cpuPercent, settings_.showDecimals);
                 brush_->SetColor(m.cpuPercent >= 10.0 ? theme_.amber :
@@ -518,12 +535,12 @@ void MainWindow::RenderProcessTable(float contentL, float W, float tableTop, flo
                 std::wstring memStr = FormatBytesMemory(m.privateWorkingSet);
                 brush_->SetColor(row.isFlatDetail ? theme_.textPrimary : theme_.textSecondary);
                 rt_->DrawTextW(memStr.c_str(), static_cast<UINT32>(memStr.size()), fmtMetric_.Get(),
-                               D2D1::RectF(cols_.memLeft + 4.0f, curY, cols_.memRight - 8.0f, nextY), brush_.Get());
+                               D2D1::RectF(cols_.memLeft + 4.0f, curY, cols_.memRight - 10.0f, nextY), brush_.Get());
 
                 std::wstring ioStr = FormatBytesRate(m.ioBytesPerSec);
                 brush_->SetColor(m.ioBytesPerSec >= 1024.0 ? theme_.green : theme_.textMuted);
                 rt_->DrawTextW(ioStr.c_str(), static_cast<UINT32>(ioStr.size()), fmtMetric_.Get(),
-                               D2D1::RectF(cols_.diskLeft + 4.0f, curY, cols_.diskRight - 8.0f, nextY), brush_.Get());
+                               D2D1::RectF(cols_.diskLeft + 4.0f, curY, cols_.diskRight - 10.0f, nextY), brush_.Get());
 
                 std::wstring extraStr;
                 if (settings_.extraColumn == ExtraColumnMode::Handles) {

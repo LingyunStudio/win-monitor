@@ -71,6 +71,14 @@ inline D2D1_COLOR_F ColorHex(uint32_t rgb, float alpha = 1.0f) noexcept {
         alpha);
 }
 
+inline D2D1_COLOR_F BlendOpaque(const D2D1_COLOR_F& base, const D2D1_COLOR_F& tint, float t) noexcept {
+    return D2D1::ColorF(
+        base.r + (tint.r - base.r) * t,
+        base.g + (tint.g - base.g) * t,
+        base.b + (tint.b - base.b) * t,
+        1.0f);
+}
+
 enum class OverlayStyle : uint8_t {
     DarkTranslucent  = 0, // 深色透明 (Smoky dark glass, unobtrusive over any window)
     UltraClearDark   = 1, // 极暗通透 (Ultra-sheer dark HUD, minimal background obstruction)
@@ -593,62 +601,62 @@ struct ThemePalette {
     static ThemePalette Dark() noexcept {
         ThemePalette p{};
         p.isDark        = true;
-        p.bgWindow      = ColorHex(0x141922);
-        p.bgSurface     = ColorHex(0x1D2430);
-        p.bgElevated    = ColorHex(0x252E3B);
-        p.bgRowAlt      = ColorHex(0x19202B);
-        p.bgRowHover    = ColorHex(0x293443);
-        p.bgRowSelected = ColorHex(0x2C405C);
-        p.bgInput       = ColorHex(0x131A24);
-        p.borderSubtle  = ColorHex(0xBFD5F8, 0.10f);
-        p.borderStrong  = ColorHex(0xBFD5F8, 0.22f);
-        p.textPrimary   = ColorHex(0xF3F6FC);
-        p.textSecondary = ColorHex(0xB5C3D6);
-        p.textMuted     = ColorHex(0x96A6BD);
-        p.accent        = ColorHex(0x98BFFF);
-        p.accentSoft    = ColorHex(0x82B0FF, 0.15f);
-        p.accentBorder  = ColorHex(0x82B0FF, 0.36f);
-        p.chartBlue     = ColorHex(0x60CDFF); // Data visualization blue (CPU sparkline)
-        p.green         = ColorHex(0x4ADE80);
-        p.greenSoft     = ColorHex(0x4ADE80, 0.13f);
-        p.amber         = ColorHex(0xF5B942);
-        p.amberSoft     = ColorHex(0xF5B942, 0.14f);
+        p.bgWindow      = ColorHex(0x111317);
+        p.bgSurface     = ColorHex(0x181B21);
+        p.bgElevated    = ColorHex(0x1F232B);
+        p.bgRowAlt      = ColorHex(0x15181E);
+        p.bgRowHover    = ColorHex(0x232832);
+        p.bgInput       = ColorHex(0x0E1014);
+        p.borderSubtle  = ColorHex(0xFFFFFF, 0.075f);
+        p.borderStrong  = ColorHex(0xFFFFFF, 0.145f);
+        p.textPrimary   = ColorHex(0xF3F4F7);
+        p.textSecondary = ColorHex(0xA1A8B6);
+        p.textMuted     = ColorHex(0x707887);
+        p.accent        = ColorHex(0x60A5FA);
+        p.accentSoft    = ColorHex(0x60A5FA, 0.14f);
+        p.accentBorder  = ColorHex(0x60A5FA, 0.32f);
+        p.bgRowSelected = BlendOpaque(p.bgSurface, p.accent, 0.14f);
+        p.chartBlue     = ColorHex(0x38BDF8);
+        p.green         = ColorHex(0x34D399);
+        p.greenSoft     = ColorHex(0x34D399, 0.13f);
+        p.amber         = ColorHex(0xFBBF24);
+        p.amberSoft     = ColorHex(0xFBBF24, 0.13f);
         p.red           = ColorHex(0xF87171);
-        p.redSoft       = ColorHex(0xF87171, 0.15f);
-        p.purple        = ColorHex(0xB69DF8);
-        p.purpleSoft    = ColorHex(0xB69DF8, 0.14f);
-        p.cyan          = ColorHex(0x4CC2D8);
+        p.redSoft       = ColorHex(0xF87171, 0.14f);
+        p.purple        = ColorHex(0xA78BFA);
+        p.purpleSoft    = ColorHex(0xA78BFA, 0.13f);
+        p.cyan          = ColorHex(0x22D3EE);
         return p;
     }
 
     static ThemePalette Light() noexcept {
         ThemePalette p{};
         p.isDark        = false;
-        p.bgWindow      = ColorHex(0xF0F4F9);
+        p.bgWindow      = ColorHex(0xF4F5F8);
         p.bgSurface     = ColorHex(0xFFFFFF);
-        p.bgElevated    = ColorHex(0xF7F9FC);
-        p.bgRowAlt      = ColorHex(0xF8FAFD);
-        p.bgRowHover    = ColorHex(0xF0F5FC);
-        p.bgRowSelected = ColorHex(0xE6EFFF);
-        p.bgInput       = ColorHex(0xE9EEF6);
-        p.borderSubtle  = ColorHex(0x294871, 0.11f);
-        p.borderStrong  = ColorHex(0x294871, 0.24f);
-        p.textPrimary   = ColorHex(0x16243B);
-        p.textSecondary = ColorHex(0x445672);
-        p.textMuted     = ColorHex(0x60728B);
-        p.accent        = ColorHex(0x2456BD);
-        p.accentSoft    = ColorHex(0x306BE6, 0.095f);
-        p.accentBorder  = ColorHex(0x306BE6, 0.30f);
-        p.chartBlue     = ColorHex(0x2465DC);
-        p.green         = ColorHex(0x008363);
-        p.greenSoft     = ColorHex(0x008363, 0.10f);
-        p.amber         = ColorHex(0xBC5A0B);
-        p.amberSoft     = ColorHex(0xBC5A0B, 0.10f);
-        p.red           = ColorHex(0xC42B1C); // Semantic crimson
-        p.redSoft       = ColorHex(0xC42B1C, 0.10f);
-        p.purple        = ColorHex(0x7550D8); // Calm violet
-        p.purpleSoft    = ColorHex(0x7550D8, 0.10f);
-        p.cyan          = ColorHex(0x0E7490);
+        p.bgElevated    = ColorHex(0xF9FAFC);
+        p.bgRowAlt      = ColorHex(0xFAFAFC);
+        p.bgRowHover    = ColorHex(0xF1F3F7);
+        p.bgInput       = ColorHex(0xEEF0F4);
+        p.borderSubtle  = ColorHex(0x0F172A, 0.076f);
+        p.borderStrong  = ColorHex(0x0F172A, 0.148f);
+        p.textPrimary   = ColorHex(0x14171F);
+        p.textSecondary = ColorHex(0x4E5565);
+        p.textMuted     = ColorHex(0x7C8496);
+        p.accent        = ColorHex(0x2563EB);
+        p.accentSoft    = ColorHex(0x2563EB, 0.085f);
+        p.accentBorder  = ColorHex(0x2563EB, 0.25f);
+        p.bgRowSelected = BlendOpaque(p.bgSurface, p.accent, 0.078f);
+        p.chartBlue     = ColorHex(0x2563EB);
+        p.green         = ColorHex(0x059669);
+        p.greenSoft     = ColorHex(0x059669, 0.095f);
+        p.amber         = ColorHex(0xD97706);
+        p.amberSoft     = ColorHex(0xD97706, 0.095f);
+        p.red           = ColorHex(0xDC2626);
+        p.redSoft       = ColorHex(0xDC2626, 0.090f);
+        p.purple        = ColorHex(0x7C3AED);
+        p.purpleSoft    = ColorHex(0x7C3AED, 0.095f);
+        p.cyan          = ColorHex(0x0891B2);
         return p;
     }
 
@@ -660,68 +668,72 @@ struct ThemePalette {
             break;
         case AppThemePreset::WarmPaper:
             p = Light();
-            p.bgWindow      = ColorHex(0xF4EFE6);
-            p.bgSurface     = ColorHex(0xFCF9F2);
-            p.bgElevated    = ColorHex(0xF7F2E7);
-            p.bgRowAlt      = ColorHex(0xF9F5EC);
-            p.bgRowHover    = ColorHex(0xEFE8DA);
-            p.bgRowSelected = ColorHex(0xE8DFCE);
-            p.bgInput       = ColorHex(0xEAE2D2);
-            p.textPrimary   = ColorHex(0x2C251E);
-            p.textSecondary = ColorHex(0x5E5245);
-            p.textMuted     = ColorHex(0x746655);
-            p.accent        = ColorHex(0x7C4A1D);
-            p.accentSoft    = ColorHex(0x7C4A1D, 0.09f);
-            p.accentBorder  = ColorHex(0x7C4A1D, 0.28f);
+            p.bgWindow      = ColorHex(0xF5F1E8);
+            p.bgSurface     = ColorHex(0xFDFBF6);
+            p.bgElevated    = ColorHex(0xF8F4EC);
+            p.bgRowAlt      = ColorHex(0xFAF7F0);
+            p.bgRowHover    = ColorHex(0xEFEAE0);
+            p.bgInput       = ColorHex(0xEBE5D8);
+            p.borderSubtle  = ColorHex(0x3B2F20, 0.085f);
+            p.borderStrong  = ColorHex(0x3B2F20, 0.165f);
+            p.textPrimary   = ColorHex(0x26201A);
+            p.textSecondary = ColorHex(0x5C5145);
+            p.textMuted     = ColorHex(0x847666);
+            p.accent        = ColorHex(0x8C4F1E);
+            p.accentSoft    = ColorHex(0x8C4F1E, 0.09f);
+            p.accentBorder  = ColorHex(0x8C4F1E, 0.26f);
+            p.bgRowSelected = BlendOpaque(p.bgSurface, p.accent, 0.085f);
             break;
         case AppThemePreset::MistBlue:
             p = Light();
-            p.bgWindow      = ColorHex(0xECF2F8);
-            p.bgSurface     = ColorHex(0xF9FCFF);
-            p.bgElevated    = ColorHex(0xF1F6FB);
-            p.bgRowAlt      = ColorHex(0xF4F8FC);
-            p.bgRowHover    = ColorHex(0xE4EEF8);
-            p.bgRowSelected = ColorHex(0xDCE8F5);
-            p.bgInput       = ColorHex(0xE1EAF3);
+            p.bgWindow      = ColorHex(0xEDF2F8);
+            p.bgSurface     = ColorHex(0xFAFDFE);
+            p.bgElevated    = ColorHex(0xF3F7FC);
+            p.bgRowAlt      = ColorHex(0xF6F9FD);
+            p.bgRowHover    = ColorHex(0xE8F0F9);
+            p.bgInput       = ColorHex(0xE3ECF5);
+            p.borderSubtle  = ColorHex(0x1E3A5F, 0.088f);
+            p.borderStrong  = ColorHex(0x1E3A5F, 0.17f);
             p.textPrimary   = ColorHex(0x0F172A);
             p.textSecondary = ColorHex(0x475569);
             p.textMuted     = ColorHex(0x64748B);
             p.accent        = ColorHex(0x1D4ED8);
-            p.accentSoft    = ColorHex(0x1D4ED8, 0.09f);
-            p.accentBorder  = ColorHex(0x1D4ED8, 0.26f);
+            p.accentSoft    = ColorHex(0x1D4ED8, 0.085f);
+            p.accentBorder  = ColorHex(0x1D4ED8, 0.25f);
+            p.bgRowSelected = BlendOpaque(p.bgSurface, p.accent, 0.08f);
             break;
         case AppThemePreset::ObsidianDark:
             p = Dark();
             break;
         case AppThemePreset::MidnightNavy:
             p = Dark();
-            p.bgWindow      = ColorHex(0x0F172A);
-            p.bgSurface     = ColorHex(0x172238);
-            p.bgElevated    = ColorHex(0x1E2D4A);
-            p.bgRowAlt      = ColorHex(0x131D31);
-            p.bgRowHover    = ColorHex(0x243554);
-            p.bgRowSelected = ColorHex(0x60A5FA, 0.14f);
-            p.bgInput       = ColorHex(0x0C1322);
-            p.borderSubtle  = ColorHex(0x93C5FD, 0.10f);
-            p.borderStrong  = ColorHex(0x93C5FD, 0.20f);
+            p.bgWindow      = ColorHex(0x0D1424);
+            p.bgSurface     = ColorHex(0x141F33);
+            p.bgElevated    = ColorHex(0x1B2942);
+            p.bgRowAlt      = ColorHex(0x111A2C);
+            p.bgRowHover    = ColorHex(0x213250);
+            p.bgInput       = ColorHex(0x0A101D);
+            p.borderSubtle  = ColorHex(0x93C5FD, 0.09f);
+            p.borderStrong  = ColorHex(0x93C5FD, 0.175f);
             p.textPrimary   = ColorHex(0xF1F5F9);
-            p.textSecondary = ColorHex(0xB4C3DB);
-            p.textMuted     = ColorHex(0x91A5C2);
+            p.textSecondary = ColorHex(0xA6B7D0);
+            p.textMuted     = ColorHex(0x768BA8);
             p.accent        = ColorHex(0x60A5FA);
-            p.accentSoft    = ColorHex(0x60A5FA, 0.15f);
-            p.accentBorder  = ColorHex(0x60A5FA, 0.34f);
+            p.accentSoft    = ColorHex(0x60A5FA, 0.14f);
+            p.accentBorder  = ColorHex(0x60A5FA, 0.32f);
+            p.bgRowSelected = BlendOpaque(p.bgSurface, p.accent, 0.15f);
             break;
         case AppThemePreset::OledBlack:
             p = Dark();
-            p.bgWindow      = ColorHex(0x09090B);
-            p.bgSurface     = ColorHex(0x131418);
-            p.bgElevated    = ColorHex(0x1C1E24);
-            p.bgRowAlt      = ColorHex(0x0E0F12);
-            p.bgRowHover    = ColorHex(0x22252D);
-            p.bgRowSelected = ColorHex(0xFFFFFF, 0.10f);
-            p.bgInput       = ColorHex(0x050507);
-            p.borderSubtle  = ColorHex(0xFFFFFF, 0.09f);
-            p.borderStrong  = ColorHex(0xFFFFFF, 0.18f);
+            p.bgWindow      = ColorHex(0x070709);
+            p.bgSurface     = ColorHex(0x111216);
+            p.bgElevated    = ColorHex(0x191B21);
+            p.bgRowAlt      = ColorHex(0x0C0D10);
+            p.bgRowHover    = ColorHex(0x1F222A);
+            p.bgInput       = ColorHex(0x040406);
+            p.borderSubtle  = ColorHex(0xFFFFFF, 0.08f);
+            p.borderStrong  = ColorHex(0xFFFFFF, 0.155f);
+            p.bgRowSelected = BlendOpaque(p.bgSurface, p.accent, 0.13f);
             break;
         }
 
@@ -737,9 +749,10 @@ struct ThemePalette {
             case AccentColorPreset::Custom:   hex = customRgb & 0xFFFFFFu; break;
             default: break;
             }
-            p.accent       = ColorHex(hex, 1.0f);
-            p.accentSoft   = ColorHex(hex, p.isDark ? 0.16f : 0.10f);
-            p.accentBorder = ColorHex(hex, p.isDark ? 0.38f : 0.30f);
+            p.accent        = ColorHex(hex, 1.0f);
+            p.accentSoft    = ColorHex(hex, p.isDark ? 0.145f : 0.088f);
+            p.accentBorder  = ColorHex(hex, p.isDark ? 0.34f : 0.26f);
+            p.bgRowSelected = BlendOpaque(p.bgSurface, p.accent, p.isDark ? 0.145f : 0.080f);
         }
         return p;
     }

@@ -30,7 +30,7 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
     const bool clearPinsPending = (clearPinsConfirmTick_ != 0 && (nowTick - clearPinsConfirmTick_) < 3000);
     const bool isWideLang       = (I18n::ActiveLangIndex() >= 2);
 
-    const float padR = 12.0f;
+    const float padR = 14.0f;
     const float canvasL  = contentL;
     const float canvasR  = W - padR;
     const float maxCardW = 920.0f;
@@ -51,34 +51,36 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
     // Reset belongs to the whole page, separate from the category tabs.
     {
         const wchar_t* resetLbl = I18n::Tr(resetPending ? I18n::S::BtnClickConfirm : I18n::S::SetResetDefaults);
-        float rw = std::max(98.0f, std::ceil(MeasureTextWidthDip(resetLbl, fmtNav_.Get(), 160.0f)) + 24.0f);
-        rcSettingsReset_ = D2D1::RectF(xR - rw, 12, xR, topY - 12);
+        float rw = std::max(98.0f, std::ceil(MeasureTextWidthDip(resetLbl, fmtChildName_.Get(), 160.0f)) + 24.0f);
+        rcSettingsReset_ = D2D1::RectF(xR - rw, 13.0f, xR, 45.0f);
         bool hov     = (hoveredBtnId_ == 24);
         bool pressed = (pressedBtnId_ == 24);
+        if (!resetPending && !hov && !pressed && !theme_.isDark) {
+            UiDraw::DrawCardShadow(rt_, brush_.Get(), rcSettingsReset_, 8.0f, false);
+        }
         if (resetPending) {
             brush_->SetColor((hov || pressed) ? theme_.red : theme_.redSoft);
         } else {
             brush_->SetColor(pressed ? theme_.bgRowSelected : (hov ? theme_.bgRowHover : theme_.bgSurface));
         }
         rt_->FillRoundedRectangle(D2D1::RoundedRect(rcSettingsReset_, 8.0f, 8.0f), brush_.Get());
-        D2D1_COLOR_F rBrd = resetPending ? theme_.red : theme_.borderSubtle;
+        D2D1_COLOR_F rBrd = resetPending ? theme_.red : (hov ? theme_.borderStrong : theme_.borderSubtle);
         if (resetPending) rBrd.a = 0.36f;
         brush_->SetColor(rBrd);
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(rcSettingsReset_.left + 0.5f, rcSettingsReset_.top + 0.5f, rcSettingsReset_.right - 0.5f, rcSettingsReset_.bottom - 0.5f), 8.0f, 8.0f), brush_.Get(), 1.0f);
-        if (fmtNav_) {
-            fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcSettingsReset_), 8.0f, 8.0f), brush_.Get(), 1.0f);
+        if (fmtChildName_) {
+            fmtChildName_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            fmtChildName_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             brush_->SetColor(resetPending ? ((hov || pressed) ? ColorHex(0xFFFFFF) : theme_.red) : (hov ? theme_.textPrimary : theme_.textSecondary));
-            rt_->DrawTextW(resetLbl, static_cast<UINT32>(std::wcslen(resetLbl)), fmtNav_.Get(), rcSettingsReset_, brush_.Get());
+            rt_->DrawTextW(resetLbl, static_cast<UINT32>(std::wcslen(resetLbl)), fmtChildName_.Get(), rcSettingsReset_, brush_.Get());
         }
     }
 
-    brush_->SetColor(theme_.borderStrong);
-    rt_->DrawLine(D2D1::Point2F(xL, catBarY1 - 0.5f), D2D1::Point2F(xR, catBarY1 - 0.5f), brush_.Get());
+    UiDraw::DrawHairlineH(rt_, brush_.Get(), xL, xR, catBarY1 - 1.0f, theme_.borderSubtle);
     float catX = xL;
     for (int i = 0; i < 4; ++i) {
-        float lblW = std::ceil(MeasureTextWidthDip(catLabels[i], fmtNav_.Get(), 160.0f));
+        IDWriteTextFormat* catFmt = (settingsCategory_ == i) ? fmtGroupName_.Get() : fmtNav_.Get();
+        float lblW = std::ceil(MeasureTextWidthDip(catLabels[i], catFmt, 160.0f));
         float itemW = lblW + 44.0f;
         D2D1_RECT_F rcItem = D2D1::RectF(catX, catBarY0, catX + itemW, catBarY1);
         rcSettingsCats_[i] = rcItem;
@@ -86,36 +88,37 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
         bool hov    = (hoveredBtnId_ == 20 + i);
 
         if (hov) {
-            brush_->SetColor(theme_.bgRowHover);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 6, 6), brush_.Get());
+            brush_->SetColor(theme_.isDark ? ColorHex(0xFFFFFF, 0.045f) : ColorHex(0x0F172A, 0.038f));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcItem.left, rcItem.top + 2.0f, rcItem.right, rcItem.bottom - 3.0f), 6.5f, 6.5f), brush_.Get());
         }
         if (active) {
             brush_->SetColor(theme_.accent);
             rt_->FillRoundedRectangle(D2D1::RoundedRect(
-                D2D1::RectF(rcItem.left + 8, rcItem.bottom - 3, rcItem.right - 8, rcItem.bottom), 1.5f, 1.5f), brush_.Get());
+                D2D1::RectF(rcItem.left + 10.0f, rcItem.bottom - 2.5f, rcItem.right - 10.0f, rcItem.bottom), 1.25f, 1.25f), brush_.Get());
         }
 
         float icX = rcItem.left + 18.0f;
-        float icY = (rcItem.top + rcItem.bottom) * 0.5f;
+        float icY = (rcItem.top + rcItem.bottom) * 0.5f - 0.5f;
         D2D1_COLOR_F icCol = active ? theme_.accent : (hov ? theme_.textPrimary : theme_.textSecondary);
+        D2D1_COLOR_F txCol = active ? theme_.textPrimary : (hov ? theme_.textPrimary : theme_.textSecondary);
         if (i == 0) {
-            UiDraw::DrawIconGlassStyle(rt_, brush_.Get(), icX, icY, 5.2f, icCol);
+            UiDraw::DrawIconGlassStyle(rt_, brush_.Get(), icX, icY, 5.0f, icCol);
         } else if (i == 1) {
-            UiDraw::DrawIconOverlayPip(rt_, brush_.Get(), icX, icY, 5.6f, 4.2f, icCol);
+            UiDraw::DrawIconOverlayPip(rt_, brush_.Get(), icX, icY, 5.4f, 4.1f, icCol);
         } else if (i == 2) {
-            UiDraw::DrawIconSliders(rt_, brush_.Get(), roundStroke_.Get(), icX, icY, 5.8f, icCol);
+            UiDraw::DrawIconSliders(rt_, brush_.Get(), roundStroke_.Get(), icX, icY, 5.5f, icCol);
         } else {
-            UiDraw::DrawIconSettings(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), icX, icY, 5.8f, icCol);
+            UiDraw::DrawIconSettings(rt_, d2dFactory_.Get(), brush_.Get(), roundStroke_.Get(), icX, icY, 5.5f, icCol);
         }
 
-        if (fmtNav_) {
-            fmtNav_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            fmtNav_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            brush_->SetColor(icCol);
-            rt_->DrawTextW(catLabels[i], static_cast<UINT32>(std::wcslen(catLabels[i])), fmtNav_.Get(),
-                           D2D1::RectF(rcItem.left + 32.0f, rcItem.top, rcItem.right - 8.0f, rcItem.bottom), brush_.Get());
+        if (catFmt) {
+            catFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            catFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(txCol);
+            rt_->DrawTextW(catLabels[i], static_cast<UINT32>(std::wcslen(catLabels[i])), catFmt,
+                           D2D1::RectF(rcItem.left + 32.0f, rcItem.top, rcItem.right - 8.0f, rcItem.bottom - 1.0f), brush_.Get());
         }
-        catX += itemW + 8.0f;
+        catX += itemW + 6.0f;
     }
 
     // ================= Scrollable Settings Content Canvas =================
@@ -145,15 +148,7 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
 
     auto drawCardBg = [&](float topC, float botC) {
         D2D1_RECT_F rc = D2D1::RectF(xL, topC, xR, botC);
-        if (!theme_.isDark) {
-            brush_->SetColor(ColorHex(0x000000, 0.03f));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rc.left + 0.5f, rc.top + 1.2f, rc.right - 0.5f, rc.bottom + 1.2f), 8.0f, 8.0f), brush_.Get());
-        }
-        brush_->SetColor(theme_.bgSurface);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rc, 10.0f, 10.0f), brush_.Get());
-        brush_->SetColor(theme_.borderSubtle);
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(rc.left + 0.5f, rc.top + 0.5f, rc.right - 0.5f, rc.bottom - 0.5f), 10.0f, 10.0f), brush_.Get(), 1.0f);
+        UiDraw::DrawSurfaceCard(rt_, brush_.Get(), rc, 11.0f, theme_, true);
     };
 
     // Self-measuring card helper: pass exact row heights list so card height never drifts!
@@ -165,8 +160,7 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
     };
 
     auto drawRowSep = [&](float sy) {
-        brush_->SetColor(theme_.borderSubtle);
-        rt_->DrawLine(D2D1::Point2F(xL + 16.0f, sy), D2D1::Point2F(xR - 16.0f, sy), brush_.Get(), 1.0f);
+        UiDraw::DrawHairlineH(rt_, brush_.Get(), xL + 16.0f, xR - 16.0f, sy, theme_.borderSubtle);
     };
 
     auto drawRowSegment = [&](float rowTop, float rowH, const wchar_t* label, const wchar_t* sub,
@@ -191,7 +185,9 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
 
         D2D1_RECT_F track = D2D1::RectF(rightCtrlL, midY - 14.0f, xR - 16.0f, midY + 14.0f);
         brush_->SetColor(theme_.bgInput);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 6.0f, 6.0f), brush_.Get());
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 7.0f, 7.0f), brush_.Get());
+        brush_->SetColor(theme_.borderSubtle);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(track), 7.0f, 7.0f), brush_.Get(), 1.0f);
 
         int count = static_cast<int>(opts.size());
         float itemW = (segTotalW - 4.0f) / static_cast<float>(count);
@@ -204,14 +200,16 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
             bool hov    = (hoveredSettingsHitIdx_ == hitIdx);
             if (active) {
                 if (!theme_.isDark) {
-                    brush_->SetColor(ColorHex(0x000000, 0.06f));
-                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcItem.left, rcItem.top + 0.8f, rcItem.right, rcItem.bottom + 0.8f), 4.5f, 4.5f), brush_.Get());
+                    brush_->SetColor(ColorHex(0x0F172A, 0.045f));
+                    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcItem.left, rcItem.top + 0.8f, rcItem.right, rcItem.bottom + 0.8f), 5.0f, 5.0f), brush_.Get());
                 }
                 brush_->SetColor(theme_.isDark ? theme_.bgElevated : theme_.bgSurface);
-                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 4.5f, 4.5f), brush_.Get());
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 5.0f, 5.0f), brush_.Get());
+                brush_->SetColor(theme_.borderSubtle);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcItem), 5.0f, 5.0f), brush_.Get(), 1.0f);
             } else if (hov) {
-                brush_->SetColor(theme_.isDark ? ColorHex(0xFFFFFF, 0.06f) : ColorHex(0x000000, 0.045f));
-                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 4.5f, 4.5f), brush_.Get());
+                brush_->SetColor(theme_.isDark ? ColorHex(0xFFFFFF, 0.055f) : ColorHex(0x0F172A, 0.04f));
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcItem, 5.0f, 5.0f), brush_.Get());
             }
             if (fmtBadge_) {
                 fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -273,14 +271,23 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
         bool hov = (hoveredSettingsHitIdx_ == hitIdx);
         if (dangerConfirm) {
             brush_->SetColor(hov ? theme_.red : theme_.redSoft);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtn, 6.5f, 6.5f), brush_.Get());
+            if (!hov) {
+                D2D1_COLOR_F db = theme_.red; db.a = 0.32f;
+                brush_->SetColor(db);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcBtn), 6.5f, 6.5f), brush_.Get(), 1.0f);
+            }
         } else if (primaryAccent) {
             D2D1_COLOR_F ac = theme_.accent;
             ac.a = hov ? 0.88f : 1.0f;
             brush_->SetColor(ac);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtn, 6.5f, 6.5f), brush_.Get());
         } else {
-            brush_->SetColor(hov ? theme_.bgRowHover : theme_.bgInput);
+            brush_->SetColor(hov ? theme_.bgRowHover : theme_.bgElevated);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtn, 6.5f, 6.5f), brush_.Get());
+            brush_->SetColor(hov ? theme_.borderStrong : theme_.borderSubtle);
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcBtn), 6.5f, 6.5f), brush_.Get(), 1.0f);
         }
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(rcBtn, 6.0f, 6.0f), brush_.Get());
         if (fmtBadge_) {
             fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -520,8 +527,10 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
             const int customHit = pushHit(SET_ACCENT_CUSTOM, 0, rcCustom);
             bool customAct = (settings_.accentPreset == AccentColorPreset::Custom);
             bool customHov = (hoveredSettingsHitIdx_ == customHit);
-            brush_->SetColor(customAct ? theme_.accentSoft : (customHov ? theme_.bgRowHover : theme_.bgInput));
+            brush_->SetColor(customAct ? theme_.accentSoft : (customHov ? theme_.bgRowHover : theme_.bgElevated));
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcCustom, 6.5f, 6.5f), brush_.Get());
+            brush_->SetColor(customAct ? theme_.accentBorder : (customHov ? theme_.borderStrong : theme_.borderSubtle));
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcCustom), 6.5f, 6.5f), brush_.Get(), 1.0f);
 
             brush_->SetColor(ColorHex(settings_.customAccentRgb, 1.0f));
             rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rcCustom.left + 13.0f, midY), 5.5f, 5.5f), brush_.Get());
@@ -655,8 +664,10 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
 
             const int pickHit = pushHit(SET_OV_CUSTOM_BG_PICK, 0, rcPick);
             bool pickHov = (hoveredSettingsHitIdx_ == pickHit);
-            brush_->SetColor(settings_.overlayUseCustomBg ? theme_.accentSoft : (pickHov ? theme_.bgRowHover : theme_.bgInput));
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcPick, 6.0f, 6.0f), brush_.Get());
+            brush_->SetColor(settings_.overlayUseCustomBg ? theme_.accentSoft : (pickHov ? theme_.bgRowHover : theme_.bgElevated));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcPick, 6.5f, 6.5f), brush_.Get());
+            brush_->SetColor(settings_.overlayUseCustomBg ? theme_.accentBorder : (pickHov ? theme_.borderStrong : theme_.borderSubtle));
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcPick), 6.5f, 6.5f), brush_.Get(), 1.0f);
 
             brush_->SetColor(ColorHex(settings_.overlayCustomBgRgb, 1.0f));
             rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rcPick.left + 7.0f, midY - 6.0f, rcPick.left + 19.0f, midY + 6.0f), 3.0f, 3.0f), brush_.Get());
@@ -790,8 +801,10 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
             const int hitIdx = pushHit(SET_DASH_METRIC, b, rcChip);
             bool hov = (hoveredSettingsHitIdx_ == hitIdx);
 
-            brush_->SetColor(on ? theme_.accentSoft : (hov ? theme_.bgRowHover : theme_.bgInput));
+            brush_->SetColor(on ? theme_.accentSoft : (hov ? theme_.bgRowHover : theme_.bgElevated));
             rt_->FillRoundedRectangle(D2D1::RoundedRect(rcChip, 7.0f, 7.0f), brush_.Get());
+            brush_->SetColor(on ? theme_.accentBorder : (hov ? theme_.borderStrong : theme_.borderSubtle));
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcChip), 7.0f, 7.0f), brush_.Get(), 1.0f);
 
             float dotX = cx0 + 16.0f;
             float dotY = (chipY0 + chipY1) * 0.5f;
@@ -984,8 +997,10 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
                 D2D1_RECT_F rcNotesBtn = D2D1::RectF(btnsLeft, midY - 14.0f, btnsLeft + notesBtnW, midY + 14.0f);
                 const int nHit = pushHit(SET_ACT_VIEW_NOTES, 0, rcNotesBtn);
                 bool nHov = (hoveredSettingsHitIdx_ == nHit);
-                brush_->SetColor(nHov ? theme_.bgRowHover : theme_.bgInput);
-                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcNotesBtn, 6.0f, 6.0f), brush_.Get());
+                brush_->SetColor(nHov ? theme_.bgRowHover : theme_.bgElevated);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcNotesBtn, 6.5f, 6.5f), brush_.Get());
+                brush_->SetColor(nHov ? theme_.borderStrong : theme_.borderSubtle);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcNotesBtn), 6.5f, 6.5f), brush_.Get(), 1.0f);
                 if (fmtBadge_) {
                     const wchar_t* nTxt = I18n::Tr(I18n::S::UpdBtnReleaseNotes);
                     fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -1002,10 +1017,13 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
                 D2D1_COLOR_F ac = theme_.accent;
                 ac.a = mHov ? 0.88f : 1.0f;
                 brush_->SetColor(ac);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcMainBtn, 6.5f, 6.5f), brush_.Get());
             } else {
-                brush_->SetColor(mHov ? theme_.bgRowHover : theme_.bgInput);
+                brush_->SetColor(mHov ? theme_.bgRowHover : theme_.bgElevated);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(rcMainBtn, 6.5f, 6.5f), brush_.Get());
+                brush_->SetColor(mHov ? theme_.borderStrong : theme_.borderSubtle);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(rcMainBtn), 6.5f, 6.5f), brush_.Get(), 1.0f);
             }
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(rcMainBtn, 6.0f, 6.0f), brush_.Get());
             if (fmtBadge_) {
                 fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -1064,8 +1082,12 @@ void MainWindow::RenderSettingsPage(float contentL, float W, float topY, float b
             auto drawMiniBtn = [&](const D2D1_RECT_F& r, const wchar_t* txt, bool highlightGreen, int ctrlId) {
                 const int hitIdx = pushHit(ctrlId, 0, r);
                 bool hov = (hoveredSettingsHitIdx_ == hitIdx);
-                brush_->SetColor(highlightGreen ? theme_.greenSoft : (hov ? theme_.bgRowHover : theme_.bgInput));
-                rt_->FillRoundedRectangle(D2D1::RoundedRect(r, 6.0f, 6.0f), brush_.Get());
+                brush_->SetColor(highlightGreen ? theme_.greenSoft : (hov ? theme_.bgRowHover : theme_.bgElevated));
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(r, 6.5f, 6.5f), brush_.Get());
+                D2D1_COLOR_F brd = highlightGreen ? theme_.green : (hov ? theme_.borderStrong : theme_.borderSubtle);
+                if (highlightGreen) brd.a = 0.30f;
+                brush_->SetColor(brd);
+                rt_->DrawRoundedRectangle(D2D1::RoundedRect(UiDraw::SnapStrokeRect(r), 6.5f, 6.5f), brush_.Get(), 1.0f);
                 if (fmtBadge_) {
                     fmtBadge_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                     fmtBadge_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
