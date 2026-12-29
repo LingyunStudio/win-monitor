@@ -9,11 +9,13 @@
 
 WinMonitor 是一款适用于 Windows 10 / 11 x64 的轻量原生系统监视器。按应用分组查看 CPU、内存、硬盘 I/O 与实时网络连接，深入诊断进程模块/线程/句柄，将常用应用钉选到桌面悬浮窗，或录制一段时间内的资源变化并生成交互式图表报告。
 
-**[下载 WinMonitor.exe](https://github.com/LingyunStudio/win-monitor/releases/latest/download/WinMonitor.exe)** · x64 · 1,008 KiB · [v1.7.0 更新日志](https://github.com/LingyunStudio/win-monitor/releases/tag/v1.7.0)
+**[下载 WinMonitor.exe](https://github.com/LingyunStudio/win-monitor/releases/latest/download/WinMonitor.exe)** · x64 · 1,008.5 KiB · [v1.7.1 更新日志](https://github.com/LingyunStudio/win-monitor/releases/tag/v1.7.1)
 
 下载后双击即可运行，无需安装。已使用旧版时，可在 **设置 → 常规** 中检查更新。程序采用 C++20、Win32 与 Direct2D / DirectWrite 原生构建，无需单独安装 VC++ 运行库或 .NET。
 
-## v1.7.0 界面一览
+## v1.7 界面一览
+
+**v1.7.1** 修复了高分辨率屏幕上主窗口和进程详情窗口的文字发虚问题。即使将 Windows 缩放设为 250%，两个窗口也会按实际像素绘制。
 
 v1.7.0 带来了全新左侧可折叠导航栏、Windows 11 风格分核性能视图、实时网络连接监控、进程详情诊断弹窗、自绘 Direct2D 右键菜单与托盘悬停速览卡，并对启动速度、软件体积与内存占用进行了全面优化。
 
@@ -151,7 +153,7 @@ cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-编译产物位于 `build\WinMonitor.exe`（单文件约 1,008 KiB，使用 Windows 10/11 系统内置 Universal CRT，无需安装 VC++ 运行库或 .NET，任意 64 位 Win10/11 电脑开箱即用）。
+编译产物位于 `build\WinMonitor.exe`（单文件约 1,008.5 KiB，使用 Windows 10/11 系统内置 Universal CRT，无需安装 VC++ 运行库或 .NET，任意 64 位 Win10/11 电脑开箱即用）。
 
 ## 许可证
 

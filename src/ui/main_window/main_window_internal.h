@@ -282,25 +282,19 @@ inline bool PickSaveFileDialog(
 }
 
 
-inline void ComputeBoundedRtSpec(HWND hwnd, D2D1_SIZE_U& outSize, float& outDpiX, float& outDpiY) {
+struct WindowRenderSpec {
+    D2D1_SIZE_U pixelSize;
+    float dpi;
+};
+
+inline WindowRenderSpec GetWindowRenderSpec(HWND hwnd) {
+    // Keep one render pixel per client pixel. Scaling the finished frame blurs ClearType text.
     RECT rc{};
     GetClientRect(hwnd, &rc);
-    uint32_t w = static_cast<uint32_t>(std::max<LONG>(1, rc.right - rc.left));
-    uint32_t h = static_cast<uint32_t>(std::max<LONG>(1, rc.bottom - rc.top));
-    float dpi = static_cast<float>(GetDpiForWindow(hwnd));
-
-    constexpr double kMaxBackbufferPixels = 2100000.0;
-    double curPixels = static_cast<double>(w) * static_cast<double>(h);
-    if (curPixels > kMaxBackbufferPixels) {
-        double ratio = std::sqrt(kMaxBackbufferPixels / curPixels);
-        w = std::max<uint32_t>(1, static_cast<uint32_t>(w * ratio));
-        h = std::max<uint32_t>(1, static_cast<uint32_t>(h * ratio));
-        dpi = static_cast<float>(dpi * ratio);
-    }
-
-    outSize = D2D1::SizeU(w, h);
-    outDpiX = dpi;
-    outDpiY = dpi;
+    return {
+        D2D1::SizeU(std::max<LONG>(1, rc.right - rc.left), std::max<LONG>(1, rc.bottom - rc.top)),
+        static_cast<float>(GetDpiForWindow(hwnd))
+    };
 }
 
 

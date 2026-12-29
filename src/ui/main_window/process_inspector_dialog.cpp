@@ -276,14 +276,12 @@ bool ProcessInspectorDialog::EnsureRenderTarget() {
     if (hwndRt_) return true;
     if (!hwnd_ || !d2dFactory_ || IsIconic(hwnd_)) return false;
 
-    D2D1_SIZE_U pxSize{};
-    float dpiX = 96.0f, dpiY = 96.0f;
-    MwInternal::ComputeBoundedRtSpec(hwnd_, pxSize, dpiX, dpiY);
+    const auto [pxSize, dpi] = MwInternal::GetWindowRenderSpec(hwnd_);
 
     D2D1_RENDER_TARGET_PROPERTIES rtProps = D2D1::RenderTargetProperties(
         D2D1_RENDER_TARGET_TYPE_SOFTWARE,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
-        dpiX, dpiY);
+        dpi, dpi);
     D2D1_HWND_RENDER_TARGET_PROPERTIES hwndProps = D2D1::HwndRenderTargetProperties(
         hwnd_, pxSize, D2D1_PRESENT_OPTIONS_NONE);
 
@@ -1210,11 +1208,12 @@ LRESULT ProcessInspectorDialog::HandleMessage(UINT msg, WPARAM wParam, LPARAM lP
             return 0;
         }
         if (hwndRt_) {
-            D2D1_SIZE_U pxSize{};
-            float dpiX = 96.0f, dpiY = 96.0f;
-            MwInternal::ComputeBoundedRtSpec(hwnd_, pxSize, dpiX, dpiY);
-            hwndRt_->Resize(pxSize);
-            hwndRt_->SetDpi(dpiX, dpiY);
+            const auto [pxSize, dpi] = MwInternal::GetWindowRenderSpec(hwnd_);
+            if (SUCCEEDED(hwndRt_->Resize(pxSize))) {
+                hwndRt_->SetDpi(dpi, dpi);
+            } else {
+                DiscardDeviceResources();
+            }
         }
         InvalidateRect(hwnd_, nullptr, FALSE);
         return 0;

@@ -9,11 +9,13 @@
 
 Windows 10 / 11 x64 向けの軽量ネイティブシステムモニターです。アプリ単位で CPU・メモリ・ディスク I/O・ネットワーク接続を監視し、プロセスのモジュール／スレッド／ハンドルを詳細調査できます。デスクトップオーバーレイへのピン留めや、負荷推移の記録・HTML/PNG レポート出力にも対応します。
 
-**[WinMonitor.exe をダウンロード](https://github.com/LingyunStudio/win-monitor/releases/latest/download/WinMonitor.exe)** · x64 · 1,008 KiB · [v1.7.0 のリリースノート](https://github.com/LingyunStudio/win-monitor/releases/tag/v1.7.0)
+**[WinMonitor.exe をダウンロード](https://github.com/LingyunStudio/win-monitor/releases/latest/download/WinMonitor.exe)** · x64 · 1,008.5 KiB · [v1.7.1 のリリースノート](https://github.com/LingyunStudio/win-monitor/releases/tag/v1.7.1)
 
 ダウンロードしたファイルをダブルクリックするだけで起動します。旧バージョンからの更新は **設定 → 一般** から確認できます。C++20・Win32・Direct2D / DirectWrite でネイティブ構築されており、VC++ 再頒布可能パッケージや .NET の追加インストールは不要です。
 
-## v1.7.0 の新機能と画面プレビュー
+## v1.7 の新機能と画面プレビュー
+
+**v1.7.1** では、高解像度のディスプレイでメインウィンドウとプロセス詳細インスペクターの文字がぼやける問題を修正しました。Windows の表示スケールが 250% の場合も、両ウィンドウを実際のピクセル数で描画します。
 
 v1.7.0 では、折りたたみ／幅調整対応のサイドバー、Windows 11 風の論理コア別パフォーマンス画面、リアルタイムネットワーク接続タブ、プロセス詳細インスペクター、テーマ連動の Direct2D コンテキストメニュー、トレイホバーポップアップを追加し、起動速度・バイナリサイズ・メモリ使用量も大幅に最適化しました。
 
@@ -96,7 +98,7 @@ cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-ビルド成果物：`build\WinMonitor.exe`（単一実行ファイル約 1,008 KiB、Windows 10/11 標準の Universal CRT を使用するため VC++ 再頒布可能パッケージや .NET 不要ですぐに動作）。
+ビルド成果物：`build\WinMonitor.exe`（単一実行ファイル約 1,008.5 KiB、Windows 10/11 標準の Universal CRT を使用するため VC++ 再頒布可能パッケージや .NET 不要ですぐに動作）。
 
 ## ライセンス
 

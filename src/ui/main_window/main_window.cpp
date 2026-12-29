@@ -718,12 +718,8 @@ void MainWindow::ReleaseDibSurface() noexcept {
 bool MainWindow::EnsureRenderTarget() {
     if (!hwnd_ || IsIconic(hwnd_) || !EnsureDirect2D()) return false;
 
-    D2D1_SIZE_U pxSize{};
-    float effDpiX = 96.0f, effDpiY = 96.0f;
-    ComputeBoundedRtSpec(hwnd_, pxSize, effDpiX, effDpiY);
-    if (pxSize.width == 0 || pxSize.height == 0) return false;
-
-    if (!dcRt_ || !brush_ || std::fabs(effDpiX - surfDpi_) > 0.05f) {
+    const auto [pxSize, dpi] = GetWindowRenderSpec(hwnd_);
+    if (!dcRt_ || !brush_ || dpi != surfDpi_) {
         iconCache_.ClearRenderTargetBitmaps();
         brush_.Reset();
         dcRt_.Reset();
@@ -732,7 +728,7 @@ bool MainWindow::EnsureRenderTarget() {
         D2D1_RENDER_TARGET_PROPERTIES rtProps = D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_SOFTWARE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
-            effDpiX, effDpiY);
+            dpi, dpi);
         if (FAILED(d2dFactory_->CreateDCRenderTarget(&rtProps, dcRt_.GetAddressOf())) || !dcRt_) {
             rt_ = nullptr;
             return false;
@@ -744,7 +740,7 @@ bool MainWindow::EnsureRenderTarget() {
             rt_ = nullptr;
             return false;
         }
-        surfDpi_ = effDpiX;
+        surfDpi_ = dpi;
     }
 
     if (!memDc_ || !hBmp_ || surfW_ != pxSize.width || surfH_ != pxSize.height) {
@@ -1962,21 +1958,9 @@ void MainWindow::Render(HDC targetDc) {
         return;
     }
 
-    RECT cli{};
-    GetClientRect(hwnd_, &cli);
-    const int cliW = std::max<int>(1, cli.right - cli.left);
-    const int cliH = std::max<int>(1, cli.bottom - cli.top);
-
     HDC outDc = targetDc ? targetDc : GetDC(hwnd_);
     if (outDc) {
-        if (static_cast<uint32_t>(cliW) == surfW_ && static_cast<uint32_t>(cliH) == surfH_) {
-            BitBlt(outDc, 0, 0, cliW, cliH, memDc_, 0, 0, SRCCOPY);
-        } else {
-            SetStretchBltMode(outDc, HALFTONE);
-            SetBrushOrgEx(outDc, 0, 0, nullptr);
-            StretchBlt(outDc, 0, 0, cliW, cliH, memDc_, 0, 0,
-                       static_cast<int>(surfW_), static_cast<int>(surfH_), SRCCOPY);
-        }
+        BitBlt(outDc, 0, 0, bindRc.right, bindRc.bottom, memDc_, 0, 0, SRCCOPY);
         if (!targetDc) ReleaseDC(hwnd_, outDc);
     }
 }

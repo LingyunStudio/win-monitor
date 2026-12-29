@@ -9,11 +9,13 @@
 
 A lightweight native system monitor for Windows 10 and 11 x64. Inspect grouped CPU, memory, disk I/O, and live network connections by app, drill into process modules/threads/handles, pin apps to a translucent desktop overlay, or record sessions into interactive HTML and PNG reports.
 
-**[Download WinMonitor.exe](https://github.com/LingyunStudio/win-monitor/releases/latest/download/WinMonitor.exe)** · x64 · 1,008 KiB · [v1.7.0 release notes](https://github.com/LingyunStudio/win-monitor/releases/tag/v1.7.0)
+**[Download WinMonitor.exe](https://github.com/LingyunStudio/win-monitor/releases/latest/download/WinMonitor.exe)** · x64 · 1,008.5 KiB · [v1.7.1 release notes](https://github.com/LingyunStudio/win-monitor/releases/tag/v1.7.1)
 
 Double-click the downloaded file to run it — no installer required. To update an existing copy, open **Settings → General**. Built natively with C++20, Win32, and Direct2D / DirectWrite with no separate VC++ Redistributable or .NET runtime required.
 
-## What's New in v1.7.0
+## What's New in v1.7
+
+**v1.7.1** fixes blurry text in the main window and Process Inspector on high-resolution displays. Both windows now render at native resolution, including at 250% Windows scaling.
 
 v1.7.0 introduces a collapsible/resizable sidebar, a Windows 11-style Performance view with per-logical-core CPU graphs, a live Network Connections tab, an on-demand Process Inspector (Modules / Threads / Handles / Network), themed Direct2D context menus, a tray hover quick-glance card, and deep performance, binary-size, and memory optimizations.
 
@@ -151,7 +153,7 @@ cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-Output binary: `build\WinMonitor.exe` (~1,008 KiB standalone executable using Windows 10/11 inbox Universal CRT — zero VC++ Redistributable or .NET required, runs out of the box on any 64-bit Windows 10/11 PC).
+Output binary: `build\WinMonitor.exe` (~1,008.5 KiB standalone executable using Windows 10/11 inbox Universal CRT — zero VC++ Redistributable or .NET required, runs out of the box on any 64-bit Windows 10/11 PC).
 
 ## License
 
